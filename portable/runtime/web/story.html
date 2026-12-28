@@ -1,0 +1,850 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>World Story · Game Harbor</title>
+<style>
+:root {
+  color-scheme:dark;
+  font:100%/1.5 'Adwaita Sans',system-ui,sans-serif;
+  --panel:#161a31; --line:#343855; --muted:#b8bfdc; --mint:#93f1db; --lilac:#c7adff; --gold:#ffda95; --rose:#ffb5be;
+  color:#f6f5ff; background:#0d1020;
+}
+* { box-sizing:border-box }
+[hidden] { display:none!important }
+body { margin:0; min-height:100vh; background:radial-gradient(ellipse at 35% 0%,#26255888,transparent 60%) }
+svg { height:1.25rem; width:1.25rem; stroke:currentColor; stroke-width:1.8; stroke-linejoin:round; stroke-linecap:round; fill:none; flex:none }
+header { background:#101326; border-bottom:1px solid #282943 }
+nav,main { width:min(92%,68rem); margin:auto }
+main { padding:1.5rem 0 4rem; overflow-wrap:anywhere }
+nav,.row,.brand,.eyebrow,a,button,.pill,.metric,.actions,.tabs { display:flex; align-items:center; flex-wrap:wrap; gap:.6rem }
+nav { min-height:4.25rem; padding-block:.5rem; gap:1.4rem }
+.brand { margin-right:auto; font-size:1.35rem; font-weight:740; letter-spacing:-.04em }
+.brand svg { width:2.15rem; height:2.15rem; stroke:none }
+.row { justify-content:space-between }
+h1,h2,h3,p,figure,ol,ul,dl,dd { margin:0 }
+h1,h2,h3 { line-height:1.2; letter-spacing:-.035em }
+h1 { font-size:clamp(1.8rem,4vw,2.4rem); font-weight:740 }
+h2 { font-size:1.3rem }
+h3 { font-size:1.08rem; letter-spacing:-.018em }
+p,small,time { color:var(--muted) }
+small,time { font-size:.88rem }
+ol,ul { list-style:none; padding:0 }
+a { color:#dbcaff; text-decoration:none; font-size:.94rem; font-weight:620; min-height:2.75rem }
+a:hover { text-decoration:underline }
+button,input,textarea,select { border-radius:.78rem; padding:.65rem .9rem; font:inherit; color:inherit; border:1px solid #4a5278; min-height:2.75rem; min-width:0; max-width:100% }
+button,.file { font-size:.94rem; font-weight:620; cursor:pointer; justify-content:center; line-height:1.3; background:#282e4e; gap:.5rem }
+button:hover:not(:disabled),.file:hover { border-color:#c2b7e9; filter:brightness(1.11) }
+button:disabled,.file:has(:disabled) { cursor:default; opacity:.63 }
+.primary { background:var(--lilac); border-color:transparent; color:#1c1035 }
+.light { background:transparent; border-color:transparent; color:#d7c6ff; padding-inline:.55rem }
+.danger { color:var(--rose); background:#3b2338; border-color:#784254 }
+:focus-visible,.file:focus-within { outline:3px solid var(--mint); outline-offset:3px }
+input,textarea,select { background:#0d1225; width:100% }
+textarea { resize:vertical; display:block }
+input[type=checkbox] { width:1.24rem; height:1.24rem; min-height:0; padding:0; margin:.07rem 0 0; flex:none; accent-color:var(--lilac) }
+input[type=range] { padding:0; min-height:1.9rem; accent-color:var(--lilac) }
+#hero,dialog,.panel,#preview { border-radius:1.3rem; border:1px solid var(--line); background:var(--panel); min-width:0 }
+#hero { border-color:#4a4b7a; overflow:hidden; background:#1b2040 }
+#cover { position:relative; isolation:isolate; background:linear-gradient(105deg,#2d2653,#1e234c 54%) }
+#scene { position:absolute; stroke:none; z-index:-1; right:0; width:61%; top:0; height:100%; mask-image:linear-gradient(90deg,transparent,#000 38%) }
+#intro { max-width:56%; padding:clamp(1.25rem,3vw,2rem) }
+.eyebrow { color:var(--mint); font-size:.92rem; font-weight:680; margin-bottom:.55rem }
+#status { color:#d7d8ef; margin-top:.5rem; display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; max-width:30rem }
+.actions { margin-top:1.15rem }
+.actions:empty,#status:empty { display:none }
+.pill { background:#323153; color:#e3d9ff; font-size:.81rem; font-weight:640; gap:.38rem; padding:.24rem .64rem; border-radius:1rem; line-height:1.35 }
+.pill svg { width:.98rem; height:.98rem }
+.pill.mint,.marker.memory { background:#1b424b; color:var(--mint) }
+.pill.gold,.marker.trophy { background:#443449; color:var(--gold) }
+#stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); row-gap:1rem; border-top:1px solid #414466; background:#171d39; padding:1.05rem 0 }
+.metric { padding:0 clamp(.8rem,2.1vw,1.55rem); display:grid; grid-template-columns:auto 1fr; gap:0 .9rem; grid-template-rows:auto auto }
+.metric+.metric { border-left:1px solid #363d61 }
+.metric svg { grid-row:1/3; width:1.55rem; height:1.55rem; color:var(--lilac) }
+.metric:nth-child(2) svg { color:#a7c7ff }
+.metric:nth-child(3) svg { color:var(--mint) }
+.metric:nth-child(4) svg { color:var(--gold) }
+.metric dt { color:var(--muted); font-size:.87rem; grid-column:2; line-height:1.3 }
+.metric dd { font-size:1.3rem; font-weight:680; letter-spacing:-.03em; line-height:1.3; grid-column:2; grid-row:1 }
+#summary { background:#171d39; padding:0 1.4rem .95rem; font-size:.86rem }
+#layout { display:grid; grid-template-columns:minmax(0,2fr) minmax(16rem,1fr); align-items:start; gap:1.15rem; margin-top:1.25rem }
+.panel,dialog,#preview { padding:clamp(1rem,2.1vw,1.5rem) }
+#preview { background:#193441; color:var(--mint); margin-bottom:1rem }
+#preview p { color:#d4e9ed; margin-top:.28rem }
+#preview>div { flex:1 1 16rem }
+#timeline { padding-top:.9rem }
+#refresh svg { width:1.1rem }
+.tabs { gap:.4rem; margin-top:.7rem }
+.tabs button { font-size:.88rem; border:1px solid transparent; padding:.5rem .75rem; color:var(--muted); background:#212744; min-height:2.45rem; border-radius:2rem }
+.tabs button[aria-pressed=true] { color:#f2edff; background:#44356e; border-color:#7962ae }
+.tabs button#review { color:var(--gold) }
+.day { margin:1.45rem 0 .9rem; font-size:.89rem; font-weight:640; display:flex; align-items:center; gap:.7rem; color:#ccd0e9 }
+.day::after { content:''; height:1px; background:var(--line); flex:1 }
+.entry { display:flex; gap:.9rem; position:relative; isolation:isolate; padding-bottom:.95rem }
+.entry:not(:last-child)::before { content:''; display:block; position:absolute; z-index:-1; top:1rem; bottom:-1rem; left:1.15rem; width:1px; background:#454361 }
+.entry:last-child { padding-bottom:0 }
+.marker { display:grid; place-items:center; width:2.35rem; height:2.35rem; border-radius:50%; color:#d3beff; background:#382e60; flex:none }
+.card { background:#11162b; border:1px solid #313957; padding:1rem; border-radius:1rem; flex:1; min-width:0 }
+.card p,.card .row+.row { margin-top:.45rem }
+.card .caption { white-space:pre-wrap; color:#ededff }
+.card .actions { gap:.45rem; margin-top:.8rem }
+.card .actions button { padding:.5rem .7rem; font-size:.87rem }
+.card .actions .light { color:var(--rose) }
+.card small { display:block; margin-top:.5rem }
+.card details { border-top:1px solid #303653; margin-top:.82rem; padding-top:.52rem; font-size:.9rem; color:#d7d9f3 }
+summary { color:#e4ceff; cursor:pointer; font-weight:600; padding:.27rem 0 }
+.award { display:flex; gap:.56rem; align-items:center; margin-top:.62rem; line-height:1.32; color:#f0eaff; font-size:.94rem }
+.award svg { color:var(--gold); width:1.08rem; height:1.08rem }
+.award span { min-width:0 }
+.award small { display:block; margin-top:.14rem }
+#more { margin:1rem auto 0 }
+aside { min-width:0; display:grid; gap:1.15rem }
+aside .panel { display:grid; gap:.85rem }
+aside .empty { text-align:left; padding:.8rem 0 .2rem }
+aside h2 { display:flex; align-items:center; gap:.65rem; font-size:1.16rem }
+aside h2 svg { color:var(--gold) }
+aside small { display:block }
+aside p,.blank p { font-size:.93rem }
+.empty,.blank { margin-top:1rem; text-align:center; padding:1.9rem 1rem; border:1px dashed #3f4563; border-radius:1rem; background:#12162b }
+.empty p,.blank p { margin-top:.5rem }
+.empty a { justify-content:center; margin-top:.8rem }
+.empty svg,.blank>svg { color:var(--lilac); width:2rem; height:2rem; margin-bottom:.55rem }
+.photo { width:100%; padding:0; display:block; overflow:hidden; border-radius:.8rem; background:#090d20; min-height:0 }
+.photo img { display:block; width:100%; max-height:23rem; object-fit:contain }
+.card .photo { margin-top:.85rem }
+.tiles { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.6rem }
+.tiles .photo img { aspect-ratio:1.45; object-fit:cover }
+.tiles .photo:only-child { grid-column:1/-1 }
+.tiles .photo:only-child img { aspect-ratio:1.78 }
+#albumTitle svg { color:var(--mint) }
+#foot { margin-top:1.3rem; font-size:.88rem }
+#foot a { flex:none }
+dialog { color:inherit; width:min(92%,31rem); max-height:90vh; max-height:90dvh; overflow:auto; overflow-wrap:anywhere; box-shadow:0 24px 100px #050615ad }
+dialog::backdrop { background:#06091ccc }
+dialog.wide { width:min(95%,78rem) }
+dialog .actions { justify-content:flex-end }
+#close { min-width:2.75rem; padding:.45rem }
+#modalBody { margin-top:.5rem }
+#modalBody p+p,#modalBody p+small,#modalBody small+p { margin-top:.7rem }
+#modalBody small { display:block }
+#modalBody .image { margin:auto; display:block; max-width:100%; max-height:65vh; border-radius:.8rem }
+#modalBody .file { display:flex; align-items:center; gap:.6rem; border-radius:.8rem; border:1px solid #4a5278; padding:.67rem .9rem; min-height:2.75rem; position:relative; overflow:hidden }
+.file input { opacity:0; position:absolute; inset:0; cursor:pointer; padding:0; margin:0 }
+#modalBody label:not(.file) { margin:1rem 0 .4rem; font-weight:630; display:block }
+#modalBody .check { display:flex!important; align-items:flex-start; gap:.65rem; cursor:pointer; font-size:.94rem }
+#modalBody canvas { width:100%; display:block; max-height:18rem; object-fit:contain; background:#0d1225; border-radius:.75rem; margin:.75rem auto }
+#modalBody .photoBar { display:flex; gap:.5rem; align-items:center; margin-top:.8rem; flex-wrap:wrap }
+#modalBody .photoBar label { flex:1 1 auto }
+#count { display:block; text-align:right; font-size:.85rem; color:var(--muted) }
+#message,#error,#dialogError { padding:.75rem 1rem; margin-top:1rem; background:#193744; color:var(--mint); border-radius:.75rem }
+#error,#dialogError { background:#3b2338; color:var(--rose) }
+#message:empty,#error:empty,#dialogError:empty { display:none }
+@media(max-width:54rem) {
+  #layout { grid-template-columns:1fr }
+  aside { grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start }
+  #intro { max-width:68% }
+  #scene { mask-image:linear-gradient(90deg,transparent,#000 60%) }
+  .metric { gap:0 .6rem }
+  .metric svg { width:1.3rem; height:1.3rem }
+}
+@media(max-width:44rem) {
+  #stats { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .metric:nth-child(3) { border-left:none }
+  nav { gap:1rem; min-height:3.8rem }
+  .brand { font-size:1.1rem; gap:.38rem }
+  .brand svg { width:1.65rem; height:1.65rem }
+  main { padding-top:1rem }
+  #intro { max-width:100%; padding:1.2rem 1.15rem; background:linear-gradient(0deg,#262449 4%,transparent 86%) }
+  #scene { width:100%; height:12rem; opacity:.9; mask-image:linear-gradient(90deg,transparent 15%,#000 87%) }
+  h1,.eyebrow { max-width:75%; text-shadow:0 1px 4px #0a0c20 }
+  #status { text-shadow:0 1px 3px #0a0c20 }
+  #status .pill { background:#212844 }
+  #links .friendText { display:none }
+  .actions button { flex:1 1 auto }
+  aside { grid-template-columns:1fr }
+  #layout { margin-top:1rem; gap:1rem }
+  .card { padding:.9rem }
+  #timeline { padding:1rem }
+  .tabs { gap:.35rem }
+  .tabs button { padding:.6rem; font-size:.86rem; min-height:2.65rem }
+  .marker { display:none }
+  .entry:not(:last-child)::before { display:none }
+  #refresh { font-size:.86rem }
+}
+@media(max-width:26rem) {
+  nav { gap:.4rem }
+  nav a { font-size:.86rem; gap:.25rem; min-width:2.75rem; justify-content:center }
+  .brand { font-size:1rem }
+  #links .backText { display:none }
+  #intro { padding:1.05rem .9rem }
+  .metric { padding-inline:.9rem }
+  .metric dt { font-size:.81rem }
+  .metric dd { font-size:1.16rem }
+  .metric svg { width:1.1rem }
+  .metric { gap:0 .45rem }
+  .actions { gap:.5rem }
+  .tabs { flex-wrap:wrap }
+}
+</style>
+</head>
+<body>
+<svg aria-hidden="true" style="position:absolute;width:0;height:0">
+<symbol id="book" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14M5 9l4 1m-4 3 4 1"/></symbol>
+<symbol id="camera" viewBox="0 0 24 24"><path d="M4 7h3l2-3h6l2 3h3q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V9q0-2 2-2z"/><circle cx="12" cy="13" r="4"/></symbol>
+<symbol id="add" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+<symbol id="friends" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 20v-1c0-3 3-5 7-5s7 2 7 5v1M16 4.5a3.5 3.5 0 0 1 0 7m2 3q4 1 4 5"/></symbol>
+<symbol id="trophy" viewBox="0 0 24 24"><path d="M7 4h10v5q0 6-5 6T7 9V4zm0 2H3q0 6 5 6m9-6h4q0 6-5 6m-4 3v5m-4 0h8"/></symbol>
+<symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/></symbol>
+<symbol id="worldIcon" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5"/></symbol>
+<symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3M12 15v2"/></symbol>
+<symbol id="refreshIcon" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-7l3 3m-6 0h6V2"/></symbol>
+<symbol id="closeIcon" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></symbol>
+<symbol id="photos" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="15.5" cy="8.5" r="1.7"/><path d="m3 17 6-6 5 5 3-3 4 4"/></symbol>
+</svg>
+<header>
+  <nav id="links">
+    <span class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M3 25 21 3v23H3Z" fill="#b692ff"/><path d="M24 10 37 26H24Z" fill="#8059ff"/><path d="M3 29h34l-5 6H9Z" fill="#9b73ff"/><path d="M21 3v23H11Z" fill="#9064fa"/></svg>Game Harbor</span>
+    <a href="/friends" aria-label="Friends" title="Friends"><svg aria-hidden="true"><use href="#friends"/></svg><span class="friendText">Friends</span></a>
+    <a href="/harbor" aria-label="Back to Harbor" title="Back to Harbor"><svg aria-hidden="true"><use href="#arrow"/></svg><span class="backText">Back to Harbor</span></a>
+  </nav>
+</header>
+<main>
+  <div class="row" id="preview" hidden>
+    <div><strong>Friend preview</strong><p>See what current and future Open Door players will see when sharing is on. In-game names stay hidden.</p></div>
+    <button type="button" id="exitPreview">Exit preview</button>
+  </div>
+  <section id="hero" aria-labelledby="title">
+    <div id="cover">
+      <svg id="scene" viewBox="0 0 620 234" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
+        <defs>
+          <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#181c4a"/><stop offset=".45" stop-color="#45548e"/><stop offset=".8" stop-color="#bc76aa"/><stop offset="1" stop-color="#f6a788"/></linearGradient>
+          <linearGradient id="sea" x2="0" y2="1"><stop stop-color="#8171a8"/><stop offset=".35" stop-color="#494881"/><stop offset="1" stop-color="#182545"/></linearGradient>
+          <linearGradient id="aurora" x2="0" y2="1"><stop stop-color="#73ffe8" stop-opacity="0"/><stop offset=".67" stop-color="#70f7ea" stop-opacity=".36"/><stop offset="1" stop-color="#77ebcd" stop-opacity=".87"/></linearGradient>
+          <radialGradient id="halo"><stop stop-color="#fff2ca" stop-opacity=".7"/><stop offset="1" stop-color="#8f96d6" stop-opacity="0"/></radialGradient>
+          <radialGradient id="fire"><stop stop-color="#ffdf96"/><stop offset="1" stop-color="#ff9b5f" stop-opacity="0"/></radialGradient>
+          <path id="pine" d="M0 0 9 21H5l10 17H8l11 19h-8l10 17H3v7h-6v-7h-18l10-17h-8l11-19h-7L-5 21h-4Z"/>
+          <path id="spark" d="m0-5 1.3 3.7L5 0 1.3 1.3 0 5l-1.3-3.7L-5 0l3.7-1.3Z"/>
+          <g id="grove"><use href="#pine" transform="scale(.6)"/><use href="#pine" transform="translate(17 -14) scale(.8)"/><use href="#pine" transform="translate(29 9) scale(.5)"/></g>
+        </defs>
+        <path fill="url(#sky)" d="M0 0h620v166H0z"/>
+        <path fill="url(#aurora)" d="M0 99Q91 18 227 47T450 16L492-24H0Z"/>
+        <path fill="url(#aurora)" opacity=".66" d="M64 115Q247 20 446 50T670-5L410-24H64Z"/>
+        <path fill="url(#aurora)" opacity=".51" d="M154 82Q390 76 489 40T640-22H215Z"/>
+        <circle fill="url(#halo)" cx="410" cy="73" r="73"/>
+        <circle cx="410" cy="73" r="20" fill="#ffecc8"/>
+        <g fill="#fff3e6">
+          <use href="#spark" x="238" y="76"/><use href="#spark" x="537" y="42"/><use href="#spark" x="343" y="29"/>
+          <path d="M212 21h2v2h-2zm93 34h2v2h-2zm17 23h2v2h-2zm66-51h2v2h-2zm83 39h2v2h-2zm-28-51h2v2h-2zm45 14h2v2h-2zm62-7h2v2h-2zm-325 29h2v2h-2zm45-25h2v2h-2zm301 31h2v2h-2zm-422 2h2v2h-2z"/>
+        </g>
+        <path fill="#fec6ae" opacity=".55" d="m361 97 16-5h85l-7 5zm92-17 21-7h53l-24 7zm-196-4 13-7h26l10 7z"/>
+        <path fill="#6f5c91" d="M0 114 167 77l87 45 28-12 19 12 39-30 41 28 39-15 25 11 55-38 43 39 77-53v103H0Z"/>
+        <path fill="#dab8da" d="M340 92l-21 16 19-7 26 6zm160-14-40 28 35-14 3 7 4-6 20 5z"/>
+        <path fill="#414379" d="M0 136 137 93l49 10 24-16 36 32 36-62 48 47 26 8 45 34 34-17 44 10 41-25 100-11v61H0Z"/>
+        <path fill="#adb0dc" d="m282 57-22 38 19-13 6 9 3-11 19 3z"/>
+        <path fill="url(#sea)" d="M0 157h620v77H0z"/>
+        <path fill="#eebacf" opacity=".65" d="M353 158h110l-21 2h-73zm32 5h54l-11 3h-58zm-13 9h48l-5 2h-53zm20 5h59l-24 2h-52zm-33 8h51l-4 2h-60zm-37 17h59l-18 2h-48z"/>
+        <path fill="#252c59" d="M0 142 150 94l107 39 35 4 74 17 29 4-226 11L0 190Z"/>
+        <g fill="#252c59"><use href="#grove" transform="translate(254 115) scale(.46)"/><use href="#grove" transform="translate(281 126) scale(.4)"/><use href="#grove" transform="translate(318 131) scale(.36)"/></g>
+        <path fill="#151d41" d="M378 169l27-7h42l23-14 63-2 25-18 62-17v66l-71 5-27-9-55-1z"/>
+        <g fill="#1f2951"><use href="#grove" transform="translate(445 116) scale(.88)"/><use href="#grove" transform="translate(544 89) scale(1.17)"/></g>
+        <path fill="#492e4c" d="M464 151v-29l30-23 25 21v32z"/>
+        <path fill="#302b50" d="M518 152v-33l35 3v29z"/>
+        <path fill="#282447" d="M457 125l35-33h35l32 32h-45l-22-22-24 23z"/>
+        <path fill="#909bcd" d="m455 126 36-36h36l32 32-17-1-8-10-10 1-17-18h-14l-25 24z"/>
+        <path fill="#282447" d="M516 96V81h9v24z"/>
+        <path fill="#ffeac9" opacity=".5" d="M521 76q-7-5 3-11t9-13q8 6-3 13t-9 11z"/>
+        <path fill="#ffbf70" d="M471 128h12v12h-12zm19-15h5v6h-5zm8 17h9v21h-9zm26 0h7v8h-7zm12 0h7v8h-7z"/>
+        <path fill="url(#fire)" opacity=".45" d="M443 102h84v63h-84z"/>
+        <path stroke="#372940" stroke-width="1.5" d="M477 128v13m-7-7h14m15 5h8"/>
+        <path fill="#121c38" d="m404 147 43 10 15-7 63 3 25-21 70-14v55H502l-31-5-36-3z"/>
+        <path fill="#ffbf70" opacity=".72" d="M463 175h42l-9 3h-28zm-4 6h29l-5 2h-13zm16 6h20l-4 2h-21z"/>
+        <g fill="#0e1632"><path d="M0 148l120 4 48 32 53 4 9 10 39 9 34 27H0ZM620 139l-47 40-56 16-31 20-96 11-11 8h241z"/>
+          <use href="#grove" transform="translate(587 40) scale(1.9)"/><use href="#grove" transform="translate(546 122) scale(1.2)"/>
+          <use href="#grove" transform="translate(89 73) scale(1.63)"/><use href="#grove" transform="translate(184 141) scale(1.1)"/>
+          <path d="M296 192h59l-8 8h-40zm15-4 34-7 1 2-34 7z"/>
+        </g>
+      </svg>
+      <div id="intro">
+        <div class="eyebrow"><svg aria-hidden="true"><use href="#book"/></svg>World Story</div>
+        <h1 id="title" tabindex="-1">Finding your worlds…</h1>
+        <p id="status"></p>
+        <div class="actions" id="tools"></div>
+        <noscript>Turn on JavaScript to use World Story.</noscript>
+      </div>
+    </div>
+    <dl id="stats" hidden></dl>
+    <p id="summary" hidden></p>
+  </section>
+  <div id="message" role="status"></div>
+  <div id="error" role="alert"></div>
+  <div id="layout" hidden>
+    <section class="panel" id="timeline" aria-labelledby="timelineTitle">
+      <div class="row">
+        <h2 id="timelineTitle">Timeline</h2>
+        <button id="refresh" class="light" type="button"><svg aria-hidden="true"><use href="#refreshIcon"/></svg>Refresh</button>
+      </div>
+      <div class="tabs" id="filters" role="group" aria-label="Filter entries"></div>
+      <div id="feed"></div>
+      <button type="button" id="more" hidden>Load more</button>
+    </section>
+    <aside aria-label="Highlights" id="highlights"></aside>
+  </div>
+  <div class="row" id="foot">
+    <p id="hint">World Story stays on your host PC.</p>
+    <a href="/friends">Open Friends →</a>
+  </div>
+</main>
+<dialog id="modal" aria-labelledby="modalTitle">
+  <div class="row"><h2 id="modalTitle"></h2><button type="button" id="close" class="light" aria-label="Close"><svg aria-hidden="true"><use href="#closeIcon"/></svg></button></div>
+  <div id="modalBody"></div>
+  <div id="dialogError" role="alert"></div>
+</dialog>
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const modal = $('modal'), api = '/api/story';
+  const worldId = /^[a-f0-9]{32}$/;
+  const photoURL = /^\/api\/story\/photo\/[a-f0-9]{32}$/;
+  let data, busy = false, generation = 0, filter = 'All', noticeTimer, cleanup;
+  const view = world => ({action:'view', world});
+  const worldName = () => data.worlds.find(w => w.id === data.selected)?.name || 'This world';
+  const day = time => new Date(time * 1000).toLocaleDateString(undefined, {dateStyle:'long'});
+  const timeOf = time => new Date(time * 1000).toLocaleTimeString(undefined, {timeStyle:'short'});
+  const quantity = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+  function duration(seconds) {
+    if (seconds < 60) return Math.max(0, seconds) + 's';
+    const hours = Math.floor(seconds/3600), minutes = Math.floor(seconds%3600/60);
+    return [hours && hours + 'h',minutes && minutes + 'm'].filter(Boolean).join(' ');
+  }
+  function el(tag, cls, ...children) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    node.append(...children.filter(v => v != null));
+    return node;
+  }
+  const p = (...text) => el('p','',...text);
+  const small = (...text) => el('small','',...text);
+  const name = value => el('bdi','',value);
+  const actions = (...items) => el('div','actions',...items);
+  function icon(key) {
+    const node = document.createElementNS('http://www.w3.org/2000/svg','svg');
+    node.setAttribute('aria-hidden','true');
+    const use = document.createElementNS(node.namespaceURI,'use');
+    use.setAttribute('href','#'+key);
+    node.append(use);
+    return node;
+  }
+  function button(label, cls, handler, glyph, aria) {
+    const node = el('button',cls,glyph ? icon(glyph) : null,label);
+    node.type = 'button';
+    if (aria) node.setAttribute('aria-label',aria);
+    node.onclick = () => { if (!busy) handler(); };
+    return node;
+  }
+  function link(label, href) {
+    const node = el('a','',label);
+    node.href = href;
+    return node;
+  }
+  function pill(text, cls='', glyph='') {
+    return el('span','pill '+cls,glyph ? icon(glyph) : null,text);
+  }
+  function notice(message, failed = false) {
+    const node = $(failed ? (modal.open ? 'dialogError' : 'error') : 'message');
+    node.textContent = message;
+    if (!message) return;
+    if (node.getBoundingClientRect().bottom > innerHeight || node.getBoundingClientRect().top < 0) {
+      node.scrollIntoView({block:'nearest'});
+    }
+    if (!failed) {
+      clearTimeout(noticeTimer);
+      noticeTimer=setTimeout(() => { node.textContent = ''; }, 6000);
+    }
+  }
+  function close() {
+    if (cleanup) cleanup();
+    cleanup = null;
+    modal.close();
+    $('modalBody').replaceChildren();
+  }
+  $('close').onclick = () => { if (!busy) close(); };
+  modal.oncancel = event => { event.preventDefault(); if (!busy) close(); };
+  function dialog(title, ...content) {
+    if (cleanup) cleanup();
+    cleanup = null;
+    modal.classList.remove('wide');
+    $('dialogError').textContent = '';
+    $('modalTitle').textContent = title;
+    $('modalBody').replaceChildren(...content);
+    if (!modal.open) modal.showModal();
+    else $('close').focus();
+    modal.scrollTop = 0;
+  }
+  function selection(mode = filter) {
+    const request = view(data.selected);
+    if (data.preview) request.preview = true;
+    if (mode === 'Review') request.pending = true;
+    return request;
+  }
+  async function load(body, {append=false, message='', mode='All'}={}) {
+    if (busy) return;
+    const rev = ++generation;
+    busy = true;
+    for (const id of ['message','error','dialogError']) $(id).textContent = '';
+    const active = document.activeElement;
+    active?.setAttribute('aria-busy','true');
+    const endpoint = body ? {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {cache:'no-store'};
+    try {
+      const response = await fetch(api,endpoint);
+      const next = await response.json().catch(() => null);
+      if (rev !== generation) return;
+      if ([401,403].includes(response.status)) {
+        reset('Access changed', 'Open your invitation or ask the host to check your world permissions.');
+        return;
+      }
+      if (!response.ok || !next || next.error) throw Error(next?.error || 'Couldn’t load this story. Try again.');
+      if (append && next.selected === data.selected && next.story && data.story) {
+        const seen = new Set(data.story.entries.map(e => e.kind+e.id));
+        next.story.entries = [...data.story.entries,...next.story.entries.filter(e => !seen.has(e.kind+e.id))];
+      }
+      if (modal.open) close();
+      const changed = data && (next.selected !== data.selected || !!next.preview !== !!data.preview);
+      data = next;
+      filter = mode;
+      render();
+      if (changed && body) {
+        const target = next.preview ? $('exitPreview') : $('title');
+        target.focus({preventScroll:true});
+        window.scrollTo(0,0);
+      }
+      if (message) notice(message);
+    } catch (err) {
+      if (rev !== generation) return;
+      if (!data) reset('World Story','Check your connection and try again.');
+      notice(err instanceof TypeError ? 'Can’t reach Game Harbor. Check your connection and try again.' : err.message,true);
+    } finally {
+      if (rev === generation) busy = false;
+      active?.removeAttribute('aria-busy');
+    }
+  }
+  function reset(title, status) {
+    close();
+    data = null;
+    $('title').textContent = title;
+    $('status').textContent = status;
+    $('tools').replaceChildren(button('Try again','',()=>load(),'refreshIcon'),link('Open Friends','/friends'));
+    for (const id of ['preview','layout','stats','summary']) $(id).hidden = true;
+    for (const id of ['feed','highlights','filters','stats','summary']) $(id).replaceChildren();
+    $('hint').textContent='World Story stays on your host PC.';
+  }
+  function choose() {
+    const pick = el('select');
+    pick.id='world';
+    const label = el('label','','Choose a world');
+    label.htmlFor=pick.id;
+    for (const w of data.worlds) {
+      const opt = el('option','',w.name + (w.pending ? ' · '+w.pending+' to review' : ''));
+      opt.value=w.id;
+      opt.selected=w.id === data.selected;
+      pick.append(opt);
+    }
+    const form=el('form','',label,pick,actions(button('Cancel','',close),el('button','primary','Open story')));
+    form.onsubmit=e=>{e.preventDefault();load(view(pick.value));};
+    dialog('Worlds on this host',form);
+    pick.focus();
+  }
+  function sharing() {
+    const {shared,access} = data.story;
+    const list = el('div','row');
+    list.style.cssText='justify-content:flex-start;margin-block:1rem';
+    if (access.length) {
+      list.append(...access.map(person=>pill(name(person))));
+    } else list.append(p('Nobody has Open Door access yet.'),link('Choose players in Friends →','/friends'));
+    const toggle = button(shared ? 'Stop sharing' : 'Share story',shared?'danger':'primary',
+      () => load({action:'sharing',world:data.selected,allow:!shared},
+        {message:shared?'Story is private again.':'Story shared with Open Door players.'}));
+    toggle.disabled=!access.length && !shared;
+    dialog('Who can see this story?',
+      p('Sharing ',name(worldName()),' lets the trusted friends below see past and future sessions. Friends who get Open Door access later can see them too.'),
+      list,p('In-game player names are hidden. Only shared memories and their authors appear. Check screenshots for personal details.'),
+      small('Turning sharing back on restores earlier shared memories. Stopping sharing can’t recall copies people saved.'),
+      actions(button('Preview as friend','',()=>load({...view(data.selected),preview:true})),toggle));
+  }
+  function publish(entry, allow) {
+    const label = allow ? (entry.visibility==='pending' ? 'Approve memory' : 'Share memory') :
+      (entry.mine ? 'Make private' : 'Return to review');
+    const explanation = allow ?
+      'Current and future Open Door players will see the author, text and attached screenshot. Check the image for private details before sharing.' :
+      'Remove this memory from the shared timeline. People who saved a copy will keep it.';
+    dialog(label+'?',p(explanation),small('By ',name(entry.author),' · ',day(entry.at)),
+      allow && entry.caption ? p(entry.caption) : null,
+      allow && photoURL.test(entry.photo) ? imageFor(entry,true) : null,
+      actions(button('Cancel','',close),button(label,'primary',()=>
+        load({action:'publish',world:data.selected,id:entry.id,allow},{message:allow?'Memory shared.':'Memory withdrawn.'}))));
+  }
+  function remove(entry) {
+    dialog('Delete this memory?',p('The note and its attached screenshot will be removed from this world for everyone. This can’t be undone.'),
+      small('By ',name(entry.author),' · ',day(entry.at)),actions(button('Cancel','',close),button('Delete memory','danger',()=>
+        load({action:'remove',world:data.selected,id:entry.id},{message:'Memory deleted.'}))));
+  }
+  function imageFor(entry, expanded = false) {
+    const image = el('img',expanded?'image':'');
+    image.alt = entry.caption || 'Screenshot by '+entry.author;
+    image.loading = expanded?'eager':'lazy';
+    image.onerror = () => {
+      const target = image.closest('button') || image;
+      target.replaceWith(p('Screenshot unavailable. Refresh to check access.'));
+    };
+    image.src=entry.photo;
+    return image;
+  }
+  function photo(entry) {
+    const node=button('','photo',() => {
+      dialog('Screenshot', imageFor(entry,true), p(name(entry.author),' · ',day(entry.at)),
+        entry.caption ? p(entry.caption) : null);
+      modal.classList.add('wide');
+    },null,'View screenshot by '+entry.author);
+    node.append(imageFor(entry));
+    return node;
+  }
+  function memory(entry) {
+    const card=el('article','card');
+    const status = entry.visibility === 'private' ? pill('Private','','lock') :
+      entry.visibility==='pending' ? pill('In review','gold') : pill(data.story.shared || data.preview?'Shared':'Hidden','mint');
+    card.append(el('div','row',el('h3','',name(entry.author)),status),timestamp(entry.at));
+    if (entry.caption) card.append(el('p','caption',entry.caption));
+    if (photoURL.test(entry.photo)) card.append(photo(entry));
+    if (!data.preview) {
+      const controls = actions();
+      if (data.owner) {
+        if (entry.visibility==='shared') {
+          controls.append(button(entry.mine?'Make private':'Return to review','',()=>publish(entry,false)));
+        } else if (data.story.shared) {
+          controls.append(button(entry.visibility==='pending'?'Approve memory':'Share memory','',()=>publish(entry,true)));
+        } else if (entry.visibility==='pending') {
+          card.append(small('Turn sharing on to approve this memory.'));
+        }
+      }
+      if (data.owner || entry.mine) controls.append(button('Delete','light',()=>remove(entry)));
+      card.append(controls);
+    }
+    return card;
+  }
+  function timestamp(seconds) {
+    const time=el('time','',timeOf(seconds));
+    time.dateTime=new Date(seconds*1000).toISOString();
+    return time;
+  }
+  function award(item, date) {
+    return el('li','award', icon('trophy'),el('span','',item.title,
+      data.owner && item.player ? small(name(item.player),date ? ' · '+date : '') : date ? small(date):null));
+  }
+  function session(entry) {
+    const state=entry.live ? pill('Live','mint') : entry.saved ? pill('Saved','mint','check') : pill('No confirmed save','gold');
+    const card=el('article','card',el('div','row',el('h3','','Minecraft Java '+entry.version),state));
+    const timing=el('p','',timestamp(entry.at));
+    if (entry.ended && !entry.live) {
+      timing.append(' – ',day(entry.ended)===day(entry.at)?'':day(entry.ended)+' ',timestamp(entry.ended));
+      if (entry.seconds>=0) timing.append(' · ',duration(entry.seconds),' hosted');
+    }
+    card.append(timing);
+    const count=entry.milestoneCount ?? entry.milestones.length;
+    if (entry.live) card.append(small('Refresh after the session ends for its recap.'));
+    else {
+      const metrics = [quantity(entry.players,'player','players'),quantity(count,'milestone','milestones')];
+      if (entry.peak>1) metrics.push(entry.peak+' together');
+      card.append(p(metrics.join(' · ')));
+      if (entry.partial) card.append(small('Some activity could not be verified. Counts may be incomplete.'));
+      const names = data.owner ? entry.names || [] : [];
+      if (names.length || entry.milestones.length) {
+        const info=el('details','',el('summary','',names.length ? 'Player details' : 'Session milestones'));
+        if (names.length) info.append(p('In game · ',name(names.join(', '))));
+        if (entry.milestones.length) info.append(el('ul','',...entry.milestones.map(item=>award(item))));
+        card.append(info);
+      }
+    }
+    return card;
+  }
+  function timeline() {
+    const controls=$('filters');
+    controls.replaceChildren();
+    const modes=['All','Sessions','Memories'];
+    if (data.owner && (data.story.pending || filter==='Review')) modes.push('Review');
+    for (const mode of modes) {
+      const tab=button(mode==='Review'?'Review ('+data.story.pending+')':mode,'',()=>{
+        if (filter===mode) return;
+        if (mode==='Review'||filter==='Review') {
+          load(selection(mode), {mode});
+        } else {
+          filter=mode;
+          timeline();
+          controls.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
+        }
+      });
+      if (mode==='Review') tab.id='review';
+      tab.setAttribute('aria-pressed',String(mode===filter));
+      controls.append(tab);
+    }
+    const feed=$('feed');
+    feed.replaceChildren();
+    let last, list;
+    for (const entry of data.story.entries) {
+      if (filter==='Sessions' && entry.kind!=='session' || filter==='Memories' && entry.kind!=='memory') continue;
+      const date=day(entry.at);
+      if (date!==last) {
+        last=date;
+        list=el('ol');
+        list.setAttribute('aria-label',date);
+        feed.append(el('div','day',date),list);
+      }
+      const isSession=entry.kind==='session';
+      list.append(el('li','entry',el('span','marker '+entry.kind,icon(isSession?'worldIcon':entry.photo?'camera':'book')),
+        isSession ? session(entry):memory(entry)));
+    }
+    if (!list) {
+      const remaining=!!data.story.next;
+      const title=remaining?'No matches on this page':filter==='Review'?'Nothing to review':
+        filter==='Memories'?'No memories yet':filter==='Sessions'?'No sessions yet':'A new story';
+      const hint=remaining?'Load more to see earlier entries.':filter==='Review'?'New submissions from friends will appear here.':
+        filter==='Memories' ? (data.preview?'No shared notes or screenshots yet.':'Add a note or a favourite screenshot.') :
+        'New sessions appear here when the server is ready. This timeline starts when World Story is installed.';
+      feed.append(el('div','blank',icon('book'),el('h3','',title),p(hint)));
+    }
+    $('more').hidden=!data.story.next;
+  }
+  function highlights() {
+    const awards=[],shots=[];
+    for (const entry of data.story.entries) {
+      if (entry.kind==='session') {
+        for (const item of entry.milestones) if (awards.length<5) awards.push(award(item,day(entry.at)));
+      } else if (shots.length<4 && photoURL.test(entry.photo)) shots.push(photo(entry));
+    }
+    const badges=el('section','panel',el('h2','',icon('trophy'),'Recent milestones'),
+      awards.length ? el('ul','',...awards) : p('Milestones from completed sessions appear here when available.'));
+    const album=el('section','panel',el('h2','',icon('photos'),'Screenshots'),
+      shots.length ? el('div','tiles',...shots) : p('Photos attached to memories will appear here.'));
+    album.firstChild.id='albumTitle';
+    $('highlights').replaceChildren(...(filter==='Review'?[album]:[badges,album]));
+    if (data.story.next) $('highlights').append(small('Highlights from the entries loaded so far.'));
+  }
+  function render() {
+    const {owner,story,worlds,selected,preview} = data;
+    const world=worlds.find(w=>w.id===selected);
+    if (!world || !story) {
+      reset(owner?'Your first world':'No shared stories yet',owner?
+        'Start a Minecraft Java world on the home network. A story will appear when the server is ready.':
+        'Ask the host to share a story with you through Open Door.');
+      $('tools').prepend(link('Back to Harbor →','/harbor'));
+      history.replaceState(null,'',location.pathname);
+      return;
+    }
+    $('layout').hidden=$('stats').hidden=false;
+    $('preview').hidden=!preview;
+    $('title').textContent=world.name;
+    history.replaceState(null,'',location.pathname+'#world='+world.id);
+    const shared=story.shared || preview;
+    $('status').replaceChildren('Minecraft Java '+world.version,
+      shared ? pill(preview?'Friend preview':'Shared story','mint','friends'):pill('Private','','lock'));
+    const tools=$('tools');
+    tools.replaceChildren();
+    if (!preview) tools.append(button('Add memory','primary',compose,'add'));
+    if (owner) tools.append(button('Sharing','',sharing,shared?'friends':'lock'));
+    const otherPending=worlds.some(w=>w.pending && w.id!==selected);
+    if (worlds.length>1) tools.append(button(otherPending?'Choose world · Review':'Choose world','',choose,'worldIcon'));
+    const {stats}=story;
+    const pair=(glyph,label,value)=>el('div','metric',icon(glyph),el('dt','',label),el('dd','',String(value)));
+    $('stats').replaceChildren(pair('book','Sessions',stats.sessions),pair('clock','Time hosted',duration(stats.seconds)),
+      pair('friends','Most together',stats.peak),pair('trophy','Milestones',stats.milestones));
+    $('summary').hidden=!stats.partial;
+    $('summary').textContent=stats.partial?'Some sessions are incomplete. Totals include only confirmed activity.':'';
+    $('hint').textContent=owner?'Only the host sees in-game player names.':'In-game player names are hidden. Your name appears with memories you share.';
+    if (preview) $('hint').textContent='Private and pending memories stay hidden in this preview.';
+    if (owner && story.previous && worldId.test(story.previous.id)) {
+      $('hint').append(button('Earlier story · '+story.previous.name,'light',()=>load(view(story.previous.id))));
+    }
+    timeline();
+    highlights();
+  }
+  $('more').onclick=()=>load({...selection(),before:data.story.next},{append:true,mode:filter});
+  $('refresh').onclick=()=>load(selection(),{mode:filter});
+  $('exitPreview').onclick=()=>load(view(data.selected));
+  // Reject implausibly large dimensions before asking the browser to decode a file.
+  function checkSize(file, bytes) {
+    const data = new DataView(bytes);
+    let w=0, h=0;
+    if (file.type==='image/png' && data.byteLength>=24 && data.getUint32(0)===0x89504e47 &&
+        data.getUint32(4)===0x0d0a1a0a && data.getUint32(12)===0x49484452) {
+      w=data.getUint32(16);
+      h=data.getUint32(20);
+    } else if (file.type==='image/jpeg' && data.byteLength>=12 && data.getUint16(0)===0xffd8) {
+      let i=2;
+      while (i+9<data.byteLength && data.getUint8(i)===255) {
+        const marker=data.getUint8(i+1);
+        if (marker===255) { i++; continue; }
+        const length=data.getUint16(i+2);
+        if (length<2 || i+2+length>data.byteLength || marker===0xda) break;
+        if ([0xc0,0xc1,0xc2].includes(marker) && length>=8) {
+          h=data.getUint16(i+5);
+          w=data.getUint16(i+7);
+          break;
+        }
+        i+=2+length;
+      }
+    }
+    if (!w || !h || w*h>36000000 || Math.max(w,h)>16384) throw Error('Choose a PNG or JPEG up to 36 megapixels.');
+  }
+  function compose() {
+    const {owner,selected,story}=data;
+    const caption=el('textarea');
+    caption.rows=3;
+    caption.id='caption';
+    caption.maxLength=400;
+    caption.placeholder='What do you want to remember?';
+    const label=el('label','','Note or caption');
+    label.htmlFor=caption.id;
+    const count=el('span','','0 / 400');
+    count.id='count';
+    caption.oninput=()=>{count.textContent=caption.value.length+' / 400';};
+    const file=el('input');
+    file.id='photo';
+    file.type='file';
+    file.accept='image/png,image/jpeg';
+    const pick=el('label','file',icon('camera'),'Choose screenshot',file);
+    const canvas=el('canvas');
+    canvas.setAttribute('aria-label','Screenshot preview');
+    const zoom=el('input');
+    zoom.type='range';zoom.min='100';zoom.max='300';zoom.value='100';zoom.id='zoom';
+    const slider=el('label','','Crop by zooming in',zoom);
+    const position = axis=>{
+      const input=el('input');
+      input.type='range';input.min='0';input.max='100';input.value='50';
+      input.setAttribute('aria-label',axis);
+      return el('label','',axis,input);
+    };
+    const horizontal=position('Move crop horizontally'), vertical=position('Move crop vertically');
+    const frame=el('div','',canvas,slider,horizontal,vertical);
+    let image, suspended=false, task=0;
+    const clear=button('Remove photo','light',resetPhoto);
+    function release() {
+      image?.close();
+      image=null;
+      canvas.width=canvas.height=1;
+    }
+    function resetPhoto() {
+      task++;
+      release();
+      clear.hidden=frame.hidden=true;
+      file.value='';
+      zoom.value='100';
+      horizontal.lastElementChild.value=vertical.lastElementChild.value='50';
+    }
+    resetPhoto();
+    function draw(side=1280) {
+      if (!image) return;
+      const ratio=Number(zoom.value)/100;
+      const w=image.width/ratio, h=image.height/ratio;
+      const x=(image.width-w)*Number(horizontal.lastElementChild.value)/100;
+      const y=(image.height-h)*Number(vertical.lastElementChild.value)/100;
+      const scale=Math.min(1,side/Math.max(w,h));
+      canvas.width=Math.max(1,Math.round(w*scale));
+      canvas.height=Math.max(1,Math.round(h*scale));
+      const ctx=canvas.getContext('2d',{alpha:false});
+      ctx.fillStyle='#101326';
+      ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.imageSmoothingQuality='high';
+      ctx.drawImage(image,x,y,w,h,0,0,canvas.width,canvas.height);
+      horizontal.hidden=vertical.hidden=ratio===1;
+    }
+    for (const control of [zoom,horizontal.lastElementChild,vertical.lastElementChild]) {
+      control.oninput=()=>draw();
+    }
+    const share=el('input');
+    share.type='checkbox';share.id='share';
+    const consent=el('label','check',share, owner ? 'Share with current and future Open Door players' :
+      'Let the host share my name and memory with current and future Open Door players.');
+    const submit=el('button','primary',owner?'Save memory':'Send for review');
+    const form=el('form','',label,caption,count,el('div','photoBar',pick,clear),frame,
+      small('PNG or JPEG up to 16 MB. Check the preview for private chat, names and coordinates.'),
+      story.shared ? consent : null,
+      owner ? small('Memories start private. Shared memories show your name.') :
+        small('Only you and the host can see it until the host approves it.'),
+      actions(button('Cancel','',close),submit));
+    dialog('Add memory',p(name(worldName())),form);
+    cleanup=()=>{ task++; release(); };
+    file.onchange=async()=>{
+      const selectedFile=file.files[0];
+      if (!selectedFile) return;
+      resetPhoto();
+      const current=task;
+      $('dialogError').textContent='';
+      suspended=submit.disabled=file.disabled=true;
+      try {
+        if (selectedFile.size>16*1024*1024) throw Error('Choose an image under 16 MB.');
+        checkSize(selectedFile,await selectedFile.arrayBuffer());
+        if (current!==task) return;
+        const decoded=await createImageBitmap(selectedFile);
+        if (current!==task) return decoded.close();
+        image=decoded;
+        draw();
+        clear.hidden=frame.hidden=false;
+      } catch (e) {
+        if (current===task) {
+          release();
+          notice(e.message.startsWith('Choose')?e.message:'Couldn’t preview this file. Try a different PNG or JPEG.',true);
+        }
+      } finally {
+        suspended=submit.disabled=file.disabled=false;
+      }
+    };
+    form.onsubmit=async e=>{
+      e.preventDefault();
+      if (suspended || busy) return;
+      const text=caption.value.trim();
+      if (!image && !text) return notice('Add a note or choose a screenshot.',true);
+      if (!owner && !share.checked) return notice('Confirm who can see this memory before sending.',true);
+      let photo='';
+      try {
+        if (image) {
+          for (const side of [1280,1080,900]) {
+            draw(side);
+            photo=canvas.toDataURL('image/png');
+            if (photo.length<=5767168) break;
+          }
+          if (!photo.startsWith('data:image/png;base64,') || photo.length>5767168) throw Error();
+        }
+      } catch {
+        return notice('Couldn’t prepare this screenshot. Try a smaller file.',true);
+      }
+      const shared=story.shared && share.checked;
+      submit.disabled=file.disabled=caption.disabled=share.disabled=true;
+      submit.textContent='Saving…';
+      try {
+        await load({action:'add',world:selected,caption:text,photo,share:shared},
+          {message:owner ? shared?'Memory shared.':'Private memory saved.':'Sent to the host for review.'});
+      } finally {
+        submit.disabled=file.disabled=caption.disabled=share.disabled=false;
+        submit.textContent=owner?'Save memory':'Send for review';
+      }
+    };
+    caption.focus();
+  }
+  function start() {
+    const id = location.hash.slice('#world='.length);
+    load(location.hash.startsWith('#world=') && worldId.test(id) ? view(id) : null);
+  }
+  window.addEventListener('pagehide',()=>{
+    generation++;
+    busy=false;
+    reset('World Story','Checking access…');
+  });
+  window.addEventListener('pageshow',event=>{ if (event.persisted) start(); });
+  start();
+})();
+</script>
+</body>
+</html>

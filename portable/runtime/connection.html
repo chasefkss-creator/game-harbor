@@ -273,7 +273,7 @@ textarea { width: 100%; background: var(--page); color: #eee; margin-top: 8px; f
           <li>Check that the host PC is awake and the game is running. Everyone needs a compatible game version and matching mods.</li>
           <li>Use the same home network. Guest Wi-Fi, mobile data and some VPNs can keep devices apart.</li>
           <li>Compare the address with the running server’s join details. If it changes often, reserve the host PC’s current address in your router’s DHCP settings.</li>
-          <li>If a guest can’t open the invitation, allow inbound TCP 8798 in the host PC’s firewall only from your home subnet <strong id="homeSubnet"></strong>. Keep the firewall on.</li>
+          <li>If a guest can’t open the invitation, allow inbound TCP __GUEST_PORT__ in the host PC’s firewall only from your home subnet <strong id="homeSubnet"></strong>. Keep the firewall on.</li>
           <li>If the game itself is blocked, allow its game port from the same trusted network. Minecraft Java at home normally uses TCP 25576. Check the running world for the actual port.</li>
         </ul>
       </details>
@@ -318,7 +318,7 @@ textarea { width: 100%; background: var(--page); color: #eee; margin-top: 8px; f
         <p>In your router’s DHCP settings, select this PC and reserve <strong class="ip"></strong> so the rule keeps pointing to the right device.</p>
         <h3>3. Add the game rules</h3>
         <p>Open <strong>Port forwarding</strong> on your router. On ASUS, go to <a href="https://www.asus.com/support/faq/1037906/" target="_blank" rel="noopener noreferrer">WAN → Virtual Server / Port Forwarding → Add profile</a>.</p>
-        <p>Never forward Game Harbor (TCP 8798), the owner port, remote controls or the whole PC. Leave DMZ and automatic port mapping (UPnP) off.</p>
+        <p>Never forward Game Harbor (TCP __GUEST_PORT__), the owner port, remote controls or the whole PC. Leave DMZ and automatic port mapping (UPnP) off.</p>
         <div id="rules">
           <h3 id="ruleHeading"></h3>
           <div id="rows"></div>

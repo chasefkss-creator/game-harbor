@@ -166,6 +166,7 @@ dialog .line { justify-content: flex-end; margin-top: 1.35rem; flex-wrap: wrap }
         <h1 id="heading">Game Harbor</h1>
         <p id="intro"></p>
         <button class="primary" id="accept" type="button" hidden>Accept invite</button>
+        <a id="friends" href="/friends" hidden>Friends and Open Door →</a>
         <p class="error" role="alert" id="joinError"></p>
         <noscript>Turn on JavaScript in this browser to use Game Harbor.</noscript>
       </div>
@@ -203,12 +204,13 @@ dialog .line { justify-content: flex-end; margin-top: 1.35rem; flex-wrap: wrap }
     <p id="accessError" class="error" role="alert"></p>
     <ul id="active" aria-label="Current guests"></ul>
     <h3 hidden id="past">Past guests</h3>
+    <p hidden id="returnHint" class="tip">Only invite the original player back. Accepting a new link keeps their worlds and favourites but resets trust, Open Door permissions and their Discord link.</p>
     <ul id="away" aria-labelledby="past"></ul>
   </section>
 </main>
 <dialog class="pad" id="confirm" aria-labelledby="question" aria-describedby="consequence">
   <h2 id="question"></h2>
-  <p id="consequence">They’ll need a new invite to come back. Their worlds will stay saved.</p>
+  <p id="consequence">This removes their account, Discord link and Open Door permissions. Their worlds stay saved. They’ll need a new invite to come back.</p>
   <p role="alert" class="error" id="revokeError"></p>
   <div class="line">
     <button type="button" id="cancel" autofocus>Cancel</button>
@@ -273,13 +275,14 @@ dialog .line { justify-content: flex-end; margin-top: 1.35rem; flex-wrap: wrap }
       describe('Reopen Game Harbor', 'Open Game Harbor from the launcher on this computer to get back in.');
     } else {
       describe('You’ll need an invite', 'Ask the host for a new invite link. Open it on this device while you’re on the same home network.');
+      $('friends').hidden = false;
     }
     return;
   }
 
   document.querySelector('main').classList.remove('guest');
   describe('Invite a friend', 'Your friend can open the link in a browser on their phone or computer while connected to your home network.');
-  for (const id of ['back','invite','access']) $(id).hidden = false;
+  for (const id of ['back','invite','access','friends']) $(id).hidden = false;
   const name = $('name');
   const link = $('link');
   const modal = $('confirm');
@@ -407,7 +410,7 @@ dialog .line { justify-content: flex-end; margin-top: 1.35rem; flex-wrap: wrap }
       const active = data.devices.filter(device => device.scope === 'guest');
       $('active').replaceChildren(...active.map(person => guestRow(person, false)));
       $('away').replaceChildren(...data.away.map(person => guestRow(person, true)));
-      $('past').hidden = data.away.length === 0;
+      $('returnHint').hidden = $('past').hidden = data.away.length === 0;
       $('loadStatus').textContent = active.length ? '' : 'No guests have access yet.';
     } catch (error) {
       $('loadStatus').textContent = '';

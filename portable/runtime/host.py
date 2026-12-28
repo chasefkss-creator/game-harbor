@@ -1,5 +1,6 @@
 """Standalone Game Harbor. One owner browser on loopback, paired guests on the selected LAN."""
 import contextlib
+import errno
 import fcntl
 import hashlib
 from http.cookies import SimpleCookie
@@ -22,6 +23,9 @@ import webbrowser
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
+import account_portal
+import story_photos
+from discord_login import DiscordLogin
 import integrations  # Remove optional provider key from the child process environment.
 from access import OWNER, MAX_AGE, write
 from app import GameHarbor, HOME, PAGES, GUEST_PAGES, UnknownRoute
@@ -32,8 +36,37 @@ import remote_games
 from web import Page
 
 PORT = 8798
+ALTERNATE_PORT = 8808
 BASE = HOME.parent
 PREPARE = threading.Lock()
+# Keep a separate lane for owner actions. Photo loading and uploads must not
+# prevent an owner from turning sharing off. Limits are global and per browser.
+STORY_SLOTS = threading.Condition()
+STORY_LIMITS = {"upload":(2,1), "photo":(12,6), "page":(8,3)}
+STORY_ACTIVE = {}
+
+
+@contextlib.contextmanager
+def story_slot(local, key, lane):
+    total, per_browser = STORY_LIMITS[lane]
+    group = (local, lane)
+    browser = (local, lane, key)
+    with STORY_SLOTS:
+        free = STORY_SLOTS.wait_for(lambda: STORY_ACTIVE.get(group,0) < total
+                                    and STORY_ACTIVE.get(browser,0) < per_browser, timeout=2)
+        if free:
+            for tag in (group,browser):
+                STORY_ACTIVE[tag] = STORY_ACTIVE.get(tag,0) + 1
+    try:
+        yield free
+    finally:
+        if free:
+            with STORY_SLOTS:
+                for tag in (group,browser):
+                    STORY_ACTIVE[tag] -= 1
+                    if not STORY_ACTIVE[tag]:
+                        del STORY_ACTIVE[tag]
+                STORY_SLOTS.notify_all()
 
 
 class Owner:
@@ -89,8 +122,8 @@ def prepare_minecraft(body):
 
 class Handler(Page):
     def identity_headers(self, cookie=None):
-        if cookie:
-            lifetime = "" if self.server.local else f" Max-Age={MAX_AGE};"
+        if cookie is not None:
+            lifetime = "" if self.server.local else f" Max-Age={MAX_AGE if cookie else 0};"
             self.send_header("Set-Cookie", f"{self.cookie_name}={cookie};{lifetime} Path=/; HttpOnly; SameSite=Strict")
 
     def page(self, path):
@@ -100,13 +133,17 @@ class Handler(Page):
             return self.send(data, "text/javascript")
         data = data.replace(b"__PC_NAME__", escape(s.pc).encode()).replace(
             b"__HOME_ADDRESS__", s.app.harbor.bind.encode())
-        return self.send(data.replace(b"__HOME_SUBNET__", str(s.app.home_subnet).encode()), "text/html")
+        data = data.replace(b"__HOME_SUBNET__", str(s.app.home_subnet).encode())
+        return self.send(data.replace(b"__GUEST_PORT__", str(getattr(s.app, "guest_port", PORT)).encode()),
+                         "text/html")
 
     def serve(self, post):
         s = self.server
         app = s.app
         local = s.local
         if self.headers.get_all("Host") != [s.authority] or ipaddress.ip_address(self.client_address[0]) not in s.network:
+            raise PermissionError
+        if any(header in self.headers for header in ("Forwarded","X-Forwarded-Host","X-Forwarded-Proto","X-Forwarded-For")):
             raise PermissionError
         if self.headers.get("Sec-Fetch-Site") == "cross-site" and self.headers.get("Sec-Fetch-Mode") != "navigate":
             raise PermissionError
@@ -115,16 +152,38 @@ class Handler(Page):
         cookie = SimpleCookie(self.headers.get("Cookie", "")).get(self.cookie_name)
         key = cookie.value if cookie else ""
         actor = (OWNER if s.owner.valid(key) else None) if local else app.access.identify(key, "guest")
+        if path == "/api/story" or path.startswith("/api/story/"):
+            if not actor:
+                return self.send({"error":"Open your invitation again."}, code=401)
+            scope = "local" if local else "guest"
+            photo = re.fullmatch(r"/api/story/photo/([0-9a-f]{32})", path)
+            if (not photo and path != "/api/story") or (post and photo):
+                return self.send({"error":"Page not found."}, code=404)
+            large = post and int(self.headers.get("Content-Length","0")) > 32768
+            lane = "upload" if large else "photo" if photo else "page"
+            with story_slot(local, key, lane) as free:
+                if not free:
+                    return self.send({"error":"World Story is busy. Try again shortly."},code=429)
+                try:
+                    if photo:
+                        data = app.story.photo(actor, scope, key, photo[1])
+                        return self.send(data, "image/png", charset=False)
+                    body = None
+                    if post:
+                        self.connection.settimeout(10)
+                        limit = 32768
+                        if large and (local or app.story.can_upload(actor, key)):
+                            limit += story_photos.MAX_URL
+                        body = account_portal.request_body(self, "http://" + s.authority, limit=limit)
+                    if local and not s.owner.valid(key):
+                        raise PermissionError
+                    data = app.api(path, actor, body, scope, key)
+                    return self.send(data, cookie=key if not local and app.access.renew(key,"guest") else None)
+                except PermissionError:
+                    return self.send({"error":"This story is private or no longer shared with you."}, code=403)
         body = None
         if post:
-            if self.headers.get_all("Origin") != ["http://" + s.authority] or self.headers.get_content_type() != "application/json":
-                raise PermissionError
-            length = int(self.headers.get("Content-Length", "0"))
-            if not 1 <= length <= 32768:
-                raise ValueError("Invalid request size.")
-            body = json.loads(self.rfile.read(length))
-            if not isinstance(body, dict):
-                raise ValueError("Expected an object.")
+            body = account_portal.request_body(self, "http://" + s.authority)
             if path == "/api/open" and local:
                 return self.send({"ok": True}, cookie=s.owner.redeem(body.get("token")))
             if path == "/api/pair" and not local and set(body) == {"token"}:
@@ -133,12 +192,18 @@ class Handler(Page):
         if not post:
             if path == "/open" and local:
                 return self.send((ROOT / "open.html").read_bytes(), "text/html")
-            if path == "/play":
+            if path == "/play" or (path == "/friends" and not local):
                 return self.page(path)
             if path == "/":
                 path = "/harbor"
             if path == "/join" or (not actor and path == "/harbor"):
                 return self.page("/invite")
+        if path == "/api/people" and (not local or actor == OWNER):
+            reply = app.accounts.handle("local" if local else "guest", key, body)
+            refreshed = reply.session
+            if refreshed is None and not local and app.access.renew(key, "guest"):
+                refreshed = key
+            return self.send(reply.data, cookie=refreshed)
         if not actor:
             return self.send({"error": "Open a fresh invitation."}, code=401)
         export = re.fullmatch(r"/export/([a-f0-9]{64})[.]mrpack", path)
@@ -180,6 +245,19 @@ def endpoint(address, network, name, app, owner=None):
     return s
 
 
+def guest_endpoint(net, name, app, port=None):
+    """Keep the guest address on the selected home interface."""
+    subnet = ipaddress.ip_network(net["subnet"])
+    if port is not None:
+        return endpoint((net["address"], port), subnet, name, app)
+    try:
+        return endpoint((net["address"], PORT), subnet, name, app)
+    except OSError as err:
+        if err.errno != errno.EADDRINUSE:
+            raise
+    return endpoint((net["address"], ALTERNATE_PORT), subnet, name, app)
+
+
 def open_owner(server):
     url = "http://" + server.authority + "/open#" + server.owner.issue()
     print("Your private owner link expires in two minutes. Keep it on this PC.\n" + url, flush=True)
@@ -206,9 +284,20 @@ def run(settings):
         signal.signal(sig, lambda *_: stopped.set())
     with contextlib.ExitStack() as stack:
         local = stack.enter_context(endpoint(("127.0.0.1", 0), ipaddress.ip_network("127.0.0.1/32"), name, app, Owner()))
-        guest = stack.enter_context(endpoint((net["address"], PORT), ipaddress.ip_network(net["subnet"]), name, app))
+        guest = stack.enter_context(guest_endpoint(net, name, app))
+        app.guest_port = guest.server_port
         app.access.lan = "http://" + guest.authority
-        for server in (local, guest):
+        servers = [local, guest]
+        try:
+            provider = DiscordLogin.load()
+            if provider:
+                app.accounts.links.provider = provider
+                servers.append(stack.enter_context(account_portal.endpoint(app.accounts)))
+                print("Discord sign-in is enabled for the configured HTTPS proxy.")
+        except (ValueError, OSError):
+            app.accounts.links.provider = None
+            print("Discord sign-in is off. Check discord.json and the local proxy port. Guest invitations still work.")
+        for server in servers:
             threading.Thread(target=server.serve_forever, daemon=True).start()
             stack.callback(server.shutdown)
         print("Keep this window open for invitations and Game Night. Press Enter for a fresh owner link.\n"
@@ -236,7 +325,7 @@ def run(settings):
                         return
                     try:
                         home_network.restore(net)
-                        guest = stack.enter_context(endpoint((net["address"], PORT), ipaddress.ip_network(net["subnet"]), name, app))
+                        guest = stack.enter_context(guest_endpoint(net, name, app, app.guest_port))
                     except ValueError:
                         if any(link["interface"] == net["interface"] and link["id"] != net["id"]
                                for link in home_network.discover()):
@@ -267,7 +356,7 @@ def main():
     except BlockingIOError:
         print("Game Harbor is already open. Press Enter in its terminal to reopen the dashboard.")
     except (ValueError, OSError, KeyError, TypeError) as err:
-        print(str(err) if type(err) is ValueError else "Unable to open the saved network. Check your connection and port 8798, then reopen setup.")
+        print(str(err) if type(err) is ValueError else "Unable to open the saved network. Check your connection and ports 8798 and 8808, then reopen setup.")
     else:
         return
     if sys.stdin.isatty():

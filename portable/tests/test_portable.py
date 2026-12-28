@@ -1,5 +1,6 @@
 """Exercise the installer, separate owner, browser guests and Game Night entirely on loopback."""
 import contextlib
+import errno
 import hashlib
 from http.client import HTTPConnection
 import ipaddress
@@ -168,6 +169,7 @@ class Household(unittest.TestCase):
         for server in (local, first, restored):
             server.__enter__.return_value = server
             server.authority = NET['address'] + ':8798'
+            server.server_port = host.PORT
         event = MagicMock()
         event.wait.side_effect = [False,False,False,True]
         with patch.object(host,'BASE',self.base), patch.object(host,'GameHarbor',return_value=app), \
@@ -180,6 +182,17 @@ class Household(unittest.TestCase):
         self.assertEqual(start.call_args_list[1],start.call_args_list[2])
         self.assertEqual(app.access.lan,'http://'+NET['address']+':8798')
         app.harbor.tick.assert_called_once()
+
+    def test_busy_default_port_uses_alternate_on_same_interface(self):
+        with patch.object(host, "endpoint", side_effect=[OSError(errno.EADDRINUSE, "in use"), "alternate"]) as bind:
+            self.assertEqual(host.guest_endpoint(NET, "Den", None), "alternate")
+            self.assertEqual(bind.call_args_list[0].args[0], (NET["address"], host.PORT))
+            self.assertEqual(bind.call_args_list[1].args[0], (NET["address"], host.ALTERNATE_PORT))
+            self.assertEqual(bind.call_args_list[0].args[1], bind.call_args_list[1].args[1])
+        with patch.object(host, "endpoint", side_effect=OSError(errno.EADDRNOTAVAIL, "wrong address")) as bind:
+            with self.assertRaises(OSError):
+                host.guest_endpoint(NET, "Den", None)
+            bind.assert_called_once()
 
     def test_steamcmd_search_only_selects_supported_folders(self):
         with patch.object(platform_tools.shutil,'which',return_value=None), \

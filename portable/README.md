@@ -8,9 +8,53 @@ Host a game from your Linux PC and invite people from their own browsers. This i
 2. Right-click **Install Game Harbor.sh** and choose **Run as a Program**. If your file manager opens a text editor, right-click the folder, choose **Open Terminal Here** and run `sh "Install Game Harbor.sh"`. Use your regular desktop account. Opening **setup.html** by itself shows a demo.
 3. Give the PC a short name people will recognize. Choose your home Wi-Fi or Ethernet. If you see two choices, use the one connected to the same router as your friends. Leave public or shared Wi-Fi off. Review the folder and click **Install Game Harbor**.
 4. Open **Game Harbor** in your applications menu. Keep the terminal open. Its private owner link expires after two minutes. Press Enter in that terminal to open the host dashboard again. Keep this link to yourself.
-5. Choose **Invite a friend**, enter their name, then send that link privately. It works once, for 15 minutes. Your friend connects to the same home network, opens the link in a browser and chooses **Accept invite**. They can browse games, request a server or RSVP. Use **Approvals** to review requests. Use **Invite a friend** again to remove access or invite a returning guest.
+5. Choose **Friends → Invite a friend** and enter a name. Use **Copy for Discord** to prepare a private message. Send it to one person. The link works once for 15 minutes on the same home network. Your friend chooses **Accept invite**, then **Play as guest** or **Save account**. Either option lets them request a game or RSVP.
 
 If you don't see an app shortcut, run `"$HOME/.local/share/game-harbor/Game Harbor"` in a terminal. Run **Game Harbor Setup** again to choose a different home network. This installer never changes your router, firewall or operating system packages and never starts a game by itself.
+
+## Let a friend start a saved world
+
+Open Door is for Minecraft Java worlds saved by the host on the home network. The host PC must be awake with Game Harbor running. Your browser can be closed. Guests still need their own game, compatible mods and Minecraft login.
+
+1. Start a Minecraft world on the host PC. Save and stop it normally. Go to **Friends → Open Door**. Use **Name world** to give the save a name everyone recognizes.
+2. Have your friend choose **Save account** in Friends. Check that the invite reached the right person. Beside their name choose **Manage → Trust friend**.
+3. Choose **Choose players** on the world and allow that friend. They can favourite that world and press **Start world**. Once it is ready, they can copy the address into Minecraft Java's Multiplayer screen under **Direct Connection**.
+4. To schedule a session, plan a Game Night on the main screen. Choose **Invite** next to a paired friend in Friends to flag that event on their Harbor screen. They still choose their RSVP. A Game Night invite gives no standing permissions.
+
+The friend can start the shared save with its existing settings. They cannot replace a running world, manage players, change the pack or operate the console. **Edit access** removes permission for one world. **Remove trust** clears all their starts. These controls govern Harbor. Existing connections, known game addresses and the game's own player list are separate.
+
+Open Door waits 20 minutes after a successful launch, then saves and stops after 10 minutes of confirmed inactivity. A manual stop or the host's own game timer can still end the session. On the next Open Door start, friends continue the latest clean shared save. **Resume world** from Requests creates a separate copy. If sharing is paused, inspect the last good save, resume a copy, check it in game, then save, stop and share that copy.
+
+## Account choices
+
+- **Play as guest** skips account creation. **Save account** keeps your preferences on this host. No email or password is required. Home invitations and sessions use private-network HTTP. Use a network and browser you trust. Keep invitation links private.
+- Under **Your account**, choose whether to share online status with other saved profiles here. It starts hidden. The host can see who is paired and can remove access. Sign out on shared computers.
+- **Switch devices** moves a saved profile to another browser on the same home network. Open the private link on the new device, then enter the six digits from the old one within two minutes. Keep the code separate. The previous browser signs out.
+- After signing out, use a linked Discord account or ask the host to choose **Invite again**. A new invitation restores the reserved profile name and worlds, resets trust and disconnects Discord. The host can approve individual worlds again.
+- **Delete account** removes your profile, Discord link, preferences and permissions. You remain a guest. **Revoke access** also ends the guest pairing. Saved worlds, historical game records and the reserved player name stay on the host.
+- **Discord sign-in** is optional and starts disabled. Copying an invitation into Discord works without it. The [Discord guide](Discord%20sign-in.md) covers setup for hosts who already manage HTTPS.
+
+## World Story
+
+Open **World Story** on the dashboard, or pick a world in **Friends → Open Door**. This version covers host-owned Minecraft Java worlds on the home network. The story lives on your Linux host. Friends can use a browser on a phone, Windows or Linux.
+
+1. **Revisit a session.** The first card appears once the server is ready. Refresh after saving and stopping to see time hosted, observed players and milestones. Open **Player details** to see in-game names as the host. Older saves can have notes right away. Session tracking starts with this version.
+2. **Add a memory.** Write a note, choose a PNG or JPEG screenshot, or do both. Zoom in to crop out private chat, names or coordinates. Review the actual picture before saving. The browser prepares a smaller copy and the host removes image metadata. Harbor leaves the original file alone and never takes screenshots automatically.
+3. **Check who can see it.** The story and host memories start private. Use **Sharing → Preview as friend**. To enable sharing, first give at least one trusted player Open Door access to that world. Current and future trusted players with that grant can see past and future session summaries, selected milestone titles and the memories you share. Observed game names stay on the host. The author's Harbor name accompanies a shared memory.
+4. **Review submissions.** A friend can send a note or photo for review. Only the host and author see it until the host approves it. Open **Review** to approve or delete. Authors can delete their own memories while they have access.
+5. **Change access.** Turn off sharing or remove a player's Open Door grant to block future reads, including image links. Removing a grant also removes that player's pending submissions on that world. Removing the last grant closes sharing. Turning it back on restores earlier shared memories. Approved memories and their attribution remain until deleted, even after an account is removed. Harbor cannot recall copies people saved.
+
+Open Door sessions stay together through a rename or a new permission grant. Manual **Resume world** starts a new, private story. The host can follow **Earlier story** to the source. A standalone game save contains no timeline. For a full backup, stop the games and Harbor and preserve the complete data folder.
+
+**How to read the numbers.** Time hosted runs from ready through a confirmed shutdown. The local summary reads a bounded portion of the current Minecraft server output for recognized joins, departures and advancements. A player name here describes a game character. Harbor makes no match to account names or RSVPs. It never copies the chat or raw console into the story. Modded or localized output, long logs, crashes and missing events can leave gaps. A missing end contributes no time to totals.
+
+**Limits.** Each world holds up to 300 memories. A friend can have eight new submissions awaiting review per world. Captions allow up to 400 characters. Choose screenshots up to 16 MiB. Harbor stores a cleaned PNG up to 1,280 pixels per side. All worlds share 512 MiB of photo space. If space is low, save a text note instead.
+
+## Safe Copy
+
+Open **Safe Copy** from the host shortcuts. Select a saved Minecraft Java world and keep its original pack or choose a prepared pack for the same Minecraft version. **Compare mods** counts added and removed server files when the original manifest is available. **Start trial** stages a separate world copy and shows the local address when ready. Join from Minecraft on the host PC. Save and stop the trial there, or let its one-hour timer end it.
+
+Trials use the same Minecraft server slot as normal sessions. Keep the slot free and schedule trials around Game Night. Recent trials show startup time when a server reaches Ready. Treat that as a startup check. Performance depends on what happens after you join. Results and copies stay on the host. To play the original again, resume its save from Harbor. Trial progress stays separate.
 
 ## Pick a game
 
@@ -19,7 +63,7 @@ If you don't see an app shortcut, run `"$HOME/.local/share/game-harbor/Game Harb
 - **Valheim** — Install the Linux Valheim Dedicated Server tool using Steam. For friends away, select **Crossplay** to get a join code. Send the password separately.
 - **Project Zomboid and Palworld** — Install SteamCMD from your distribution or put a complete executable SteamCMD installation at `~/Steam/steamcmd.sh`. Choose the game and use its install button to fetch that game’s server. Use a password for online play.
 
-The standard dashboard, invitations and chat are for the trusted home network. An away friend uses the game’s own connection screen. Open **Connection help** and select the game for instructions. See [Connection guide](Connection%20guide.md). Setting an address only tells Harbor what to copy into an invite. It does not buy a relay or open a port.
+The dashboard, invitations and chat are for the trusted home network. If TCP 8798 is already in use, the host tries TCP 8808 on the same interface. Use the address and port in the invitation. An away friend uses the game’s own connection screen. Open **Connection help** and select the game for instructions. See [Connection guide](Connection%20guide.md). Setting an address only tells Harbor what to copy into an invite. It does not buy a relay or open a port.
 
 ## Find and add mods
 

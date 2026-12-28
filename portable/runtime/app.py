@@ -4,6 +4,9 @@ import re
 import time
 
 from access import Access, OWNER
+from accounts import Accounts
+from open_door import OpenDoor
+from world_story import WorldStory
 from dedicated import Dedicated
 from friends import FriendLinks
 from harbor import Harbor, VERSION
@@ -17,10 +20,10 @@ PAGES = {route: ROOT/name for route, name in {
     "/harbor":"web/host.html", "/art.js":"preview/art.js", "/approvals":"web/approvals.html",
     "/harbor.js":"web/harbor.js", "/valheim.js":"web/valheim.js", "/dedicated.js":"web/dedicated.js",
     "/game-night.js":"web/game-night.js", "/share.js":"web/share.js", "/play":"web/play.html",
-    "/invite":"access.html", "/help":"connection.html", "/minecraft":"minecraft.html",
+    "/safe-copy":"web/safe-copy.html", "/story":"web/story.html", "/friends":"web/people.html", "/invite":"access.html", "/help":"connection.html", "/minecraft":"minecraft.html",
     "/games":"games.html", "/packs":"web/packs.html", "/workshop":"web/workshop.html",
     "/integrations":"web/integrations.html", "/bedrock":"bedrock.html"}.items()}
-GUEST_PAGES = {"/harbor", "/art.js", "/harbor.js", "/valheim.js", "/dedicated.js", "/game-night.js", "/share.js", "/play"}
+GUEST_PAGES = {"/story", "/friends", "/harbor", "/art.js", "/harbor.js", "/valheim.js", "/dedicated.js", "/game-night.js", "/share.js", "/play"}
 
 
 class UnknownRoute(ValueError):
@@ -38,6 +41,9 @@ class GameHarbor:
         self.access = Access(home)
         self.harbor = Harbor(home/"harbor")
         self.harbor.nights = GameNight(self.harbor, self.access, VERSION)
+        self.harbor.door = OpenDoor(self.harbor)
+        self.accounts = Accounts(self)
+        self.story = WorldStory(self)
         self.valheim = Rooms(self.harbor.root)
         self.dedicated = Dedicated(self.harbor.root, self.guest_of)
         self.friends = FriendLinks(self)
@@ -82,6 +88,13 @@ class GameHarbor:
         post = body is not None
         owner = actor == OWNER
         h = self.harbor
+        if path == "/api/safe-copy":
+            if not owner or scope != "local":
+                raise PermissionError()
+            import safe_copy
+            return safe_copy.handle(h, actor, body)
+        if path == "/api/story":
+            return self.story.handle(actor, scope, token, body)
         if path == '/api/dedicated-host':
             if owner or scope != 'guest' or not post or not peer:
                 raise PermissionError()
@@ -137,8 +150,9 @@ class GameHarbor:
             requests = h.list_requests(actor,owner)
             if owner:
                 share.annotate(self, requests)
+            night = h.nights.view(actor, scope, token)
             return dict(**h.catalog(), requests=requests, actor=actor, owner=owner,
-                        night=h.nights.view(actor, scope, token),
+                        night=night, invited=not owner and self.accounts.pulse(token, night),
                         directStart=self.direct_start(actor,scope,token),
                         new_players=0)
         m = re.fullmatch(r"/api/harbor/([0-9a-f]+)/stop", path)

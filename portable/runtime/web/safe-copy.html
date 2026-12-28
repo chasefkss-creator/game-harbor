@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Safe Copy · Game Harbor</title>
+<style>
+:root{color-scheme:dark;font:16px/1.5 Inter,system-ui,sans-serif;color:#f0efff;background:#101324}
+*{box-sizing:border-box}
+body{margin:0}
+header{border-bottom:1px solid #353858;background:#16192f}
+nav,main{width:min(1060px,92vw);margin:auto}
+nav{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 0}
+main{padding:34px 0}
+a{color:#ded2ff}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(2rem,5vw,3.2rem);letter-spacing:-.05em;line-height:1.1}
+h2{font-size:1.23rem}
+p{color:#c5c8df;margin-top:.4rem}
+.hero{padding:clamp(22px,5vw,44px);border-radius:20px;border:1px solid #4e4779;background:linear-gradient(115deg,#382957,#1f304b)}
+.hero p{max-width:48ch}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;margin-top:18px;align-items:start}
+.panel{padding:20px;border-radius:16px;background:#1a1e36;border:1px solid #393e61}
+label{display:block;margin-top:14px;font-weight:650}
+select,button{min-height:44px;border:1px solid #51577f;border-radius:9px;background:#262b49;color:inherit;font:inherit;padding:8px 12px}
+select{width:100%;margin-top:5px}
+button{cursor:pointer}
+button:disabled{cursor:default;opacity:.55}
+.primary{background:#cbbbff;color:#1d1638;font-weight:700;border-color:transparent}
+button:focus-visible,a:focus-visible,select:focus-visible{outline:3px solid #a1ecd8;outline-offset:3px}
+.buttons{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.card{padding:13px 0;border-top:1px solid #3a4061;margin-top:12px}
+.card p,code{overflow-wrap:anywhere}
+code{color:#9ff0d9}
+#status{color:#a1ecd8}
+#error{color:#ffb8c9}
+small{color:#bfc4e2}
+@media(max-width:710px){.grid{grid-template-columns:minmax(0,1fr)}main{padding-top:20px}}
+</style>
+</head>
+<body>
+<header><nav aria-label="Main navigation"><strong>Game Harbor</strong><a href="/harbor">Back to Harbor</a></nav></header>
+<main>
+<section class="hero">
+<h1>Safe Copy</h1>
+<p>Try a Minecraft Java modpack on a copy of your world. Play the trial on this PC and keep your original save ready to use.</p>
+</section>
+<p id="status" role="status"></p><p id="error" role="alert"></p>
+<div class="grid">
+<section class="panel">
+<h2>Set up a trial</h2>
+<label for="world">Saved world</label>
+<select id="world"></select>
+<label for="pack">Server modpack</label>
+<select id="pack"></select>
+<p id="hint"></p>
+<div class="buttons">
+<button id="compare" type="button" disabled>Compare mods</button>
+<button id="start" class="primary" type="button" disabled>Start trial</button>
+</div>
+<p id="comparison" role="status"></p>
+<p><small>Allow up to one hour. The trial uses the Minecraft server slot on this PC.</small></p>
+</section>
+<section class="panel">
+<h2>Recent trials</h2>
+<div id="trials"><p>Loading trials…</p></div>
+<div class="buttons"><button id="refresh" type="button">Refresh</button></div>
+</section>
+</div>
+</main>
+<script>
+'use strict';
+const el=id=>document.getElementById(id);
+const active=new Set(['starting','running','stopping']);
+let view,working=false, comparison=null;
+function option(text,value){return new Option(text,value);}
+function text(tag,value){const node=document.createElement(tag);node.textContent=value;return node;}
+function render(){
+  const saved=el('world').value; const chosen=el('pack').value;
+  const world=view.worlds.find(row=>row.id===saved)||view.worlds[0];
+  el('world').replaceChildren(...view.worlds.map(row=>option(row.name+' · '+row.version,row.id)));
+  if(world)el('world').value=world.id;
+  else el('world').append(option('No saved worlds',''));
+  const packs=view.packs.filter(pack=>pack.version===world?.version);
+  el('pack').replaceChildren(option('Keep this save’s modpack',''),...packs.map(pack=>option(pack.title,pack.revision)));
+  if(packs.some(pack=>pack.revision===chosen))el('pack').value=chosen;
+  el('hint').textContent=world?(view.busy?'Save and stop the current Minecraft session before starting a trial.':
+    packs.length?'Choose a prepared pack for Minecraft '+world.version+'.':'Prepare another pack for Minecraft '+world.version+' in My mods.'):
+    'Save and stop a home-network world to get started.';
+  const output=el('trials');
+  output.replaceChildren();
+  if(!view.trials.length)output.append(text('p','Your trials will appear here.'));
+  const selected=el('pack').value;
+  el('start').disabled=!world||working||view.busy;
+  el('compare').disabled=!world||working;
+  el('comparison').textContent=comparison?.world===world?.id&&comparison?.revision===selected?comparison.summary:'';
+  for(const run of view.trials){
+    const card=text('article',''); card.className='card';
+    card.append(text('h3',run.pack+' · Minecraft '+run.version),text('small',new Date(run.at*1000).toLocaleString()),
+      text('p',run.message));
+    if(run.readySeconds!==null)card.append(text('p','Ready in '+run.readySeconds+' seconds.'));
+    if(run.address&&run.status==='running'){
+      card.append(text('p','On this PC, open Minecraft Java → Multiplayer → Direct Connection.'),text('code',run.address));
+    }
+    if(active.has(run.status)&&run.status!=='stopping'){
+      const button=text('button','Save and stop trial');
+      button.disabled=working;
+      button.onclick=()=>request({action:'stop',id:run.id});
+      const row=text('div','');row.className='buttons';row.append(button);card.append(row);
+    }
+    output.append(card);
+  }
+}
+async function request(body){
+  if(working)return;
+  working=true;
+  el('error').textContent='';
+  if(view)render();
+  try{
+    const response=await fetch('/api/safe-copy',body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'});
+    const result=await response.json();
+    if(!response.ok)throw Error(result.error||'Couldn’t open Safe Copy.');
+    if(body?.action==='compare'){
+      comparison={...body,summary:(result.known?
+        result.added+' server mod files added · '+result.removed+' removed. A changed file counts as one of each.':
+        'This save has no stored mod list to compare.')+
+        (result.originalReadySeconds===null?'':' Original session ready in '+result.originalReadySeconds+' seconds.')};
+    }else{
+      view=result;
+      if(body)el('status').textContent=body.action==='start'?'Trial requested. Check Recent trials for progress.':'Trial is saving and stopping.';
+    }
+  }catch(e){el('error').textContent=e.message;}
+  finally{working=false;if(view)render();}
+}
+function select(action){return request({action,world:el('world').value,revision:el('pack').value});}
+el('world').onchange=()=>{el('pack').value='';render();};
+el('pack').onchange=render;
+el('compare').onclick=()=>select('compare');
+el('start').onclick=()=>select('start');
+el('refresh').onclick=()=>request();
+setInterval(()=>{if(!document.hidden&&view?.trials.some(run=>active.has(run.status)))request();},5000);
+request();
+</script>
+</body>
+</html>

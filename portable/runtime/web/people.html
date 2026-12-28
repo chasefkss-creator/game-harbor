@@ -1,0 +1,743 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Friends · Game Harbor</title>
+<style>
+:root {
+  color-scheme:dark;
+  font:100%/1.5 'Adwaita Sans', system-ui, sans-serif;
+  --panel:#161a31; --line:#323754; --muted:#b7bdd9; --lilac:#c8afff; --aqua:#8deed6; --rose:#ffb3bd;
+  background:#0d1020; color:#f6f5ff;
+}
+* { box-sizing:border-box }
+[hidden] { display:none!important }
+body { margin:0; min-height:100vh; background:radial-gradient(ellipse at 35% 0,#29224f70,transparent 60%) }
+header { border-bottom:1px solid #282943; background:#101326 }
+nav,main { margin:auto; width:min(92%,68rem) }
+nav,.brand,.tag,.pair,.row,.actions,.chip,.btn,.foot,a { display:flex; align-items:center; gap:.65rem; flex-wrap:wrap }
+nav { justify-content:space-between; min-height:4.25rem; padding-block:.55rem }
+.brand { font-size:1.35rem; font-weight:740; letter-spacing:-.04em }
+.brand svg { width:2.15rem; height:2.15rem; stroke:none }
+svg { width:1.25rem; height:1.25rem; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; flex:none }
+main { padding-block:1.5rem 4rem; overflow-wrap:anywhere }
+h1,h2,h3,p { margin:0 }
+h1,h2,h3 { letter-spacing:-.035em; line-height:1.2 }
+h1 { font-size:clamp(1.75rem,4vw,2.25rem) }
+h2 { font-size:1.3rem }
+h3 { font-size:1.06rem; letter-spacing:-.015em }
+p,small { color:var(--muted); margin-top:.42rem }
+small { display:block; font-size:.875rem; margin-top:.2rem }
+a { text-decoration:none; color:#d6c6ff; font-weight:600; font-size:.94rem; min-height:2.75rem }
+a:not(.btn):hover { text-decoration:underline }
+.btn,input,textarea { border:1px solid #444b6d; border-radius:.75rem; min-height:2.75rem; padding:.6rem .9rem; color:inherit; font:inherit; max-width:100% }
+.btn { cursor:pointer; background:#272b4a; justify-content:center; gap:.5rem; font-weight:605; font-size:.92rem; line-height:1.3 }
+.primary { background:var(--lilac); color:#19102d; border-color:transparent }
+.light { background:transparent; color:#dac7ff; border-color:transparent; padding-inline:.55rem }
+.danger { background:#3b243a; color:var(--rose); border-color:#693b52 }
+.btn:hover { filter:brightness(1.13); border-color:#bbb0e5 }
+.btn[aria-disabled=true] { cursor:wait; opacity:.75 }
+:focus-visible { outline:3px solid var(--aqua); outline-offset:3px }
+input,textarea { background:#0b0f21; width:100%; margin:.5rem 0; resize:vertical }
+input::placeholder { color:#9da6c6 }
+label { display:block; margin-top:1rem; font-weight:600 }
+section,dialog,.notice {
+  border:1px solid var(--line); background:var(--panel); border-radius:1.25rem;
+  padding:clamp(1.1rem,2.4vw,1.55rem); min-width:0;
+}
+#hero { background:linear-gradient(105deg,#29234d,#222242); border-color:#4e4b7c; position:relative; isolation:isolate; overflow:hidden; padding:clamp(1.25rem,3vw,2rem) }
+#intro { max-width:58% }
+#scene { position:absolute; z-index:-1; right:0; top:0; height:100%; width:51%; stroke:none; overflow:hidden;
+  mask-image:linear-gradient(90deg,transparent,#000 40%) }
+#intro p { color:#d4d5ef; max-width:30rem }
+.tag { color:var(--aqua); font-size:.85rem; font-weight:650; margin-bottom:.5rem }
+.tag svg { width:1rem; height:1rem }
+.actions { margin-top:1.15rem }
+.actions:empty { display:none }
+#panels { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1.15rem; margin-top:1.15rem; align-items:start }
+#panels:empty { display:none }
+.pair { flex-wrap:nowrap; justify-content:space-between }
+.chip { font-size:.79rem; padding:.22rem .6rem; border-radius:1rem; background:#302950; color:#dfd0ff; font-weight:650; gap:.38rem; line-height:1.35; max-width:100% }
+.chip.good { color:var(--aqua); background:#193c42 }
+.chip.neutral { color:#c2cbea; background:#272d48 }
+.chip svg { width:.95rem; height:.95rem }
+.row { padding-block:1rem; gap:.75rem }
+.row+.row,.separated { border-top:1px solid var(--line) }
+.row:last-child { padding-bottom:0 }
+.row>.actions { margin-top:0; gap:.5rem }
+.name { flex:1 1 8rem; min-width:0 }
+.name h3 { display:flex; align-items:center; flex-wrap:wrap; gap:.4rem }
+.mark {
+  display:grid; place-items:center; width:2.75rem; height:2.75rem; border-radius:50%; font-weight:690;
+  color:#ded0ff; background:linear-gradient(135deg,#62418b,#382857);
+}
+.mark.mint { background:linear-gradient(135deg,#1f6468,#193a4e); color:var(--aqua) }
+.mark.peach { background:linear-gradient(135deg,#7c425a,#482233); color:#ffdcc5 }
+.mark.blue { background:linear-gradient(135deg,#334f93,#263368); color:#d1e0ff }
+.mark.cube { border-radius:.85rem; background:linear-gradient(145deg,#284e54,#24294b); color:var(--aqua) }
+.mark.cube svg { width:1.65rem; height:1.65rem }
+.blurb { font-size:.925rem; margin:.55rem 0 .35rem }
+.world { margin-top:1rem; border:1px solid var(--line); border-radius:1rem; padding:1rem; background:#11162c }
+.world .row { padding:0; flex-wrap:nowrap }
+.world .actions { margin-top:.95rem }
+.world .star { min-width:2.75rem; padding:.55rem }
+.star[aria-pressed=true] svg { color:#ffda96; fill:currentColor }
+.address { user-select:all; font-size:1rem; display:block; color:var(--aqua); margin-top:.8rem }
+.empty { padding:1.8rem .85rem; background:#10152b88; border-radius:1rem; text-align:center; margin-top:1rem }
+.empty svg { color:var(--lilac); width:2.1rem; height:2.1rem; margin-bottom:.55rem }
+.empty a { justify-content:center; margin-top:.3rem }
+.notice { margin-top:1rem; background:linear-gradient(110deg,#193741,#171b31 65%); border-color:#30505a }
+.notice .row { padding:0 }
+.foot { margin-top:1rem; justify-content:space-between }
+.foot p { font-size:.87rem; margin:0 }
+dialog { color:inherit; width:min(92%,30rem); overflow:auto; overflow-wrap:anywhere; box-shadow:0 24px 100px #050615ad; max-height:90vh; max-height:90dvh }
+dialog::backdrop { background:#06091ccc }
+#close { padding:.5rem; min-width:2.75rem }
+dialog .actions { justify-content:flex-end }
+dialog .separated { margin-top:1rem; padding-top:1rem }
+#toast,#error { padding:.75rem 1rem; margin-top:1rem; color:var(--aqua); border-radius:.75rem; font-size:.95rem; background:#183744 }
+#error,#dialogError { color:var(--rose); background:#3b243a }
+#dialogError { padding:.65rem .9rem; border-radius:.75rem }
+#dialogStatus { color:var(--aqua) }
+#toast:empty,#error:empty,#dialogError:empty,#dialogStatus:empty { display:none }
+@media(max-width:52rem){
+  #panels { grid-template-columns:1fr; gap:1rem }
+  #intro { max-width:68% }
+  #scene { mask-image:linear-gradient(90deg,transparent,#000 64%) }
+}
+@media(max-width:38rem){
+  nav { min-height:3.8rem }
+  .brand { font-size:1.1rem; gap:.38rem }
+  .brand svg { width:1.65rem; height:1.65rem }
+  main { padding-top:1rem }
+  #hero { padding:1.2rem 1.15rem }
+  #intro { max-width:100% }
+  #scene { width:100%; height:10.5rem; mask-image:linear-gradient(180deg,#000 40%,transparent),linear-gradient(90deg,transparent 21%,#000 85%); mask-composite:intersect; opacity:.68 }
+  #intro h1,#intro .tag { max-width:72%; text-shadow:0 1px 4px #0d1020 }
+  #intro p { text-shadow:0 1px 3px #0d1020 }
+  .actions .btn { flex:1 1 auto }
+  .row>.actions { width:100% }
+  .row>.actions:empty { display:none }
+  .row>.name { flex-basis:7rem }
+  .world { padding:.85rem }
+  dialog .row { gap:.6rem }
+  .notice .row>.btn { width:100% }
+}
+@media(max-width:24rem) {
+  .brand { font-size:1rem }
+  nav a { font-size:.86rem; gap:.25rem }
+  .row { gap:.6rem }
+  .btn { padding-inline:.75rem }
+  .world .mark { display:none }
+}
+</style>
+</head>
+<body>
+<svg aria-hidden="true" style="position:absolute;height:0;width:0">
+<symbol id="door" viewBox="0 0 24 24"><path d="M3 21h18M5 21V5a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1v16M6 4l8-2v20l-8-1m5-9v1"/></symbol>
+<symbol id="friends" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 20v-1c0-3 3-5 7-5s7 2 7 5v1M16 4.5a3.5 3.5 0 0 1 0 7m2 3q4 1 4 5"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 20v-1c0-3 3-5 7-5s7 2 7 5v1m3-14v8m-4-4h8"/></symbol>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+<symbol id="star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.8 6.4 1-4.6 4.4 1.1 6.3-5.7-3-5.7 3 1.1-6.3-4.6-4.4 6.4-1z"/></symbol>
+<symbol id="world" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5"/></symbol>
+<symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3M12 15v2"/></symbol>
+<symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h1"/></symbol>
+<symbol id="refreshIcon" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-7l3 3m-6 0h6V2"/></symbol>
+<symbol id="closeIcon" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+</svg>
+<header>
+  <nav>
+    <span class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M3 25 21 3v23H3Z" fill="#b692ff"/><path d="M24 10 37 26H24Z" fill="#8059ff"/><path d="M3 29h34l-5 6H9Z" fill="#9b73ff"/><path d="M21 3v23H11Z" fill="#9064fa"/></svg>Game Harbor</span>
+    <a id="back" href="/harbor" hidden><svg aria-hidden="true"><use href="#arrow"/></svg>Back to Harbor</a>
+  </nav>
+</header>
+<main>
+  <section id="hero" aria-labelledby="heading">
+    <svg id="scene" viewBox="0 0 510 245" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <defs>
+        <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#25244e"/><stop offset=".54" stop-color="#8559a5"/><stop offset=".86" stop-color="#f48f89"/><stop offset="1" stop-color="#ffd8a4"/></linearGradient>
+        <linearGradient id="sea" x2="0" y2="1"><stop stop-color="#79538b"/><stop offset="1" stop-color="#191c45"/></linearGradient>
+        <radialGradient id="light"><stop stop-color="#ffe4b1" stop-opacity=".75"/><stop offset="1" stop-color="#ffc2a1" stop-opacity="0"/></radialGradient>
+        <path id="pine" d="m0 0 9 20h-5l10 14H8l10 16H3v7h-6v-7h-15l10-16h-6L-4 20h-5Z"/>
+      </defs>
+      <path fill="url(#sky)" d="M0 0h510v165H0z"/>
+      <path fill="url(#light)" d="M160 0h290v253H160z"/>
+      <path fill="#ffdfad" d="M247 150a47 47 0 1 1 94 0z"/>
+      <path fill="#fff1db" d="M413 32h2v2h-2zm-45-14h2v2h-2zM168 35h3v3h-3zm65 20h2v2h-2zm-15-32h2v2h-2zm80 39h3v3h-3zm150 24h2v2h-2zM324 21l1.5 4 4 1.5-4 1.5-1.5 4-1.5-4-4-1.5 4-1.5z"/>
+      <g fill="#ffc3af" opacity=".48"><path d="m105 87 12-7h65l-10 7zm240 24 15-9h59l-13 9zm-162 18 11-7h85l-9 7zM352 59l17-9h79l-12 9z"/></g>
+      <path fill="#ab6593" d="m0 101 92 22 28-25 63 29 28-10 47 23 35 10 43-17 56-7 89-28h29v66H0z"/>
+      <path fill="#58487c" d="m0 98 114 14 26-14 74 40 103 19 77-43 45 6 71-41v83H0z"/>
+      <path fill="url(#sea)" d="M0 155h510v90H0z"/>
+      <path fill="#ffd1a0" opacity=".62" d="M222 156h137l-16 3h-95zm47 7h54l-12 2h-59zm-46 10h66l-17 3h-31zm57 11h53l-26 3h-13zm-42 8h59l-20 3h-46zm-37 11h53l-16 2h-49z"/>
+      <g fill="#2e2954"><path d="M0 110l98 7 57 18 82 27H0zm510-20-78 21-46 24-43 19 167-2z"/><use href="#pine" transform="translate(160 94) scale(.8)"/><use href="#pine" transform="translate(179 110) scale(.67)"/><use href="#pine" transform="translate(396 102) scale(.6)"/></g>
+      <path fill="#2a244c" d="m258 65 11 2 4 4 5-5 9-3-9 6-5 8-7-8zm-38 21 9 1 4 3 3-4 8-3-7 6-4 6-6-6z"/>
+      <g fill="#131633">
+        <path d="M92 245l126-18 56-18 28-20 58 2 15-11 35-4 24-29 76-21v119z"/>
+        <use href="#pine" transform="translate(474 31) scale(2.3)"/><use href="#pine" transform="translate(435 93) scale(1.5)"/><use href="#pine" transform="translate(507 -22) scale(3.1)"/>
+        <path d="M301 194v-18q1-12 11-12t11 12l3 16zm36-1v-19q1-13 12-13t11 13l5 19z"/>
+        <circle cx="312" cy="156" r="9"/><circle cx="349" cy="152" r="10"/>
+        <path d="m321 177 16 7 6-10 1 11-7 6-18-6zM352 169l12-6 1-13h6l-1 17-10 11z"/>
+        <path d="m173 181 19-25v25zm23-19 14 19h-14zm-25 22h42l-7 6h-29z"/>
+      </g>
+      <path stroke="#8c73ad" stroke-width="2" d="m303 157 2-6 6-4m28 6 2-6 6-5m-46 37 2-10 5-4m30 9 2-8 4-4"/>
+    </svg>
+    <div id="intro">
+      <div class="tag" id="tag">Game Harbor</div>
+      <h1 id="heading" tabindex="-1">Friends</h1>
+      <p id="lead">Checking your access…</p>
+      <div class="actions" id="primary"></div>
+      <noscript>Turn on JavaScript to use Friends.</noscript>
+    </div>
+  </section>
+  <div id="toast" role="status"></div>
+  <div id="error" role="alert"></div>
+  <section id="tonight" class="notice" hidden aria-label="Game Night"></section>
+  <div id="panels"></div>
+  <div class="foot"><p id="hint"></p><button class="btn light" type="button" id="refresh"><svg aria-hidden="true"><use href="#refreshIcon"/></svg>Refresh</button></div>
+</main>
+<dialog id="modal" aria-labelledby="title">
+  <div class="pair"><h2 id="title"></h2><button class="btn light" type="button" id="close" aria-label="Close"><svg aria-hidden="true"><use href="#closeIcon"/></svg></button></div>
+  <div id="contents"></div>
+  <p id="dialogError" role="alert"></p>
+  <p id="dialogStatus" role="status"></p>
+</dialog>
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const modal = $('modal');
+  const initial = location.hash;
+  if (initial) history.replaceState(null, '', location.pathname);
+  let invite = initial === '#invite';
+  let transfer = /^#(join|connect)=([A-Za-z0-9_-]{43})$/.exec(initial);
+  let state, busy = false, generation = 0, expiry, noticeTimer;
+
+  function el(tag, cls, ...children) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    node.append(...children.filter(v => v != null));
+    return node;
+  }
+  const p = (...text) => el('p', '', ...text);
+  const actions = (...nodes) => el('div', 'actions', ...nodes);
+  const name = text => el('bdi', '', text);
+  function icon(id) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const use = document.createElementNS(svg.namespaceURI, 'use');
+    svg.setAttribute('aria-hidden', 'true');
+    use.setAttribute('href', '#' + id);
+    svg.append(use);
+    return svg;
+  }
+  function button(label, cls, handler, glyph, aria) {
+    const b = el('button', 'btn ' + cls, glyph ? icon(glyph) : null, label);
+    b.type = 'button';
+    b.onclick = () => { if (!busy) handler(); };
+    if (aria) b.setAttribute('aria-label', aria);
+    return b;
+  }
+  function link(label, href, cls = 'btn') {
+    const a = el('a', cls, label);
+    a.href = href;
+    return a;
+  }
+  function empty(glyph, title, message, more) {
+    return el('div', 'empty', icon(glyph), el('h3', '', title), p(message), more);
+  }
+  function close() {
+    modal.close();
+    clearTimeout(expiry);
+    $('contents').replaceChildren();
+  }
+  $('close').onclick = () => { if (!busy) close(); };
+  modal.oncancel = event => {
+    event.preventDefault();
+    if (!busy) close();
+  };
+  function dialog(title, ...body) {
+    clearTimeout(expiry);
+    $('dialogError').textContent = $('dialogStatus').textContent = '';
+    $('title').textContent = title;
+    $('contents').replaceChildren(...body);
+    if (!modal.open) modal.showModal();
+    else $('close').focus();
+    modal.scrollTop = 0;
+  }
+  function ask(title, detail, label, action, danger = false) {
+    dialog(title, p(detail), actions(button('Cancel', '', close), button(label, danger ? 'danger' : 'primary', action)));
+  }
+  function notice(message, failed = false) {
+    const node = $(modal.open ? (failed ? 'dialogError' : 'dialogStatus') : (failed ? 'error' : 'toast'));
+    node.textContent = message;
+    if (node === $('toast')) {
+      clearTimeout(noticeTimer);
+      noticeTimer = setTimeout(() => { node.textContent = ''; }, 6500);
+    }
+    if (message && node.getBoundingClientRect().bottom > innerHeight) node.scrollIntoView({block:'nearest'});
+    if (message && node.getBoundingClientRect().top < 0) node.scrollIntoView({block:'nearest'});
+  }
+  async function request(body) {
+    let response;
+    try {
+      response = await fetch('/api/people', body ?
+        {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} :
+        {cache:'no-store'});
+    } catch {
+      throw Error('Can’t reach Game Harbor. Check your connection and try again.');
+    }
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data || data.error) throw Error(data?.error || 'Couldn’t finish this step. Please try again.');
+    return data;
+  }
+  async function refresh(manual = false) {
+    if (busy || modal.open) return;
+    const current = ++generation;
+    try {
+      const data = await request();
+      if (current !== generation || modal.open) return;
+      if (manual || !state || JSON.stringify(data) !== JSON.stringify(state)) render(data);
+      if (manual) notice('Up to date.');
+      $('error').textContent = '';
+    } catch (e) {
+      if (current === generation && !modal.open) notice(e.message, true);
+    }
+  }
+  async function update(body, message, onResult) {
+    if (busy) return;
+    busy = true;
+    ++generation;  // An older poll must never overwrite this action.
+    for (const id of ['error','toast','dialogStatus','dialogError']) $(id).textContent = '';
+    const active = document.activeElement;
+    active?.setAttribute('aria-disabled', 'true');
+    try {
+      const result = await request(body);
+      if (onResult) return onResult(result);
+      if (['bridge','accept'].includes(body.action)) transfer = null;
+      if (modal.open) close();
+      state = null;
+      render(await request());
+      const launched = body.action === 'start' && state?.worlds.find(world => world.id === body.world);
+      if (launched && launched.status === 'running') notice('Ready to join. Copy the game address below.');
+      else if (launched && launched.status === 'unavailable') notice(launched.message, true);
+      else notice(result.message || message || 'Saved.');
+    } catch (e) {
+      notice(e.message, true);
+    } finally {
+      active?.removeAttribute('aria-disabled');
+      busy = false;
+    }
+  }
+  $('refresh').onclick = () => refresh(true);
+  const copyButton = (text, label, done) => button(label, 'primary', async () => {
+    const value = text();
+    try {
+      await navigator.clipboard.writeText(value);
+      notice(done);
+    } catch {
+      if (!modal.open) dialog('Copy by hand');
+      notice('Select Copy on your device, or press Ctrl+C on a keyboard.');
+      $('contents').querySelector('textarea')?.remove();
+      const area = el('textarea');
+      area.readOnly = true;
+      area.spellcheck = false;
+      area.setAttribute('aria-label', label);
+      area.rows = 5;
+      area.value = value;
+      $('contents').append(area);
+      area.focus();
+      area.select();
+    }
+  }, 'copy');
+
+  // Invitations contain a one-use pairing link. Never append the dashboard URL.
+  function newInvite() {
+    const input = el('input');
+    input.id = 'guestName';
+    input.placeholder = 'Friend’s name';
+    input.autocomplete = 'off';
+    input.required = true;
+    input.maxLength = 35;
+    const label = el('label', '', 'Who’s joining?');
+    label.htmlFor = input.id;
+    const form = el('form', '', label, input, actions(button('Cancel', '', close),
+      el('button', 'btn primary', 'Create invite')));
+    form.onsubmit = event => {
+      event.preventDefault();
+      const guest = input.value.trim();
+      if (!guest) return input.focus();
+      update({action:'invite', name:guest}, '', result => shareInvite(result.link, guest));
+    };
+    dialog('Invite a friend', p('Send a private link to someone on your home network. They can stay a guest or save their own account.'), form);
+    input.focus();
+  }
+  function shareInvite(url, guest) {
+    if (!/^http:\/\/[\d.]+:\d+\/friends#join=[\w-]{43}$/.test(url)) throw Error('Game Harbor couldn’t create a home invite.');
+    const field = el('input');
+    field.value = url;
+    field.readOnly = true;
+    field.spellcheck = false;
+    field.setAttribute('aria-label', 'Private link');
+    field.onclick = () => field.select();
+    const message = 'Join me on Game Harbor! Open this private link on our home network within 15 minutes. You can join as a guest.\n' + url;
+    dialog('Invite for ' + guest, p('Send this privately. It works once on your home network and expires in 15 minutes.'), field,
+      actions(copyButton(() => url, 'Copy link', 'Link copied. Send it only to your friend.'),
+              copyButton(() => message, 'Copy for Discord', 'Message copied. Paste it in a private Discord chat.')));
+    expiry = setTimeout(() => {
+      if (modal.open) dialog('Link expired', p('Create another invite if your friend hasn’t joined yet.'));
+    }, 15 * 60 * 1000);
+  }
+
+  function trust(person) {
+    const allow = !person.trusted;
+    ask((allow ? 'Trust ' : 'Remove trust for ') + person.name + '?',
+      allow ? 'You can then choose individual worlds for this friend under Open Door. You stay in control of each one.' :
+              'They’ll lose permission to start all shared worlds. Their account stays active.',
+      allow ? 'Trust friend' : 'Remove trust',
+      () => update({action:'trust', id:person.id, allow}, allow ? 'Friend trusted. Choose a world under Open Door.' : 'Trust removed.'), !allow);
+  }
+  function manage(person) {
+    const box = el('div', '');
+    if (person.account) {
+      box.append(p(person.trusted ? 'Trusted friend. Use Open Door to choose which worlds they can start.' :
+        'Trust this account before giving it permission to start a world. Check with your friend first.'),
+        actions(button(person.trusted ? 'Remove trust' : 'Trust friend', '', () => trust(person))));
+    } else {
+      box.append(p('This guest can join as usual. To use Open Door, ask them to choose Save account in Friends.'));
+    }
+    box.append(actions(button('Revoke access', 'danger', () => {
+      ask('Revoke access for ' + person.name + '?', 'This ends their access to Harbor, deletes their account, disconnects Discord and removes all Open Door permissions. Their saved worlds stay on this PC.',
+        'Revoke access', () => update({action:'revoke', id:person.id}, 'Access revoked.'), true);
+    })));
+    dialog(person.name, box);
+  }
+  function roster(data) {
+    const people = data.people;
+    const panel = el('section', '', el('div', 'pair', el('h2', '', data.owner ? 'Your players' : 'Friends here'),
+      el('span', 'chip', String(people.length))));
+    if (!people.length) {
+      panel.append(data.owner ? empty('friends', 'Who’s playing?', 'When a friend opens your invite, they’ll appear here.') :
+        empty('friends', 'No one here yet', data.me.account ? 'Friends who share their online status on this host will appear here.' :
+          'Save an account to see friends who share their online status.'));
+    }
+    for (const person of people) {
+      const portrait = el('span', 'mark ' + ['','peach','blue','mint'][person.name.codePointAt(0) % 4], Array.from(person.name)[0]);
+      portrait.setAttribute('aria-hidden', 'true');
+      const label = el('div', 'name', el('h3', '', name(person.name)));
+      if (data.owner) {
+        label.append(el('small', '', !person.active ? (person.account ? 'Signed out' : 'Needs a new invite') :
+          person.trusted ? 'Trusted friend' : person.account ? 'Account' : 'Guest'));
+      }
+      if (person.online) label.firstChild.append(el('span', 'chip good', 'Online'));
+      const controls = actions();
+      if (data.owner && person.active) {
+        if (data.night) controls.append(button('Invite', '', () => {
+          ask('Invite ' + person.name + '?', 'Send a Game Night invitation for ' + data.night.label + ' to Friends in Game Harbor.',
+            'Send invite', () => update({action:'notify', id:person.id, night:data.night.id}, 'Invitation sent in Game Harbor.'));
+        }, null, 'Invite ' + person.name + ' to Game Night'));
+        controls.append(button('Manage', '', () => manage(person), null, 'Manage ' + person.name));
+      } else if (data.owner) {
+        if (person.account) controls.append(button('Revoke', 'danger', () =>
+          ask('Revoke access for ' + person.name + '?', 'This deletes their account, disconnects Discord and removes all Open Door permissions. Their worlds stay on this PC.',
+              'Revoke access', () => update({action:'revoke', id:person.id}, 'Access revoked.'), true)));
+        controls.append(button('Invite again', '', () => {
+          ask('Invite ' + person.name + ' back?', person.account ?
+            'Send this link only to the original player. Accepting keeps their favourites and worlds, but resets trust, Open Door permissions and their Discord link.' :
+            'Only give this link to the original player. Their previous worlds will be available again.',
+            'Create invite', () => update({action:'invite', id:person.id}, '', r => shareInvite(r.link, person.name)));
+        }, null, 'Invite ' + person.name + ' again'));
+      }
+      panel.append(el('article', 'row', portrait, label, controls));
+    }
+    return panel;
+  }
+  function players(world, people) {
+    const options = people.filter(person => (person.trusted && person.active) || world.players.includes(person.id));
+    const list = el('div');
+    for (const person of options) {
+      const allow = !world.players.includes(person.id);
+      const action = () => ask((allow ? 'Allow ' : 'Remove ') + person.name + '?',
+        allow ? 'They’ll be able to start ' + world.name + ' on this network even when you’re away.' +
+          (world.storyShared ? ' They’ll also see its shared World Story, including earlier entries.' : '') :
+          'They’ll lose access to this world’s story and permission to start ' + world.name +
+          '. Their pending memories for this world will be deleted. Players already in the game can stay connected.',
+        allow ? 'Allow starts' : 'Remove permission',
+        () => update({action:'grant', id:person.id, world:world.id, allow},
+          allow ? person.name + ' can now start this world.' : 'Permission removed.'), !allow);
+      if (allow && world.status === 'unavailable') continue;
+      list.append(el('div', 'row', el('div', 'name', name(person.name), el('small', '', allow ? 'Needs permission' : 'Can start this world')),
+        button(allow ? 'Allow' : 'Remove', allow ? '' : 'danger', action, null, (allow ? 'Allow ' : 'Remove ') + person.name)));
+    }
+    if (world.status === 'unavailable') list.prepend(p('Check this save in Harbor. For now, you can only remove permissions.'));
+    else if (!list.childElementCount) list.append(p('Ask a guest to save an account, then choose Manage → Trust friend in Your players.'));
+    dialog('Who can start this world?', p(world.name), list);
+  }
+  function nameWorld(world) {
+    const input = el('input');
+    input.id = 'worldLabel';
+    input.placeholder = 'Our survival island';
+    input.autocomplete = 'off';
+    input.maxLength = 40;
+    input.value = world.label || '';
+    const label = el('label', '', 'World nickname');
+    label.htmlFor = input.id;
+    const form = el('form', '', label, input,
+      el('small', '', 'Use up to 40 characters. Leave it blank to restore the original name.'),
+      actions(button('Cancel', '', close), el('button', 'btn primary', 'Save name')));
+    form.onsubmit = event => {
+      event.preventDefault();
+      update({action:'label', world:world.id, name:input.value.trim()}, 'World name saved.');
+    };
+    dialog(world.label ? 'Rename world' : 'Name world', p(world.name),
+      p('A nickname helps friends find this world in Open Door. Your save files stay the same.'), form);
+    input.focus();
+    input.select();
+  }
+  function worldCard(data, world) {
+    const me = data.me;
+    const heading = el('div', 'name', el('h3', '', world.name), el('small', '', 'Minecraft Java' + (world.version ? ' · ' + world.version : '')));
+    const top = el('div', 'row', el('span', 'mark cube', icon('world')), heading);
+    if (!data.owner && me.account) {
+      const saved = me.favorites.includes(world.id);
+      const star = button('', 'light star', () => update({action:'favorite', world:world.id, allow:!saved},
+        saved ? 'Removed from favourites.' : 'Added to favourites.'), 'star',
+        (saved ? 'Remove from favourites · ' : 'Add to favourites · ') + world.name);
+      star.setAttribute('aria-pressed', String(saved));
+      top.append(star);
+    }
+    const card = el('article', 'world', top);
+    const controls = actions();
+    if (data.owner) {
+      const allowed = data.people.filter(friend => world.players.includes(friend.id)).map(friend => friend.name);
+      const unavailable = world.status === 'unavailable';
+      card.append(p(allowed.length ? 'Shared with ' + allowed.join(', ') : 'No shared access.'));
+      if (allowed.length || !unavailable) {
+        const action = unavailable ? 'Review access' : allowed.length ? 'Edit access' : 'Choose players';
+        controls.append(button(action, '', () => players(world, data.people), 'friends', action + ' for ' + world.name));
+      }
+      if (!unavailable) controls.append(button(world.label ? 'Rename' : 'Name world', 'light',
+        () => nameWorld(world), null, 'Name world · ' + world.name));
+    } else if (world.canStart && world.status === 'stopped') {
+      controls.append(button('Start world', 'primary', () => update({action:'start', world:world.id}, 'Starting Minecraft…'), 'door', 'Start ' + world.name));
+    }
+    if (world.message && (!data.owner || world.status !== 'stopped')) card.append(el('p', 'blurb', world.message));
+    if (world.status === 'running' && world.address) {
+      card.append(el('code', 'address', world.address), el('small', '', 'Open Minecraft Java → Multiplayer → Direct Connection, then paste this address.'));
+      controls.append(copyButton(() => world.address, 'Copy address', 'Address copied. Paste it in Minecraft.'));
+    }
+    if (world.story === true && /^[0-9a-f]{32}$/.test(world.id)) {
+      controls.append(link('World Story', '/story#world=' + world.id, 'btn light'));
+    }
+    card.append(controls);
+    return card;
+  }
+  function worlds(data) {
+    const panel = el('section', '', el('div', 'pair', el('h2', '', 'Open Door'), el('span', 'chip neutral', icon('lock'), 'At home')));
+    panel.append(el('p', 'blurb', data.owner ?
+      'Let trusted friends start saved Minecraft worlds on your home network. Keep Game Harbor running on this PC.' :
+      'Start a shared world on the host’s home network, even when the host is away.'));
+    if (data.worlds.length) {
+      const rank = item => !data.owner && data.me.favorites.includes(item.id) ? 1 : 0;
+      const sorted = [...data.worlds].sort((a,b) => rank(b)-rank(a));
+      panel.append(...sorted.map(world => worldCard(data, world)),
+        el('small', 'blurb', 'After a 20-minute warm-up, Harbor saves and stops a world if it stays empty for 10 minutes.'));
+    } else {
+      panel.append(data.owner ?
+        empty('world', 'No saved worlds yet', 'Start Minecraft Java on this PC, then save and stop the world to share it here.', link('Go to Harbor', '/harbor','')) :
+        empty('door', 'No shared worlds yet', data.me.account ?
+          'Ask the host to trust you and choose a saved world for you.' : 'Save an account so the host can give you permission to start a world.'));
+    }
+    return panel;
+  }
+
+  function logout(data) {
+    ask('Sign out of ' + data.me.name + '?', data.remote ?
+      'This ends the Discord sign-in here. You’ll stay signed in on the home network.' :
+      'This browser will lose access. To return, ask for another invite' + (data.me.discord ? ' or sign in with Discord.' : '.'),
+      'Sign out', () => update({action:'logout'}, 'You’re signed out.'));
+  }
+  function profile(data) {
+    const me = data.me;
+    const privacy = el('div', '', p(me.visible ?
+      'Players with accounts on this host can see your name and when you’re online.' :
+      'Your online status is private. The host can still see your account.'),
+      actions(button(me.visible ? 'Hide status' : 'Share online status', '', () =>
+        update({action:'visibility', allow:!me.visible}, me.visible ? 'Online status hidden.' : 'Online status shared.'))));
+    const discord = el('div', 'separated', el('h3', '', 'Discord'));
+    if (me.discord) {
+      discord.append(p('Linked to ', name(me.discord)), actions(button('Unlink Discord', '', () =>
+        ask('Unlink Discord?', 'You’ll need a new invite if you sign out. You can link Discord again later.',
+          'Unlink', () => update({action:'unlink'}, 'Discord unlinked.'), true))));
+    } else if (data.discordEnabled && data.discordUrl) {
+      discord.append(p('Link Discord to sign back in without a new invite.'),
+        actions(button('Link Discord', '', () => beginTransfer(data))));
+    } else {
+      discord.append(p('This host hasn’t set up Discord sign-in. Ask for a new invite if you need to sign back in.'));
+    }
+    const devices = el('div', 'separated', el('h3', '', 'Use another device'),
+      p('Move your account to another browser on this home network.'),
+      actions(button('Switch devices', '', () => beginTransfer(data, true))));
+    const end = actions(button('Sign out', '', () => logout(data)),
+      button('Delete account', 'danger', () => ask('Delete this account?',
+        'This removes favourites, your Discord link and all Open Door permissions. You’ll stay a guest with the same name and saved worlds.',
+        'Delete account', () => update({action:'delete'}), true)));
+    end.classList.add('separated');
+    dialog('Your account · ' + me.name, privacy, devices, discord, end);
+  }
+
+  function beginTransfer(data, moving = false) {
+    update({action:moving ? 'move' : data.remote ? 'home' : 'connect'}, '', result => {
+      const valid = data.remote || moving ? /^http:\/\/[\d.]+:\d+\/friends#connect=[\w-]{43}$/.test(result.url) :
+        /^https:\/\/[a-z0-9.-]+\/friends#connect=[\w-]{43}$/i.test(result.url) && result.url.split('#')[0] === data.discordUrl;
+      if (!valid || !/^\d{6}$/.test(result.code) || result.name !== data.me.name)
+        throw Error('Couldn’t verify the account link. Please refresh.');
+      const code = el('strong', 'address', result.code);
+      code.style.cssText = 'font-size:2rem;letter-spacing:.2em;text-align:center';
+      if (moving) {
+        dialog('Move ' + result.name + ' to another device',
+          p('Open this private link on your other device on the same home network. Enter the code below within two minutes.'),
+          actions(copyButton(() => result.url, 'Copy private link', 'Link copied. Keep the code private.')),
+          code, p('Keep this code to yourself. Don’t send it with the link. Once you confirm, this browser will sign out.'));
+      } else dialog('Continue as ' + result.name + '?', p('Keep this code handy. Enter it on the next page on this device within two minutes. Never share it.'),
+        code, data.remote ? p('Join the host’s home network before continuing. This replaces the old home browser session.') : null,
+        actions(button('Cancel', '', close), button('Continue', 'primary', () => location.replace(result.url))));
+      expiry = setTimeout(() => dialog('Code expired', p('Close this window to get a fresh code.')), 120000);
+    });
+  }
+  function startDiscord() {
+    update({action:'discord'}, '', result => {
+      if (!/^https:\/\/discord\.com\/(?:api\/)?oauth2\/authorize\?/.test(result.url))
+        throw Error('Couldn’t verify the Discord link.');
+      location.assign(result.url);
+    });
+  }
+  function portal(data) {
+    const me = data.me, pending = data.confirmation;
+    const end = me ? button('Sign out', '', () => logout(data)) : null;
+    if (pending) {
+      const harbor = pending.link ? me?.name : pending.harbor;
+      const cancel = button('Cancel', '', () => update({action:'cancel'}, 'Cancelled.'));
+      if (!harbor) {
+        hero('Discord sign-in', 'No matching account',
+          'Link Discord from your invited account on the home network first.', cancel);
+        return;
+      }
+      hero('Discord sign-in', pending.link ? 'Link these accounts?' : 'Confirm sign-in',
+        'Game Harbor · ' + harbor, el('span', 'chip', 'Discord · ', name(pending.name)));
+      $('primary').append(actions(button(pending.link ? 'Link accounts' : 'Sign in', 'primary', () =>
+        update({action:'confirm', confirmation:pending.confirmation}, pending.link ? 'Discord linked.' : 'Signed in.')), cancel));
+    } else if (!me) {
+      hero('Discord sign-in', 'Welcome back',
+        'Use Discord if you’ve already linked it to this host. For a first visit, ask your host for a private invite.',
+        button('Sign in with Discord', 'primary', startDiscord));
+    } else if (!me.discord) {
+      hero('Game Harbor account', me.name, 'Continue to Discord to verify your username. You’ll confirm before linking.',
+        button('Link Discord', 'primary', startDiscord), end);
+    } else {
+      hero('Discord · ' + me.discord, me.name, 'Join the host’s home network to play and manage your profile.',
+        button('Continue at home', 'primary', () => beginTransfer(data)), end);
+    }
+  }
+  function accept(data) {
+    const [, kind, token] = transfer;
+    const cancel = button('Cancel', '', () => { transfer = null; render(data); });
+    if (kind === 'join') {
+      if (data.me) {
+        hero('Private invitation', 'Already signed in', 'You’re signed in as ' + data.me.name + '. Sign out before accepting a different invitation.',
+          button('Sign out', '', () => logout(data)), cancel);
+      } else {
+        hero('Private invitation', 'Join Game Harbor', 'Accept to use this browser as a guest on the host’s home network. You can save an account later.',
+          button('Accept invite', 'primary', () => update({action:'accept', token}, 'Welcome to Game Harbor!')), cancel);
+      }
+      return;
+    }
+    hero('Account check', 'Enter your code', 'Use the six digits shown on the device where you started. Only continue if you started this sign-in yourself.');
+    const code = el('input');
+    code.id = 'code';
+    code.inputMode = 'numeric';
+    code.maxLength = 6;
+    code.pattern = '[0-9]{6}';
+    code.autocomplete = 'off';
+    code.required = true;
+    const label = el('label', '', 'Six-digit code');
+    label.htmlFor = code.id;
+    const form = el('form', '', label, code,
+      data.me ? p('Already signed in as ' + data.me.name + '. Sign out first if you’re switching accounts.') : null,
+      actions(el('button', 'btn primary', 'Continue'), cancel, data.me ? button('Sign out', '', () => logout(data)) : null));
+    form.onsubmit = event => {
+      event.preventDefault();
+      const value = code.value;
+      code.value = '';
+      update({action:'bridge', token, code:value}, 'Account confirmed.');
+    };
+    $('primary').append(form);
+    code.focus();
+  }
+  function hero(tag, heading, lead, ...buttons) {
+    $('tag').replaceChildren(icon('friends'), name(tag));
+    $('heading').textContent = heading;
+    $('lead').textContent = lead;
+    $('primary').replaceChildren(...buttons.filter(Boolean));
+  }
+  function render(data) {
+    state = data;
+    const me = data.me;
+    $('back').hidden = data.remote;
+    $('tonight').hidden = true;
+    $('tonight').replaceChildren();
+    $('panels').replaceChildren();
+    $('hint').textContent = '';
+    if (transfer && !data.owner && (!data.remote || transfer[1] === 'connect')) return accept(data);
+    if (data.remote) return portal(data);
+    if (!me) {
+      const signin = data.discordEnabled && /^https:\/\/[a-z0-9.-]+\/friends$/i.test(data.discordUrl) ?
+        link('Sign in with Discord', data.discordUrl, 'btn primary') : null;
+      hero('Home network', 'Welcome to Game Harbor',
+        'Ask the host for a private invite and open it on the same home network.' +
+          (signin ? ' Already linked your account? Use Discord to return.' : ' This host hasn’t set up Discord sign-in.'), signin);
+      return;
+    }
+    if (data.owner) {
+      hero('Friends · Host', 'Play together', 'Invite friends to your home network and choose which saved worlds they can start on their own.',
+        button('Invite a friend', 'primary', newInvite, 'plus'));
+      if (invite) { invite = false; newInvite(); }
+      $('hint').textContent = 'Invites are private. Share each link with one person.';
+    } else if (me.account) {
+      hero(me.trusted ? 'Trusted friend' : 'Game Harbor account', 'Hi, ' + me.name,
+        me.visible ? 'Friends on this host can see when you’re online.' : 'Your online status is private.',
+        link('Open Harbor', '/harbor', 'btn primary'), button('Your account', '', () => profile(data)));
+      $('hint').textContent = 'Your account is saved on this host.';
+    } else {
+      hero('Guest access', 'Hi, ' + me.name, 'Play as a guest or save your account to use Open Door and keep favourite worlds on this host.',
+        link('Play as guest', '/harbor', 'btn primary'),
+        button('Save account', '', () => ask('Save an account for ' + me.name + '?',
+          'Save your profile on this host. Your online status stays private until you share it. No email or password needed.',
+          'Save account', () => update({action:'save'}))),
+        button('Sign out', 'light', () => logout(data)));
+    }
+    if (data.night && /^[a-f0-9]{32}$/.test(data.night.id)) {
+      const when = new Date(data.night.starts * 1000).toLocaleString(undefined, {dateStyle:'medium', timeStyle:'short'});
+      const info = el('div', 'name', el('h3', '', data.invited ? 'You’re invited to Game Night!' : 'Game Night'),
+        p(data.night.label + ' · ' + when));
+      $('tonight').append(el('div', 'row', info, link(data.invited ? 'View invitation' : 'Open Game Night',
+        '/play#night=' + data.night.id, data.invited ? 'btn primary' : 'btn')));
+      $('tonight').hidden = false;
+    }
+    $('panels').append(...(data.owner ? [roster(data), worlds(data)] : [worlds(data), roster(data)]));
+  }
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) {
+      close();
+      refresh(true);
+    }
+  });
+  setInterval(() => {
+    if (!document.hidden && !transfer && state?.me && !state.remote) refresh();
+  }, 8000);
+  refresh();
+})();
+</script>
+</body>
+</html>

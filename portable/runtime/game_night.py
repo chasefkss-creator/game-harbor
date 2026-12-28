@@ -15,6 +15,7 @@ else:
     from share import addresses
 
 LEAD = 10 * 60
+TRIAL_BUFFER = 15 * 60
 GRACE = 20 * 60
 CHECK_TIMEOUT = 25
 CLOSED = {"skipped", "cancelled", "failed", "ended"}
@@ -60,6 +61,9 @@ def transition(db, status, message, previous=None, *, announce=True):
 
 def protected(db, request_id):
     """Startup protection is independent of the ordinary session timer or manual stop."""
+    if db.execute("SELECT 1 FROM door_sessions WHERE id=? AND (ready=0 OR ready>?)",
+                  (request_id, time.time() - GRACE)).fetchone():
+        return True
     return db.execute("""SELECT 1 FROM game_night WHERE id=? AND status IN ('firing','live')
                          AND grace_until>?""", (request_id, time.time())).fetchone() is not None
 
@@ -167,7 +171,7 @@ class GameNight:
         profiles = {p["revision"]: p for p in self.h.prepared_packs()}
         for r in db.execute("""SELECT id,created,modpack,mod_revision,_mode,_base_version FROM requests
                                 WHERE actor=? AND game='minecraft' AND modpack IN ('vanilla','catalog')
-                                AND status='stopped' AND backup=1 ORDER BY created DESC""", (OWNER,)):
+                                AND _trial=0 AND status='stopped' AND backup=1 ORDER BY created DESC""", (OWNER,)):
             directory = self.h.root / r["id"] / "backup"
             level = directory / "level.dat"
             if directory.parent.is_symlink() or directory.is_symlink() or level.is_symlink() or not level.is_file():
@@ -200,6 +204,11 @@ class GameNight:
         starts = int(time.time()) if instant else body["starts"]
         if not instant and (type(starts) is not int or not time.time() + LEAD < starts < 253402300800):
             raise ValueError("Choose a time more than 10 minutes away so friends can RSVP.")
+        if not instant:
+            trial = db.execute("""SELECT max(expires) FROM requests
+                                WHERE _trial=1 AND status IN ('starting','running','stopping')""").fetchone()[0]
+            if trial is not None and starts <= max(trial,time.time()) + LEAD + TRIAL_BUFFER:
+                raise ValueError("Choose a later time or save and stop the Safe Copy trial first.")
         route = ""
         if "relay" in body:
             route = self._route()
@@ -408,7 +417,7 @@ class GameNight:
                 return
         active = db.execute("""SELECT * FROM requests WHERE status IN ('starting','running','stopping')""").fetchone()
         if active and (state != "scheduled" or active["status"] != "running"
-                       or plan["pack"] or active["modpack"] != "vanilla"):
+                       or plan["pack"] or active["_trial"] or active["modpack"] != "vanilla"):
             transition(db, "skipped", "Another Minecraft session is active. It was left alone.")
             return
         # Do not retire a healthy session if we already know its replacement cannot start.

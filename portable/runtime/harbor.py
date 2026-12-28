@@ -18,7 +18,8 @@ import time
 
 if __package__:
     from .access import OWNER
-    from . import friend_games, game_night, copies, fabric, harbor_vault, runtimes, profile_session, server_options
+    from . import story_sessions
+    from . import friend_games, game_night, open_door, copies, fabric, harbor_vault, runtimes, profile_session, server_options
 else:
     if __name__ == "__main__" and sys.flags.isolated:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -26,6 +27,8 @@ else:
     import copies
     import friend_games
     import game_night
+    import open_door
+    import story_sessions
     import fabric
     import harbor_vault
     import runtimes
@@ -257,6 +260,8 @@ class Harbor:
                 id TEXT PRIMARY KEY, action TEXT, uuid TEXT, name TEXT, queued INTEGER, reply TEXT
             )""")
             game_night.install(db)
+            open_door.install(db)
+            story_sessions.install(db)
             columns = {r["name"] for r in db.execute("PRAGMA table_info(requests)")}
             if "modpack" not in columns:
                 db.execute("ALTER TABLE requests ADD COLUMN modpack TEXT NOT NULL DEFAULT 'vanilla'")
@@ -270,6 +275,10 @@ class Harbor:
                 db.execute("ALTER TABLE requests ADD COLUMN _friend_game TEXT NOT NULL DEFAULT ''")
             if "_profile" not in columns:
                 db.execute("ALTER TABLE requests ADD COLUMN _profile TEXT NOT NULL DEFAULT ''")
+            if "_trial" not in columns:
+                db.execute("ALTER TABLE requests ADD COLUMN _trial INTEGER NOT NULL DEFAULT 0")
+            if "_trial_ready" not in columns:
+                db.execute("ALTER TABLE requests ADD COLUMN _trial_ready INTEGER NOT NULL DEFAULT 0")
             if "_base_version" not in columns:
                 # Earlier builds used 1.21.4 whenever mod_revision was empty.
                 db.execute("ALTER TABLE requests ADD COLUMN _base_version TEXT NOT NULL DEFAULT '1.21.4'")
@@ -354,6 +363,7 @@ class Harbor:
                     db.execute("""UPDATE requests SET status='failed', message='Hosting was interrupted.'
                                   WHERE id=?""", (row["id"],))
                     interrupted = row["id"]
+                    open_door.finish(self, db, interrupted)
         if interrupted and _was_ready(self.root / interrupted / "console.log"):
             self._salvage(interrupted)
 
@@ -390,8 +400,8 @@ class Harbor:
         self._maintain()
         with self._db() as db:
             row = self._get(db, id)
-        if not owner and row["actor"] != actor:
-            raise PermissionError("This server belongs to a different account.")
+        if row["_trial"] or (not owner and row["actor"] != actor):
+            raise PermissionError("This save is unavailable through normal hosting.")
         if row["status"] not in ("stopped", "failed"):
             raise ValueError("This session cannot be resumed.")
         if not row["backup"]:
@@ -412,7 +422,7 @@ class Harbor:
     def list_requests(self, actor: str, owner: bool = False):
         self._maintain()
         with self._db() as db:
-            rows = db.execute(f"""SELECT * FROM requests WHERE actor=? OR ?
+            rows = db.execute(f"""SELECT * FROM requests WHERE _trial=0 AND (actor=? OR ?)
                                   ORDER BY status IN {ACTIVE} DESC, status='pending' DESC,
                                            rowid DESC LIMIT 100""", (actor, owner))
             result = []
@@ -521,7 +531,7 @@ class Harbor:
                 continue
         return result
 
-    def create(self, actor: str, data: dict, *, release="", immediate=False, direct=False, night_id=None):
+    def create(self, actor: str, data: dict, *, release="", immediate=False, direct=False, night_id=None, door=None, trial=False):
         if not isinstance(actor, str) or not actor.strip() or len(actor) > 128 or not actor.isprintable():
             raise ValueError("A paired account is required.")
         if not isinstance(data, dict) or set(data) - {"game", "world", "hours", "modpack", "mod_revision"} - server_options.KEYS:
@@ -535,6 +545,10 @@ class Harbor:
         # Copies inherit the original release. Never open a newer save with
         # the default (potentially older) Minecraft installation.
         world = data.get('world','new')
+        if trial and (actor != OWNER or not direct or night_id is not None or door is not None
+                      or not isinstance(world, str) or not re.fullmatch("copy:[a-f0-9]{32}", world)):
+            raise PermissionError()
+        bind = "127.0.0.1" if trial else self.bind
         if pack == 'vanilla' and isinstance(world,str) and re.fullmatch('copy:[a-f0-9]{32}',world):
             with self._db() as db:
                 previous = db.execute("SELECT mod_revision,_base_version FROM requests WHERE id=? AND actor=? "
@@ -551,7 +565,7 @@ class Harbor:
             allowed = self.prepared_packs() if actor == OWNER else self.prism_profiles()
             if not any(row["revision"] == data.get("mod_revision") for row in allowed):
                 raise ValueError("The prepared server pack changed. Check the pack again.")
-        reason = _requirements(self.bind, "release" if release else pack)
+        reason = _requirements(bind, "release" if release else pack)
         if reason:
             raise ValueError(reason)
         revision = fabric.fingerprint(fabric.inventory()) if pack == "fabric26" else release
@@ -601,28 +615,44 @@ class Harbor:
                 raise ValueError("Wait for the pending request or cancel it first.")
             mode = "new" if world_name else world
             if world.startswith("copy:"):
-                source = db.execute("""SELECT _mode FROM requests WHERE id=? AND actor=? AND game=?
-                                       AND modpack=? AND (mod_revision=? OR
-                                       (modpack='vanilla' AND mod_revision='' AND _base_version=?))
-                                       AND status='stopped' AND backup=1""",
-                                    (world[5:], actor, game, pack, revision, revision or VERSION)).fetchone()
+                source = db.execute("""SELECT * FROM requests WHERE id=? AND actor=? AND game=?
+                                       AND _trial=0 AND status='stopped' AND backup=1
+                                       AND (? OR (modpack=? AND (mod_revision=? OR
+                                            (modpack='vanilla' AND mod_revision='' AND _base_version=?))))""",
+                                    (world[5:], actor, game, trial, pack, revision, revision or VERSION)).fetchone()
                 if not source or not (self.root / world[5:] / "backup" / "level.dat").is_file():
                     raise ValueError("That backup is unavailable.")
+                if trial:
+                    if pack == "fabric26" and source["mod_revision"] != revision:
+                        raise ValueError("The original Fabric mods changed. Choose a prepared pack for this save.")
+                    if source["_friend_game"]:
+                        raise ValueError("Choose a home-network save.")
+                    version = meta["version"] if pack == "catalog" else fabric.VERSION if pack == "fabric26" else release or VERSION
+                    if _public(source)["version"] != version:
+                        raise ValueError("Choose a pack for the exact Minecraft version of this save.")
+                    plan = game_night.current(db)
+                    if plan and plan["status"] not in game_night.CLOSED and plan["starts"] <= time.time()+3600+game_night.LEAD+game_night.TRIAL_BUFFER:
+                        raise ValueError("Game Night is due soon. Run this trial after it ends.")
                 mode = source["_mode"]
             id, now = night_id or secrets.token_hex(16), int(time.time())
             db.execute("""INSERT INTO requests (id,game,actor,world,hours,created,expires,status,message,
-                          _mode,_bind,modpack,mod_revision,world_name,_profile,_options,_base_version)
-                          VALUES (?,?,?,?,?,?,?,'pending','Waiting for the host to approve.',?,?,?,?,?,?,?,?)""",
-                       (id, game, actor, world, hours, now, now + REQUEST_TTL, mode, self.bind, pack, revision, world_name, profile, json.dumps(settings),VERSION))
+                          _mode,_bind,modpack,mod_revision,world_name,_profile,_options,_base_version,_trial)
+                          VALUES (?,?,?,?,?,?,?,'pending','Waiting for the host to approve.',?,?,?,?,?,?,?,?,?)""",
+                       (id, game, actor, world, hours, now, now + REQUEST_TTL, mode, bind, pack, revision, world_name, profile, json.dumps(settings),VERSION,int(trial)))
             request = _public(self._get(db, id))
-            if night_id is not None:
+            if trial:
+                ram_gb = self._approve(db, self._get(db, id))
+            elif door is not None:
+                open_door.claim(self, db, door, self._get(db, id))
+                ram_gb = self._approve(db, self._get(db, id))
+            elif night_id is not None:
                 # The owner approved a specific route and player list. A settings
                 # change between claiming and dispatching must never widen access.
                 config = self.nights.launch_config(plan)
                 db.execute("UPDATE requests SET _friend_game=? WHERE id=?", (config, id))
                 # No user-visible pending request or opportunity for a second approval.
                 ram_gb = self._approve(db, self._get(db, id))
-        if night_id is not None:
+        if night_id is not None or door is not None or trial:
             return self._dispatch(id, hours, ram_gb)
         if not direct:
             return request
@@ -678,8 +708,9 @@ class Harbor:
             self._launch(id, hours, ram_gb)
         except (OSError, subprocess.SubprocessError):
             with self._db() as db:
-                db.execute("""UPDATE requests SET status='failed',message='Could not start the hosting service.'
-                              WHERE id=? AND status='starting'""", (id,))
+                if db.execute("""UPDATE requests SET status='failed',message='Could not start the hosting service.'
+                                 WHERE id=? AND status='starting'""", (id,)).rowcount:
+                    open_door.finish(self, db, id)
         with self._db() as db:
             return _public(self._get(db, id))
 
@@ -748,6 +779,12 @@ class Harbor:
                     raise ValueError("The cached Minecraft server has changed.")
         shutil.copyfile(EULA, directory / "eula.txt")
         if row["world"].startswith("copy:"):
+            original = self.root / row["world"][5:]
+            if any(path.is_symlink() for path in (original, original/"backup", original/"backup/level.dat")):
+                raise ValueError("The saved world is unavailable.")
+            if row["_trial"] and shutil.disk_usage(self.root).free < 2 * copies.size(original / "backup") + 4 * 2**30:
+                raise ValueError("Free space for the trial and its backup first.")
+            open_door.verify(self, row)
             _copy_world(self.root / row["world"][5:] / "backup", directory / "world")
         elif row["world"].startswith("vault:"):
             if row["modpack"] != "fabric26" or row["actor"] != OWNER or row["status"] != "starting":
@@ -769,18 +806,19 @@ class Harbor:
         return directory
 
     def _worker(self, id, quitting):
-        with (self.root / "active.lock").open("a") as lock:
+        with story_sessions.Session(self.root) as story, (self.root / "active.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             with self._db() as db:
                 row = self._get(db, id)
                 if row["status"] == "stopping":
                     db.execute("UPDATE requests SET status='stopped',message='Launch cancelled.' WHERE id=?", (id,))
+                    open_door.finish(self, db, id)
                     return
                 if row["status"] != "starting":
                     return
             self._played = False
             try:
-                status, message, backup = self._serve(row, quitting)
+                status, message, backup = self._serve(row, quitting, story)
             except (OSError, ValueError, subprocess.SubprocessError, sqlite3.Error):
                 status, message, backup = "failed", "Could not prepare or run the server. Check the host.", False
             self._record(id, status, message, backup)
@@ -793,13 +831,14 @@ class Harbor:
                 with self._db() as db:
                     db.execute("""UPDATE requests SET status=?,message=?,backup=? WHERE id=?""",
                                (status, message, backup, id))
+                    open_door.finish(self, db, id)
                 return
             except sqlite3.OperationalError:
                 if attempt == 11:
                     raise
                 time.sleep(POLL)
 
-    def _serve(self, row, quitting):
+    def _serve(self, row, quitting, story=None):
         directory = self._prepare(row)
         started = time.monotonic()
         remaining = min(row["hours"] * 3600, row["expires"] - time.time()) if row["hours"] else float("inf")
@@ -825,10 +864,19 @@ class Harbor:
         else:
             args += ["-jar", "server.jar"]
         with log.open("xb") as out, log.open("rb") as stream:
-            proc = subprocess.Popen([*args, "nogui"], cwd=directory, env=env,
-                                    stdin=subprocess.PIPE, stdout=out, stderr=subprocess.STDOUT)
-            initialized = ready = timed_out = False
+            open_door.verify(self, row, launching=True)
+            try:
+                proc = subprocess.Popen([*args, "nogui"], cwd=directory, env=env,
+                                        stdin=subprocess.PIPE, stdout=out, stderr=subprocess.STDOUT)
+            except (OSError, ValueError):
+                # Popen failed before we got a running child. Other failures,
+                # including any crash after exec, require the host's review.
+                with self._db() as db:
+                    db.execute("UPDATE door_sessions SET attempted=0 WHERE id=? AND ready=0", (row["id"],))
+                raise
+            initialized = ready = timed_out = saving = False
             tail = b""
+            idle = None
             unsaved = None
             try:
                 while proc.poll() is None:
@@ -853,9 +901,14 @@ class Harbor:
                                         proc.stdin.write(f"whitelist add {name}\n".encode("ascii"))
                                     proc.stdin.flush()
                                 initialized = True
-                            if initialized and not ready and (not names or friend_games.verified(directory, names)):
-                                ready = self._played = True
-                            if ready:
+                            activating = initialized and not ready and (not names or friend_games.verified(directory, names))
+                            if activating:
+                                if row["_trial"]:
+                                    db.execute("UPDATE requests SET _trial_ready=? WHERE id=?",
+                                               (int(time.time()), row["id"]))
+                                delegated = db.execute("UPDATE door_sessions SET ready=? WHERE id=?",
+                                                       (int(time.time()), row["id"])).rowcount
+                            if ready or activating:
                                 db.execute("""UPDATE requests SET status='running',message='Ready to join on the home network.'
                                               WHERE id=? AND status='starting'""", (row["id"],))
                                 if unsaved is not None:
@@ -866,32 +919,56 @@ class Harbor:
                                     plan = db.execute("""SELECT id,retry_at FROM game_night
                                         WHERE previous=? AND status='checking' AND retry_at<=?""",
                                         (row["id"], int(time.time()))).fetchone()
-                        unsaved = None
                     except sqlite3.OperationalError:
-                        control = plan = None  # The database is busy. Keep the server running and retry.
+                        # A failed Ready commit must retry the full transition.
+                        # Never run the idle check with an uncertain control state.
+                        if idle:
+                            idle.reset()
+                        time.sleep(POLL)
+                        continue
+                    unsaved = None
+                    if activating:
+                        ready = self._played = True
+                        if delegated:
+                            idle = open_door.IdleWatch()
+                        if story is not None and not row["_trial"]:
+                            story.ready(row)
+                    if ready and story is not None:
+                        story.poll()
+                    if idle and (control or plan):
+                        idle.reset()
                     if control:
                         unsaved = self._forward(row["id"], control, proc, stream)
                     elif plan:
                         try:
                             if game_night.empty_check(self, row["id"], plan["id"], proc, stream, read_reply,
                                                       retry=bool(plan["retry_at"])):
+                                saving = True
                                 break
                         except sqlite3.OperationalError:
                             pass  # Busy or uncertain means keep playing and recheck on the next poll.
+                    elif idle and idle.check(self, row["id"], proc, stream, read_reply):
+                        saving = True
+                        break
                     time.sleep(POLL)
                 else:
                     # An operator's /stop ends Java normally. A crash can exit 0 too.
                     if not (ready and proc.returncode == 0
                             and not any((directory / "crash-reports").glob("*.txt"))):
                         return "failed", "Minecraft exited unexpectedly. Check the host log.", False
-                try:
-                    with self._db() as db:
-                        db.execute("UPDATE requests SET status='stopping',message='Saving the world.' WHERE id=?",
-                                   (row["id"],))
-                except sqlite3.OperationalError:
-                    pass  # Saving matters more than the label.
+                # A final empty check already committed the stopping status. Send
+                # save/stop immediately, without waiting for another database lock.
+                if not saving:
+                    try:
+                        with self._db() as db:
+                            db.execute("UPDATE requests SET status='stopping',message='Saving the world.' WHERE id=?",
+                                       (row["id"],))
+                    except sqlite3.OperationalError:
+                        pass  # Saving matters more than the label.
             finally:
                 clean = _finish(proc)
+            if ready and clean and story is not None:
+                story.stop(stream)
         if timed_out and names and initialized:
             return "failed", "Could not verify all Game Night players. Check their Minecraft Java names.", False
         if timed_out:
