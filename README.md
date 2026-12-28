@@ -4,13 +4,17 @@ Host and join game servers with friends. Game Harbor is a standalone tool for ho
 
 ## Download Game Harbor
 
-### [Download Game Harbor for Windows (.exe)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.2/Game-Harbor-Setup-Windows-x64.exe)
+### [Download Game Harbor for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.4/Game-Harbor-Lighthouse-Setup-x64.exe)
 
-**Windows 10 and 11 · x64 · Preview 2** — One installer includes the desktop app. Choose your home network, click **Install Game Harbor**, then **Open Game Harbor**. Find it later in **Start → Game Harbor**.
+Run **Game-Harbor-Lighthouse-Setup-x64.exe** on Windows 10 or 11. Choose your trusted home network and click **Install Game Harbor**. The installer opens the lighthouse dashboard and adds Game Harbor to Start. Setup installs Microsoft WebView2 if needed.
 
-In the app, open **My servers → Create server** to choose your Minecraft Java version and modpack. No terminal or browser dashboard is needed. [Windows setup and supported packs](windows/README.md) · [Network and port forwarding help](docs/windows-host.md)
+- **Minecraft Java** — create a world, choose a pack and add players. Game Harbor chooses an available port. When the server says **Running**, use **Copy address** for players on your home network.
+- **Valheim, Project Zomboid and Palworld** — install and launch dedicated server tools through Steam.
+- **Terraria** — open the game through Steam and select **Host & Play**.
 
-This unsigned preview was tested under Wine. Native Windows gameplay testing is pending.
+This unsigned preview supports home network play. Minecraft requires Java. Live multiplayer testing is pending. The Pack Helper bundled with Linux releases is an optional player tool.
+
+[Windows setup and supported packs](windows/README.md) · [Connection help](docs/windows-host.md)
 
 ### [Download Game Harbor for Linux (.zip)](https://github.com/chasefkss-creator/game-harbor/releases/download/v0.4.0-alpha.1/Game-Harbor-0.4.0-alpha.1-linux.zip)
 
