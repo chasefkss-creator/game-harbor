@@ -1,19 +1,18 @@
-# Game Harbor for Windows
+# Game Harbor for Windows · Lighthouse Preview 4
 
-**[Download the Windows installer (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.2/Game-Harbor-Setup-Windows-x64.exe)**
+## [Download Game Harbor for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.4/Game-Harbor-Lighthouse-Setup-x64.exe)
 
-One download includes the installer and the standalone desktop app. No GitHub account, browser dashboard, command prompt or separate host download is needed. This is an unsigned test release for 64-bit Windows 10 and 11.
+Run **Game-Harbor-Lighthouse-Setup-x64.exe** on Windows 10 or 11. Choose your trusted home network and click **Install Game Harbor**. The installer opens the lighthouse dashboard and adds Game Harbor to Start. Setup installs Microsoft WebView2 if needed.
 
-## Install
+- **Minecraft Java** — create a world, choose a pack and add players. Game Harbor chooses an available port. When the server says **Running**, use **Copy address** for players on your home network.
+- **Valheim, Project Zomboid and Palworld** — install and launch dedicated server tools through Steam.
+- **Terraria** — open the game through Steam and select **Host & Play**.
 
-1. If you used a previous preview, save and stop its server and exit the preview. Back up any worlds you want to keep.
-2. Run **Game-Harbor-Setup-Windows-x64.exe**. Choose your home Wi-Fi or Ethernet connection and confirm you trust it. Keep the suggested TCP game port unless setup reports a conflict.
-3. Leave **On my home network** selected to play at home. For guests elsewhere, choose **From another home** and read **Router instructions**. See the [network guide](../docs/windows-host.md).
-4. Click **Install Game Harbor**. Wait for **Game Harbor is installed**, then click **Open Game Harbor**. The installer closes. Any time later use **Start → Game Harbor**. Removing the downloaded installer will leave the app in place.
+This unsigned preview supports home network play. Minecraft requires Java. Live multiplayer testing is pending. The Pack Helper bundled with Linux releases is an optional player tool.
 
-## Create a server in the app
+## Create a Minecraft server
 
-1. From **My servers**, click **Create server**. Name the server, choose a modpack or vanilla Minecraft Java, and check the version. Click **Create server** to save it. Creating a server does not start a game.
+1. Choose **Minecraft** and **New world**. Name the server, select a pack or version, then click **Create server**.
 2. Enter your exact Minecraft Java name and up to seven friends’ names. On each start this list replaces the previous game allowlist. Online account checks remain enabled.
 3. Install a suitable [Java runtime](https://adoptium.net/temurin/releases/) if needed. The included 26.x releases need Java 25 or newer. The included 1.20.5–1.21.11 releases need Java 21 or newer. Reopen Game Harbor from Start after installing Java.
 4. Review the [Minecraft EULA](https://www.minecraft.net/en-us/eula). Accept only if you agree. Choose **Start server** to download the game files from their providers and launch. Hosting requires internet access for initial downloads and account checks.
@@ -36,13 +35,4 @@ This preview has no automatic uninstaller. To remove the program while keeping w
 
 ## Build and test
 
-Build on Linux with Bash, Go 1.22 or newer and MinGW-w64 windres. The installer embeds the desktop executable produced by the first build step. Use the script to build both.
-
-    go test -race ./...
-    go vet ./...
-    GOOS=windows GOARCH=amd64 go vet ./...
-    ./build.sh
-
-Set WINDRES if the resource compiler has a different name. The optional GAME_HARBOR_DOWNLOAD_TEST=1 test downloads and validates the 26.3 performance preset into a temporary folder without launching Java. Run the Windows-specific tests on Windows with `go test ./...`.
-
-The installer, Start menu relaunch, saved server library and version matching have been exercised under Wine. Native Windows installation, real Java hosting, joining from a second PC and saving a live world still need testing. Windows may warn about the unsigned download.
+The Windows source on this branch is the earlier Preview 2 implementation. For the Lighthouse Preview 4 test build, use the installer linked above.
