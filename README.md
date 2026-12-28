@@ -2,6 +2,8 @@
 
 Host and join game servers with friends without the technical setup. Game Harbor runs on a Linux PC at home and gives friends one page to join from. A small Pack Helper for Windows and Linux gets each player the right Minecraft mods.
 
+**[Download the Linux installer](https://github.com/chasefkss-creator/game-harbor/releases)** · unzip it and run `Install Game Harbor.sh`.
+
 **Status: early alpha.** Free, non-commercial, no ads, no accounts. It has been tested on one home network so far. Expect rough edges.
 
 - Minecraft Java (vanilla and Fabric modpacks), Valheim, Project Zomboid and Palworld servers
@@ -14,7 +16,6 @@ Nothing in this tree enables remote access on its own. No account or key is supp
 - [Install and host](portable/README.md)
 - [Connect with friends](portable/Connection%20guide.md)
 - [Set up a player](client/README.md)
-- [Alpha review and open test gates](docs/release-review.md)
 - [Windows host work](docs/windows-host.md)
 
 ## Development
