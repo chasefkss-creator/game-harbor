@@ -4,9 +4,11 @@ Host and join game servers with friends. Game Harbor is a standalone tool for ho
 
 ## Download Game Harbor
 
+**On Windows, use the Host Preview to run a Minecraft server.** It includes the setup wizard. The older **Setup Wizard Preview** only saves settings.
+
 | Your PC | Download |
 | --- | --- |
-| **Windows x64** | **[Download Game Harbor for Windows](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.1/Game-Harbor-Host-Preview-windows-x64.exe)** · Minecraft Java hosting preview. [Setup and requirements](https://github.com/chasefkss-creator/game-harbor/releases/tag/windows-host-v0.1.0-preview.1). |
+| **Windows x64** | **[Download Windows Host Preview (.exe)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.1/Game-Harbor-Host-Preview-windows-x64.exe)** · Start here to set up and run a Minecraft Java server. [Setup and requirements](https://github.com/chasefkss-creator/game-harbor/releases/tag/windows-host-v0.1.0-preview.1). |
 | **Linux** | **[Download the Linux setup wizard](https://github.com/chasefkss-creator/game-harbor/releases/download/v0.4.0-alpha.1/Game-Harbor-0.4.0-alpha.1-linux.zip)** · Extract the ZIP and run `Install Game Harbor.sh`. |
 
 The Windows x64 preview is unsigned and currently hosts vanilla Minecraft Java 1.21.4 on a home network. Native Windows playtesting is pending. Optional player helpers for Windows and Linux are listed on the [Linux alpha release page](https://github.com/chasefkss-creator/game-harbor/releases/tag/v0.4.0-alpha.1).
