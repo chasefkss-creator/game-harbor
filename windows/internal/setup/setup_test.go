@@ -83,6 +83,14 @@ func TestWizardChecksTheBrowserAndSavesSettings(t *testing.T) {
 	send("GET", "/", nil, "", "", "", 200)
 	send("GET", "/", nil, "", "", "different.example", 403)
 	send("GET", "/setup/status", nil, "", "", "", 403)
+	send("GET", "/minecraft/status", nil, "", "", "", 403)
+	send("POST", "/minecraft/start", startOptions{Accept: true}, w.key, "http://different.example", "", 403)
+	send("POST", "/minecraft/start", startOptions{Accept: false}, w.key, w.URL, "", 400)
+	send("POST", "/minecraft/start", startOptions{Accept: true}, w.key, w.URL, "", 409)
+	status := send("GET", "/minecraft/status", nil, w.key, "", "", 200)
+	if !bytes.Contains(status, []byte(`"state":"stopped"`)) {
+		t.Fatal("rejected request changed host state")
+	}
 	raw := send("GET", "/setup/status", nil, w.key, "", "", 200)
 	if !bytes.Contains(raw, []byte("Home Ethernet")) {
 		t.Fatal("network not listed")

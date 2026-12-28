@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -24,12 +25,14 @@ func main() {
 	defer signal.Stop(interrupted)
 	go func() {
 		<-interrupted
+		fmt.Println("Waiting for Minecraft to save before closing…")
+		_ = wizard.StopHosting(context.Background())
 		wizard.Close()
 	}()
 
 	link := wizard.StartURL()
-	fmt.Println("Game Harbor Setup")
-	fmt.Println("Keep this window open while you set up this PC. Press Ctrl+C when finished.")
+	fmt.Println("Game Harbor Host Preview")
+	fmt.Println("Keep this window open while hosting. Press Ctrl+C to save and stop Minecraft before closing.")
 	fmt.Println(link)
 	if runtime.GOOS == "windows" {
 		go func() { _ = exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", link).Run() }()

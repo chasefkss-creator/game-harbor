@@ -1,0 +1,114 @@
+package minecraft
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+const Version = "1.21.4"
+
+var official = artifact{
+	url:    "https://piston-data.mojang.com/v1/objects/4707d00eb834b446575d89a61a11b5d548d8c001/server.jar",
+	digest: "1066970b09e9c671844572291c4a871cc1ac2b85838bf7004fa0e778e10f1358",
+	size:   56880250,
+}
+
+type artifact struct {
+	url, digest string
+	size        int64
+}
+
+var downloader = &http.Client{
+	Timeout: 3 * time.Minute,
+	CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+		return errors.New("unexpected server download redirect")
+	},
+}
+
+func checkFile(file string, expected artifact) bool {
+	info, err := os.Lstat(file)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != expected.size {
+		return false
+	}
+	input, err := os.Open(file)
+	if err != nil {
+		return false
+	}
+	defer input.Close()
+	hash := sha256.New()
+	n, err := io.Copy(hash, io.LimitReader(input, expected.size+1))
+	return err == nil && n == expected.size && hex.EncodeToString(hash.Sum(nil)) == expected.digest
+}
+
+func prepareJar(ctx context.Context, dir string, expected artifact, client *http.Client) error {
+	destination := filepath.Join(dir, "server.jar")
+	if checkFile(destination, expected) {
+		return nil
+	}
+	if info, err := os.Lstat(destination); err == nil && !info.Mode().IsRegular() {
+		return errors.New("The cached server file needs attention. Keep server.jar as a regular file.")
+	}
+	request, err := http.NewRequestWithContext(ctx, "GET", expected.url, nil)
+	if err != nil {
+		return err
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return errors.New("Couldn’t download the server from Mojang. Check your connection and try again.")
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK || response.ContentLength >= 0 && response.ContentLength != expected.size {
+		return errors.New("Mojang did not return the expected server download.")
+	}
+	out, err := os.CreateTemp(dir, ".server-*.part")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(out.Name())
+	hash := sha256.New()
+	n, err := io.Copy(io.MultiWriter(out, hash), io.LimitReader(response.Body, expected.size+1))
+	if err != nil || n != expected.size || hex.EncodeToString(hash.Sum(nil)) != expected.digest {
+		out.Close()
+		return errors.New("The server file did not match Mojang’s verified download.")
+	}
+	syncErr := out.Sync()
+	closeErr := out.Close()
+	if syncErr != nil {
+		return syncErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if err := os.Rename(out.Name(), destination); err != nil {
+		return fmt.Errorf("couldn’t store the verified server file: %w", err)
+	}
+	return nil
+}
+
+func writeText(dir, name, text string) error {
+	out, err := os.CreateTemp(dir, ".settings-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(out.Name())
+	_, err = io.WriteString(out, text)
+	if err == nil {
+		err = out.Sync()
+	}
+	closeErr := out.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(out.Name(), filepath.Join(dir, name))
+}

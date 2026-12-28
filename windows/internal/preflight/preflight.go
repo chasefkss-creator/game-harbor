@@ -27,6 +27,7 @@ type Report struct {
 	DataDirectory string
 	JavaMajor     int
 	JavaReady     bool
+	JavaPath      string `json:"-"`
 	Networks      []Network
 }
 
@@ -42,26 +43,24 @@ func javaMajor(output []byte) int {
 }
 
 // javaVersion checks the executable found on PATH. It uses no network or shell.
-func javaVersion(ctx context.Context) int {
+func javaVersion(ctx context.Context) (string, int) {
 	executable, err := exec.LookPath("java.exe")
 	if err != nil {
-		return 0
+		return "", 0
 	}
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, executable, "-XshowSettings:properties", "-version")
 	reader, err := command.StderrPipe()
 	if err != nil || command.Start() != nil {
-		return 0
+		return "", 0
 	}
-	defer command.Wait()
-	output, err := io.ReadAll(io.LimitReader(bufio.NewReader(reader), 65536))
-	if err != nil {
-		return 0
-	}
-	// Close the pipe before waiting if output reached the limit.
+	output, readErr := io.ReadAll(io.LimitReader(bufio.NewReader(reader), 65537))
 	reader.Close()
-	return javaMajor(output)
+	if waitErr := command.Wait(); waitErr != nil || readErr != nil || len(output) > 65536 {
+		return "", 0
+	}
+	return executable, javaMajor(output)
 }
 
 var homePrefixes = [...]netip.Prefix{
@@ -111,22 +110,29 @@ func Networks() ([]Network, error) {
 
 // GuestListener tries the two Game Harbor guest ports on the explicitly
 // selected address. Keep the returned listener open to reserve the port.
-func GuestListener(network Network) (net.Listener, error) {
+func ValidateNetwork(network Network) error {
 	candidate, ok := homeNetwork(network.Name,
 		netip.PrefixFrom(network.Address, network.Subnet.Bits()).String())
 	if !ok || network.Subnet != candidate.Subnet {
-		return nil, errors.New("choose a private IPv4 network")
+		return errors.New("choose a private IPv4 network")
 	}
 	available, err := Networks()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, current := range available {
 		if current == network {
-			return tryPorts(network.Address, 8798, 8808)
+			return nil
 		}
 	}
-	return nil, errors.New("the chosen network changed")
+	return errors.New("the chosen network changed")
+}
+
+func GuestListener(network Network) (net.Listener, error) {
+	if err := ValidateNetwork(network); err != nil {
+		return nil, err
+	}
+	return tryPorts(network.Address, 8798, 8808)
 }
 
 func tryPorts(address netip.Addr, primary, fallback uint16) (net.Listener, error) {
@@ -150,7 +156,7 @@ func Inspect(ctx context.Context) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
-	major := javaVersion(ctx)
+	java, major := javaVersion(ctx)
 	return Report{DataDirectory: filepath.Join(base, "Game Harbor Host"), JavaMajor: major,
-		JavaReady: major >= 21, Networks: networks}, nil
+		JavaReady: major >= 21, JavaPath: java, Networks: networks}, nil
 }

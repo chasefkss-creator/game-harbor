@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode"
 
+	"gameharbor/windows/internal/minecraft"
 	"gameharbor/windows/internal/preflight"
 )
 
@@ -47,6 +48,8 @@ type Wizard struct {
 	inspect func(context.Context) (preflight.Report, error)
 	bind    func(preflight.Network) (net.Listener, error)
 	mu      sync.Mutex
+	host    *minecraft.Host
+	closing bool
 }
 
 func New() (*Wizard, error) {
@@ -61,7 +64,7 @@ func New() (*Wizard, error) {
 	}
 	w := &Wizard{
 		URL: "http://" + local.Addr().String(), local: local, key: hex.EncodeToString(key),
-		inspect: preflight.Inspect, bind: preflight.GuestListener,
+		inspect: preflight.Inspect, bind: preflight.GuestListener, host: minecraft.New(),
 	}
 	w.server = &http.Server{
 		Handler: w, ReadHeaderTimeout: 4 * time.Second, ReadTimeout: 8 * time.Second,
@@ -85,6 +88,15 @@ func (w *Wizard) Serve() error {
 func (w *Wizard) Close() error {
 	defer w.local.Close()
 	return w.server.Close()
+}
+
+// StopHosting blocks new starts when closing and waits for Minecraft to save.
+func (w *Wizard) StopHosting(ctx context.Context) error {
+	w.mu.Lock()
+	w.closing = true
+	_ = w.host.Stop()
+	w.mu.Unlock()
+	return w.host.Wait(ctx)
 }
 
 func writeJSON(out http.ResponseWriter, status int, body any) {
@@ -122,25 +134,40 @@ func (w *Wizard) ServeHTTP(out http.ResponseWriter, request *http.Request) {
 			problem(out, http.StatusServiceUnavailable, "Couldn’t inspect your PC. Check your network and reopen setup.")
 			return
 		}
-		writeJSON(out, http.StatusOK, report)
+		saved, _ := load(report.DataDirectory)
+		writeJSON(out, http.StatusOK, struct {
+			preflight.Report
+			Saved *Settings `json:"saved"`
+		}{Report: report, Saved: saved})
 	case request.Method == http.MethodPost && request.URL.Path == "/setup/save":
 		w.save(out, request)
+	case request.Method == http.MethodGet && request.URL.Path == "/minecraft/status":
+		writeJSON(out, http.StatusOK, w.host.Status())
+	case request.Method == http.MethodPost && strings.HasPrefix(request.URL.Path, "/minecraft/"):
+		w.minecraft(out, request)
 	default:
 		problem(out, http.StatusNotFound, "Setup action not found.")
 	}
 }
 
-func (w *Wizard) save(out http.ResponseWriter, request *http.Request) {
+func decode(out http.ResponseWriter, request *http.Request, origin string, target any) bool {
 	media, _, err := mime.ParseMediaType(request.Header.Get("Content-Type"))
-	if err != nil || media != "application/json" || request.Header.Get("Origin") != w.URL {
+	if err != nil || media != "application/json" || request.Header.Get("Origin") != origin {
 		problem(out, http.StatusForbidden, "Submit settings from the local wizard.")
-		return
+		return false
 	}
-	var input selection
 	decoder := json.NewDecoder(http.MaxBytesReader(out, request.Body, 4096))
 	decoder.DisallowUnknownFields()
-	if err = decoder.Decode(&input); err != nil || decoder.Decode(new(any)) != io.EOF {
+	if err = decoder.Decode(target); err != nil || decoder.Decode(new(any)) != io.EOF {
 		problem(out, http.StatusBadRequest, "Choose a name and home network.")
+		return false
+	}
+	return true
+}
+
+func (w *Wizard) save(out http.ResponseWriter, request *http.Request) {
+	var input selection
+	if !decode(out, request, w.URL, &input) {
 		return
 	}
 	input.Name = strings.TrimSpace(input.Name)
@@ -158,6 +185,11 @@ func (w *Wizard) save(out http.ResponseWriter, request *http.Request) {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	state := w.host.Status().State
+	if w.closing || state != "stopped" && state != "failed" {
+		problem(out, http.StatusConflict, "Save and stop Minecraft before changing setup.")
+		return
+	}
 	report, err := w.inspect(request.Context())
 	if err != nil {
 		problem(out, http.StatusServiceUnavailable, "Couldn’t check this PC. Try again.")
@@ -180,6 +212,84 @@ func (w *Wizard) save(out http.ResponseWriter, request *http.Request) {
 		return
 	}
 	writeJSON(out, http.StatusOK, settings)
+}
+
+type startOptions struct {
+	Accept  bool     `json:"accept"`
+	Port    int      `json:"port"`
+	Players []string `json:"players"`
+}
+
+func (w *Wizard) minecraft(out http.ResponseWriter, request *http.Request) {
+	var err error
+	switch request.URL.Path {
+	case "/minecraft/start":
+		var input startOptions
+		if !decode(out, request, w.URL, &input) {
+			return
+		}
+		if !input.Accept {
+			problem(out, http.StatusBadRequest, "Read the Minecraft EULA and confirm before starting.")
+			return
+		}
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if w.closing {
+			problem(out, http.StatusConflict, "Game Harbor is closing.")
+			return
+		}
+		report, inspectErr := w.inspect(request.Context())
+		if inspectErr != nil || !report.JavaReady {
+			problem(out, http.StatusConflict, "Install Java 21 or newer and make sure java.exe is on PATH.")
+			return
+		}
+		settings, loadErr := load(report.DataDirectory)
+		if loadErr != nil {
+			problem(out, http.StatusConflict, "Save your PC name and home network first.")
+			return
+		}
+		if err := preflight.ValidateNetwork(settings.Network); err != nil {
+			problem(out, http.StatusConflict, "Your home connection changed. Check the network and save setup again.")
+			return
+		}
+		err = w.host.Start(minecraft.Launch{DataDirectory: report.DataDirectory, Java: report.JavaPath,
+			Address: settings.Network.Address.String(), Name: settings.Name, Players: input.Players, Port: input.Port})
+	case "/minecraft/save", "/minecraft/stop":
+		var input struct{}
+		if !decode(out, request, w.URL, &input) {
+			return
+		}
+		if request.URL.Path == "/minecraft/save" {
+			err = w.host.Save()
+		} else {
+			err = w.host.Stop()
+		}
+	default:
+		problem(out, http.StatusNotFound, "Hosting action not found.")
+		return
+	}
+	if err != nil {
+		problem(out, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(out, http.StatusOK, w.host.Status())
+}
+
+func load(folder string) (*Settings, error) {
+	file, err := os.Open(filepath.Join(folder, "settings.json"))
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	var settings Settings
+	decoder := json.NewDecoder(io.LimitReader(file, 4096))
+	if err := decoder.Decode(&settings); err != nil {
+		return nil, err
+	}
+	if settings.Format != 1 || decoder.Decode(new(any)) != io.EOF {
+		return nil, errors.New("Invalid setup format.")
+	}
+	return &settings, nil
 }
 
 // store stages the entire document in the destination directory before

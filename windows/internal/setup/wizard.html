@@ -21,12 +21,12 @@ button.primary{background:var(--primary);color:#211634;border-color:transparent}
 .check{display:flex;align-items:flex-start;gap:.65rem;font-weight:500}.check input{margin-top:.36rem;accent-color:var(--primary)}
 .status{margin-bottom:1rem;color:var(--mint)}.error{color:#ffbeda}.status:empty,.error:empty{display:none}
 dl{margin:.85rem 0 0}dt{font-weight:650}dd{margin:.2rem 0 1rem;color:var(--muted);overflow-wrap:anywhere}dd:last-child{margin-bottom:0}
-#saved{margin-top:1rem;background:#183032;border-color:#466463}code{font-size:.94rem;overflow-wrap:anywhere}
+#hosting,#saved{margin-top:1rem;background:#183032;border-color:#466463}code{font-size:.94rem;overflow-wrap:anywhere}
 @media(max-width:680px){.grid{grid-template-columns:minmax(0,1fr)}}
 </style>
 </head>
 <body>
-<header><nav><strong>Game Harbor</strong><span>Windows setup preview</span></nav></header>
+<header><nav><strong>Game Harbor</strong><span>Windows host preview</span></nav></header>
 <main>
 <h1>Set up this PC</h1>
 <p>Pick a name and choose the home network your friends will use.</p>
@@ -52,13 +52,36 @@ dl{margin:.85rem 0 0}dt{font-weight:650}dd{margin:.2rem 0 1rem;color:var(--muted
 <dt>Minecraft Java runtime</dt><dd id="java">Checking Java…</dd>
 <dt>Settings folder</dt><dd id="folder">Checking your Windows app data folder…</dd>
 </dl>
-<p><small>This preview saves your choices. Hosting and firewall setup will be available once the Windows host runtime is ready.</small></p>
+<p><small>Friends join from Minecraft on the selected home network. If Windows Firewall blocks the connection, allow only the game port on your trusted private network.</small></p>
 </aside>
 </div>
 <section id="saved" class="card" hidden aria-labelledby="savedHeading">
 <h2 id="savedHeading" tabindex="-1">Setup saved</h2>
 <p id="details"></p>
-<p><small>You can now close this page and the setup window.</small></p>
+<p><small>Continue below to start your Minecraft server.</small></p>
+</section>
+<section id="hosting" class="card" aria-labelledby="minecraftHeading">
+<h2 id="minecraftHeading">Minecraft Java <span id="version">1.21.4</span></h2>
+<p id="minecraftStatus" role="status">Checking server status…</p>
+<p id="address" hidden></p>
+<form id="minecraftForm">
+<div id="launchDetails">
+<label for="players">Minecraft Java player names</label>
+<input id="players" maxlength="150" autocomplete="off" placeholder="YourName, FriendName" required>
+<small>Enter your own name and any friends you want to let in. Separate names with commas.</small>
+<label for="port">Minecraft game port</label>
+<input id="port" type="number" value="25565" min="1024" max="65535" required>
+<p><a href="https://www.minecraft.net/en-us/eula" target="_blank" rel="noopener noreferrer" style="color:var(--primary)">Read the Minecraft EULA</a></p>
+<label class="check"><input id="accept" type="checkbox" required> I accept the Minecraft EULA for this server.</label>
+</div>
+<div class="buttons">
+<button id="start" class="primary" type="submit" disabled>Start Minecraft server</button>
+<button id="saveWorld" type="button" hidden>Save now</button>
+<button id="stopWorld" type="button" hidden>Save and stop</button>
+</div>
+<p id="gameError" class="error" role="alert"></p>
+</form>
+<p><small>Keep this PC awake and the Game Harbor window open while friends play. Progress is saved to a persistent world on this PC.</small></p>
 </section>
 </main>
 <script>
@@ -66,11 +89,13 @@ dl{margin:.85rem 0 0}dt{font-weight:650}dd{margin:.2rem 0 1rem;color:var(--muted
 const byId=id=>document.getElementById(id);
 const key=location.hash.slice(1);
 history.replaceState(null,'','/');
-let networks=[],busy=false;
+let networks=[],busy=false,gameBusy=false,saved=null,javaReady=false;
+let game={state:'unknown',message:'Checking server status…'};
+const idle=()=>['failed','stopped'].includes(game.state);
 function controls(){
   byId('refresh').disabled=busy;
   byId('network').disabled=busy||networks.length===0;
-  byId('save').disabled=busy||networks.length===0;
+  byId('save').disabled=busy||networks.length===0||!idle();
 }
 async function request(path,body){
   const headers={'X-Harbor-Setup':key};
@@ -94,11 +119,15 @@ async function status(){
   try{
     const report=await request('/setup/status');
     networks=report.Networks||[];
+    saved=report.saved;
+    javaReady=report.JavaReady;
+    if(saved&&!byId('name').value)byId('name').value=saved.name;
     const select=byId('network');
     select.replaceChildren(new Option(networks.length?'Choose your connection':'No private IPv4 connection found',''));
     for(const [index,network] of networks.entries()){
       const option=new Option(network.Name+' · '+network.Address,String(index));
-      option.selected=!!previous&&JSON.stringify(previous)===JSON.stringify(network);
+      const selected=previous||saved?.network;
+      option.selected=!!selected&&JSON.stringify(selected)===JSON.stringify(network);
       select.append(option);
     }
     if(!select.value)byId('trusted').checked=false;
@@ -106,6 +135,7 @@ async function status(){
       report.JavaMajor?'Java '+report.JavaMajor+' detected. The first host build needs Java 21 or newer.':
       'Java was not found on PATH. You can save setup now and add Java before hosting.';
     byId('folder').textContent=report.DataDirectory;
+    showGame();
   }catch(error){
     networks=[];
     byId('network').replaceChildren(new Option('Unable to check your connection',''));
@@ -128,7 +158,9 @@ byId('form').onsubmit=async event=>{
     const data=await request('/setup/save',{
       name:byId('name').value,network:networks[Number(byId('network').value)],trusted:byId('trusted').checked
     });
-    byId('details').textContent=data.name+' · '+data.network.Name+' · '+data.network.Address+':'+data.port;
+    saved=data;
+    showGame();
+    byId('details').textContent=data.name+' · '+data.network.Name;
     byId('saved').hidden=false;
     byId('savedHeading').focus();
   }catch(error){
@@ -138,8 +170,62 @@ byId('form').onsubmit=async event=>{
     controls();
   }
 };
+function showGame(){
+  const canStart=idle()&&!!saved&&javaReady;
+  byId('version').textContent=game.version||'1.21.4';
+  byId('minecraftStatus').textContent=idle()&&(!saved||!javaReady)?
+    (!saved?'Save your host settings first.':'Install Java 21 or newer, then check again.') : game.message;
+  byId('launchDetails').hidden=!idle();
+  byId('start').hidden=!idle();
+  byId('start').disabled=!canStart||gameBusy;
+  byId('saveWorld').hidden=game.state!=='running';
+  byId('saveWorld').disabled=gameBusy;
+  byId('stopWorld').hidden=idle()||game.state==='unknown'||game.state==='stopping';
+  byId('stopWorld').disabled=gameBusy;
+  const address=byId('address');
+  address.hidden=!game.address;
+  address.textContent=game.address?'Direct Connection · '+game.address:'';
+  controls();
+}
+let revision=0;
+async function refreshGame(){
+  if(gameBusy)return;
+  const current=revision;
+  try{
+    const next=await request('/minecraft/status');
+    if(current===revision){game=next;showGame();}
+  } catch(error){
+    if(current===revision)byId('gameError').textContent=error.message;
+  }
+}
+async function gameAction(path,body){
+  if(gameBusy)return;
+  gameBusy=true;
+  revision++;
+  byId('gameError').textContent='';
+  showGame();
+  try{
+    game=await request(path,body);
+  }catch(error){
+    byId('gameError').textContent=error.message;
+  }finally{
+    gameBusy=false;
+    showGame();
+  }
+}
+byId('minecraftForm').onsubmit=event=>{
+  event.preventDefault();
+  gameAction('/minecraft/start',{
+    accept:byId('accept').checked,port:Number(byId('port').value),
+    players:byId('players').value.split(',').map(name=>name.trim()).filter(Boolean)
+  });
+};
+byId('saveWorld').onclick=()=>gameAction('/minecraft/save',{});
+byId('stopWorld').onclick=()=>gameAction('/minecraft/stop',{});
 if(/^[a-f0-9]{64}$/.test(key)){
   status();
+  refreshGame();
+  setInterval(refreshGame,2200);
 }else{
   byId('error').textContent='Open the private link from the Game Harbor setup window.';
   byId('refresh').disabled=true;
