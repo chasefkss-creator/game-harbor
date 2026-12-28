@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Game Harbor Setup for Windows</title>
+<style>
+:root{color-scheme:dark;font:16px/1.5 Inter,"Segoe UI",system-ui,sans-serif;color:#f3efff;background:#101221;--muted:#c9c7dc;--line:#3a3f60;--primary:#d3bfff;--mint:#9debd8}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top right,#272245,transparent 52rem)}
+header{border-bottom:1px solid var(--line);background:#17192c}nav,main{width:min(1000px,92%);margin:auto}
+nav{display:flex;justify-content:space-between;align-items:center;gap:.75rem;padding:1rem 0}
+nav strong{font-size:1.23rem;letter-spacing:-.03em}nav span{color:var(--muted);font-size:.88rem}
+main{padding:clamp(1.5rem,5vw,3.75rem) 0}h1,h2,p{margin:0}h1{font-size:clamp(2rem,5vw,3rem);line-height:1.13;letter-spacing:-.04em}h2{font-size:1.18rem}
+p{margin-top:.55rem;color:var(--muted)}small{color:var(--muted)}[hidden]{display:none!important}
+.grid{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:1.15rem;margin-top:1.5rem;align-items:start}
+.card{min-width:0;padding:clamp(1.05rem,3vw,1.65rem);border:1px solid var(--line);border-radius:1.1rem;background:#1a1d34}
+label{display:block;font-weight:650;margin-top:1.1rem}input:not([type=checkbox]),select,button{font:inherit;min-height:2.75rem;border-radius:.65rem;border:1px solid #575c85;color:inherit}
+input:not([type=checkbox]),select{width:100%;margin-top:.38rem;padding:.5rem .7rem;background:#12152a}button{padding:.55rem .95rem;background:#262a46;font-weight:650;cursor:pointer}
+button.primary{background:var(--primary);color:#211634;border-color:transparent}button:disabled{opacity:.55;cursor:default}
+:focus-visible{outline:3px solid var(--mint);outline-offset:3px}.buttons{display:flex;gap:.55rem;flex-wrap:wrap;margin-top:1.15rem}
+.check{display:flex;align-items:flex-start;gap:.65rem;font-weight:500}.check input{margin-top:.36rem;accent-color:var(--primary)}
+.status{margin-bottom:1rem;color:var(--mint)}.error{color:#ffbeda}.status:empty,.error:empty{display:none}
+dl{margin:.85rem 0 0}dt{font-weight:650}dd{margin:.2rem 0 1rem;color:var(--muted);overflow-wrap:anywhere}dd:last-child{margin-bottom:0}
+#saved{margin-top:1rem;background:#183032;border-color:#466463}code{font-size:.94rem;overflow-wrap:anywhere}
+@media(max-width:680px){.grid{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<header><nav><strong>Game Harbor</strong><span>Windows setup preview</span></nav></header>
+<main>
+<h1>Set up this PC</h1>
+<p>Pick a name and choose the home network your friends will use.</p>
+<div class="grid">
+<section class="card">
+<h2>Host settings</h2>
+<form id="form">
+<label for="name">PC name</label>
+<input id="name" maxlength="40" placeholder="Living Room PC" autocomplete="off" required>
+<label for="network">Home network</label>
+<select id="network" required disabled><option value="">Checking your connection…</option></select>
+<label class="check"><input id="trusted" type="checkbox" required> I trust this home network.</label>
+<div class="buttons">
+<button id="save" class="primary" type="submit" disabled>Save setup</button>
+<button id="refresh" type="button">Check again</button>
+</div>
+<p id="error" class="error" role="alert"></p>
+</form>
+</section>
+<aside class="card">
+<h2>PC check</h2>
+<dl>
+<dt>Minecraft Java runtime</dt><dd id="java">Checking Java…</dd>
+<dt>Settings folder</dt><dd id="folder">Checking your Windows app data folder…</dd>
+</dl>
+<p><small>This preview saves your choices. Hosting and firewall setup will be available once the Windows host runtime is ready.</small></p>
+</aside>
+</div>
+<section id="saved" class="card" hidden aria-labelledby="savedHeading">
+<h2 id="savedHeading" tabindex="-1">Setup saved</h2>
+<p id="details"></p>
+<p><small>You can now close this page and the setup window.</small></p>
+</section>
+</main>
+<script>
+'use strict';
+const byId=id=>document.getElementById(id);
+const key=location.hash.slice(1);
+history.replaceState(null,'','/');
+let networks=[],busy=false;
+function controls(){
+  byId('refresh').disabled=busy;
+  byId('network').disabled=busy||networks.length===0;
+  byId('save').disabled=busy||networks.length===0;
+}
+async function request(path,body){
+  const headers={'X-Harbor-Setup':key};
+  const options={cache:'no-store',headers};
+  if(body){
+    headers['Content-Type']='application/json';
+    options.method='POST';
+    options.body=JSON.stringify(body);
+  }
+  const response=await fetch(path,options);
+  const result=await response.json();
+  if(!response.ok)throw Error(result.error||'Couldn’t complete setup.');
+  return result;
+}
+async function status(){
+  if(busy)return;
+  busy=true;
+  controls();
+  byId('error').textContent='';
+  const previous=networks[Number(byId('network').value)];
+  try{
+    const report=await request('/setup/status');
+    networks=report.Networks||[];
+    const select=byId('network');
+    select.replaceChildren(new Option(networks.length?'Choose your connection':'No private IPv4 connection found',''));
+    for(const [index,network] of networks.entries()){
+      const option=new Option(network.Name+' · '+network.Address,String(index));
+      option.selected=!!previous&&JSON.stringify(previous)===JSON.stringify(network);
+      select.append(option);
+    }
+    if(!select.value)byId('trusted').checked=false;
+    byId('java').textContent=report.JavaReady?'Java '+report.JavaMajor+' detected.':
+      report.JavaMajor?'Java '+report.JavaMajor+' detected. The first host build needs Java 21 or newer.':
+      'Java was not found on PATH. You can save setup now and add Java before hosting.';
+    byId('folder').textContent=report.DataDirectory;
+  }catch(error){
+    networks=[];
+    byId('network').replaceChildren(new Option('Unable to check your connection',''));
+    byId('error').textContent=error.message;
+  }finally{
+    busy=false;
+    controls();
+  }
+}
+byId('network').onchange=()=>{byId('trusted').checked=false;};
+byId('refresh').onclick=status;
+byId('form').onsubmit=async event=>{
+  event.preventDefault();
+  if(busy||!byId('network').value)return;
+  busy=true;
+  controls();
+  byId('error').textContent='';
+  byId('saved').hidden=true;
+  try{
+    const data=await request('/setup/save',{
+      name:byId('name').value,network:networks[Number(byId('network').value)],trusted:byId('trusted').checked
+    });
+    byId('details').textContent=data.name+' · '+data.network.Name+' · '+data.network.Address+':'+data.port;
+    byId('saved').hidden=false;
+    byId('savedHeading').focus();
+  }catch(error){
+    byId('error').textContent=error.message;
+  }finally{
+    busy=false;
+    controls();
+  }
+};
+if(/^[a-f0-9]{64}$/.test(key)){
+  status();
+}else{
+  byId('error').textContent='Open the private link from the Game Harbor setup window.';
+  byId('refresh').disabled=true;
+}
+</script>
+</body>
+</html>
