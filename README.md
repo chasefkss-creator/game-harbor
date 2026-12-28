@@ -4,14 +4,17 @@ Host and join game servers with friends. Game Harbor is a standalone tool for ho
 
 ## Download Game Harbor
 
-**On Windows, use the Host Preview to run a Minecraft server.** It includes the setup wizard. The older **Setup Wizard Preview** only saves settings.
+### [Download Game Harbor for Windows (.exe)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.2/Game-Harbor-Setup-Windows-x64.exe)
 
-| Your PC | Download |
-| --- | --- |
-| **Windows x64** | **[Download Windows Host Preview (.exe)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.1/Game-Harbor-Host-Preview-windows-x64.exe)** · Start here to set up and run a Minecraft Java server. [Setup and requirements](https://github.com/chasefkss-creator/game-harbor/releases/tag/windows-host-v0.1.0-preview.1). |
-| **Linux** | **[Download the Linux setup wizard](https://github.com/chasefkss-creator/game-harbor/releases/download/v0.4.0-alpha.1/Game-Harbor-0.4.0-alpha.1-linux.zip)** · Extract the ZIP and run `Install Game Harbor.sh`. |
+**Windows 10 and 11 · x64 · Preview 2** — One installer includes the desktop app. Choose your home network, click **Install Game Harbor**, then **Open Game Harbor**. Find it later in **Start → Game Harbor**.
 
-The Windows x64 preview is unsigned and currently hosts vanilla Minecraft Java 1.21.4 on a home network. Native Windows playtesting is pending. Optional player helpers for Windows and Linux are listed on the [Linux alpha release page](https://github.com/chasefkss-creator/game-harbor/releases/tag/v0.4.0-alpha.1).
+In the app, open **My servers → Create server** to choose your Minecraft Java version and modpack. No terminal or browser dashboard is needed. [Windows setup and supported packs](windows/README.md) · [Network and port forwarding help](docs/windows-host.md)
+
+This unsigned preview was tested under Wine. Native Windows gameplay testing is pending.
+
+### [Download Game Harbor for Linux (.zip)](https://github.com/chasefkss-creator/game-harbor/releases/download/v0.4.0-alpha.1/Game-Harbor-0.4.0-alpha.1-linux.zip)
+
+Extract the ZIP and run `Install Game Harbor.sh`. [Optional player helpers](https://github.com/chasefkss-creator/game-harbor/releases/tag/v0.4.0-alpha.1) are available for guests joining a Linux host.
 
 ## Linux host features
 
@@ -31,11 +34,11 @@ Nothing in this tree enables remote access on its own. No account or key is supp
 - [World Story, screenshots and privacy](portable/README.md#world-story)
 - [Connect with friends](portable/Connection%20guide.md)
 - [Set up a player](client/README.md)
-- [Windows host work](docs/windows-host.md)
+- [Windows desktop app](windows/README.md)
 
 ## Development
 
-From this folder, use Python 3.11 or later. After reviewing a change to the explicit runtime file list, refresh the integrity manifest. The release tool extracts and tests the exact host archive in an isolated home directory. Browser tests use Firefox. The Go helper is a separate module with no external Go dependencies.
+For Windows, see [Build and test](windows/README.md#build-and-test). For Linux, use Python 3.11 or later. After reviewing a change to the explicit runtime file list, refresh the integrity manifest. The release tool extracts and tests the exact host archive in an isolated home directory. Browser tests use Firefox. The Go helper is a separate module with no external Go dependencies.
 
     python3 -B tools/release.py --refresh-manifest
     python3 -B tools/release.py

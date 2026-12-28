@@ -1,26 +1,20 @@
-# Game Harbor for Windows • independent host plan
+# Connect friends on Windows
 
-Internal design based on the Windows Go source and the standalone Linux package. No native Windows build or playtest was performed in this review.
+[Install Game Harbor for Windows](../windows/README.md) and choose a trusted home connection. To change a saved connection or port, stop your server and open **My servers → Network settings**.
 
-## What is usable
+## Everyone is at home
 
-- The native Go interface, Start menu registration and removal, per-user secret protection, power management and shutdown prompts live in `cmd/harbor`, `internal/shortcut` and `internal/winsecret`. The Harbor code directly imports Windows APIs through `golang.org/x/sys`. Start a separate module containing only reviewed Harbor components.
-- `internal/harbor/dedicated_runtime*.go` already finds installed Steam servers, checks local paths, manages Palworld and Project Zomboid processes and maintains recovery snapshots. These adapters currently accept LAN rooms only. Valheim has Steam discovery, saved worlds and join-code parsing in `valheim_windows.go` and `valheim.go`.
+Leave **On my home network** selected. There is no need for router changes. Start the server in Game Harbor. Once the game is running, give friends on your home network the address shown by **Copy address**. Everyone needs the matching Minecraft Java version and any required client mods.
 
-## What blocks distribution
+If a connection fails, confirm the exact player name and check that both devices are on the same home network. Guest Wi-Fi can isolate devices. Keep your firewall on. If it prompts you, restrict any game access to the trusted private network.
 
-- `build-harbor.sh` and `harbor_release.py` require one LAN origin and approved modpack. The executable expects an appended invitation and pairs with a particular coordinator during install. The updater also assumes that origin and a private signing workflow. Keep the existing installer, tokens, keys, custom packs and personal UI strings out of the public release.
-- `main_windows.go` polls a guest API. Existing Windows Steam hosting requires a coordinator offer, approval and lease. `minecraft_versions.go` requests a server elsewhere. `game_night.go` supports guest participation only. Windows needs its own local owner, launcher and scheduler.
-- The Linux package uses a different guest cookie. Its supervisor and network selection depend on systemd, file locks, Linux network interfaces and bubblewrap. Copying the Python package into a Windows installer would leave these dependencies unresolved.
+## Friends are elsewhere
 
-## Recommended first slice
+Setup can display the values for a manual game port rule. It cannot log into your router, change the firewall or verify public access. Forwarding exposes the game port to internet traffic. Use an updated server and approve only players you trust.
 
-1. Build a separate per-user Go host with a local owner store and the existing native controls. Start with **Host on this PC** and **Join a friend**. Opening the browser invite remains sufficient for guests. Separate storage and uninstall registration keep existing installations intact.
-2. Start one vanilla Minecraft Java world independently. Check the runtime version, obtain explicit EULA acceptance, verify the official server download, show startup status and support graceful save, stop, backup and resume. Reuse the Linux behavior as acceptance criteria. Defer mods and unattended hosting.
-3. Offer invitations on a selected private network only. Keep management local. Test an optional game-only relay separately. Add approved Steam adapters and scheduling incrementally. Introduce a separate signed release channel with verified updates and rollback.
-
-## Native acceptance tests
-
-- Clean Windows 11 standard account, no existing coordinator, Java or Steam. Check missing dependencies, offline startup, cancelled setup, Unicode paths and a second launch.
-- Use two PCs. Test a real player joining, blocked firewall, changed network and expired invite. Verify guest isolation.
-- Close during saving, reboot, interrupt updates, run out of disk space, recover a saved world and uninstall while preserving saves. Repeat alongside an existing private install.
+1. In setup, select **From another home** and open **Router instructions**. Note this PC’s local IP and TCP game port.
+2. Check whether the router has a public IPv4 address. If the provider shares addresses or a second router sits upstream, ask the provider about a public address or use a separately configured game relay.
+3. In the router’s DHCP settings, reserve this PC’s local address. Find **Port forwarding**. For ASUS, see the [manufacturer’s instructions](https://www.asus.com/support/faq/1037906/).
+4. Add one **TCP** rule for the local address shown in Game Harbor. Use the selected game port as both the external and internal port. Leave remote administration, DMZ and management ports alone.
+5. Start the server in the desktop app. Give a trusted friend your public address and game port privately. Have them test from outside your Wi-Fi. The local address shown in Game Harbor works only inside your home network.
+6. Remove the router rule when you finish. Stopping a game, changing the setup option or uninstalling Game Harbor leaves manual router rules in place.

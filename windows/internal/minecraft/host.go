@@ -1,0 +1,377 @@
+// Package minecraft manages a local Java world and its server process.
+package minecraft
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"gameharbor/windows/internal/preflight"
+	"io"
+	"net"
+	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type Status struct {
+	Version string `json:"version"`
+	State   string `json:"state"`
+	Message string `json:"message"`
+	Address string `json:"address,omitempty"`
+}
+
+type Launch struct {
+	World                              World
+	DataDirectory, Java, Address, Name string
+	Players                            []string
+	Port                               int
+}
+
+type session struct {
+	done     chan struct{}
+	cancel   context.CancelFunc
+	stdin    io.WriteCloser
+	stopping bool
+}
+
+type Host struct {
+	mu        sync.Mutex
+	current   *session
+	status    Status
+	prepare   func(context.Context, string, Pack) error
+	command   func(string, ...string) *exec.Cmd
+	checkPort func(netip.Addr, int) error
+}
+
+func New() *Host {
+	return &Host{
+		status:  Status{Version: Version, State: "stopped", Message: "Ready to play."},
+		prepare: preparePack,
+		command: exec.Command, checkPort: preflight.CheckPort,
+	}
+}
+
+var playerName = regexp.MustCompile(`^[a-zA-Z0-9_]{3,16}$`)
+
+func (h *Host) Status() Status {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.status
+}
+
+func (h *Host) Start(options Launch) error {
+	if err := options.World.validate(); err != nil {
+		return err
+	}
+	address, err := netip.ParseAddr(options.Address)
+	if err != nil || !address.Is4() || !address.IsPrivate() || options.Port < 1024 || options.Port > 65535 {
+		return errors.New("Choose a home network and a Minecraft port between 1024 and 65535.")
+	}
+	if len(options.Players) < 1 || len(options.Players) > 8 {
+		return errors.New("Enter 1 to 8 Minecraft Java player names.")
+	}
+	for _, name := range options.Players {
+		if !playerName.MatchString(name) {
+			return errors.New("Enter the exact Minecraft Java player names.")
+		}
+	}
+	if strings.ContainsAny(options.Name, "\r\n\\") {
+		return errors.New("Save a valid PC name first.")
+	}
+	if !filepath.IsAbs(options.DataDirectory) || options.Java == "" {
+		return errors.New("Check your Java installation and settings first.")
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.current != nil {
+		return errors.New("Game Harbor already has a Minecraft server open.")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	run := &session{cancel: cancel, done: make(chan struct{})}
+	h.current = run
+	h.status = Status{Version: options.World.Pack.Game, State: "preparing", Message: "Checking the world and server download…"}
+	go h.run(ctx, run, options)
+	return nil
+}
+
+func (h *Host) Save() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.current == nil || h.status.State != "running" {
+		return errors.New("Wait for Minecraft to finish starting.")
+	}
+	if _, err := io.WriteString(h.current.stdin, "save-all flush\n"); err != nil {
+		return errors.New("Minecraft is no longer receiving console commands.")
+	}
+	h.status.Message = "Save requested. Minecraft also saves when stopped."
+	return nil
+}
+
+func (h *Host) Stop() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.current == nil {
+		return nil
+	}
+	run := h.current
+	if run.stopping {
+		return nil
+	}
+	run.stopping = true
+	h.status = Status{Version: h.status.Version, State: "stopping", Message: "Saving and stopping Minecraft…"}
+	run.cancel()
+	if run.stdin == nil {
+		return nil
+	}
+	if _, err := io.WriteString(run.stdin, "stop\n"); err != nil {
+		h.status.Message = "Waiting for Minecraft to exit. Keep this window open."
+	}
+	return nil
+}
+
+// Wait returns once the current run, including any save on shutdown, finishes.
+func (h *Host) Wait(ctx context.Context) error {
+	h.mu.Lock()
+	run := h.current
+	h.mu.Unlock()
+	if run == nil {
+		return nil
+	}
+	select {
+	case <-run.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (h *Host) run(ctx context.Context, run *session, opts Launch) {
+	var result error
+	defer func() {
+		run.cancel()
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if result != nil && !errors.Is(result, context.Canceled) {
+			h.status = Status{Version: h.status.Version, State: "failed", Message: result.Error()}
+		} else if errors.Is(result, context.Canceled) {
+			h.status = Status{Version: h.status.Version, State: "stopped", Message: "Start cancelled."}
+		} else {
+			h.status = Status{Version: h.status.Version, State: "stopped", Message: "Minecraft stopped. Your world is stored on this PC."}
+		}
+		h.current = nil
+		close(run.done)
+	}()
+	result = h.runServer(ctx, run, opts)
+}
+
+func (h *Host) runServer(ctx context.Context, run *session, opts Launch) error {
+	dir := opts.World.directory(opts.DataDirectory)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return errors.New("Couldn’t open the Minecraft world folder.")
+	}
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("The Minecraft world folder must be a regular local folder.")
+	}
+	lock, err := os.OpenFile(filepath.Join(dir, "harbor.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return errors.New("Couldn’t lock the Minecraft world folder.")
+	}
+	defer lock.Close()
+	if err := lockFile(lock); err != nil {
+		return errors.New("This world is already open in another Game Harbor window.")
+	}
+	if err := h.prepare(ctx, dir, opts.World.Pack); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return err
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	endpoint := net.JoinHostPort(opts.Address, strconv.Itoa(opts.Port))
+	if err := h.checkPort(netip.MustParseAddr(opts.Address), opts.Port); err != nil {
+		return errors.New("Minecraft can’t use that address and port. Check your connection or choose another port.")
+	}
+
+	if err := configure(dir, opts); err != nil {
+		return err
+	}
+	jar := "server.jar"
+	if opts.World.Pack.Loader != "" {
+		jar = "fabric.jar"
+	}
+	command := h.command(opts.Java, "-Xms512M", "-Xmx2G", "-jar", jar, "nogui")
+	command.Dir = dir
+	isolateConsole(command)
+	lines := &serverOutput{ready: func() {
+		go h.verifyPlayers(ctx, run, dir, endpoint, opts.Players)
+	}}
+	command.Stdout = lines
+	command.Stderr = lines
+	stdin, err := command.StdinPipe()
+	if err != nil {
+		return errors.New("Couldn’t open Minecraft’s console.")
+	}
+	h.mu.Lock()
+	if run.stopping {
+		h.mu.Unlock()
+		stdin.Close()
+		return context.Canceled
+	}
+	err = command.Start()
+	if err == nil {
+		run.stdin = stdin
+		h.status = Status{Version: h.status.Version, State: "starting", Message: "Starting Minecraft. First launch can take a few minutes."}
+	}
+	h.mu.Unlock()
+	if err != nil {
+		stdin.Close()
+		return errors.New("Minecraft couldn’t launch. Check your Java installation.")
+	}
+	if err := command.Wait(); err != nil {
+		return errors.New("Minecraft exited with an error. Check logs/latest.log in the world folder.")
+	}
+	h.mu.Lock()
+	stopped := run.stopping
+	h.mu.Unlock()
+	if !stopped {
+		return errors.New("Minecraft exited unexpectedly. Check logs/latest.log in the world folder.")
+	}
+	return nil
+}
+
+func (h *Host) verifyPlayers(ctx context.Context, run *session, dir, endpoint string, names []string) {
+	h.mu.Lock()
+	if h.current != run || run.stopping {
+		h.mu.Unlock()
+		return
+	}
+	for _, name := range names {
+		if _, err := io.WriteString(run.stdin, "whitelist add "+name+"\n"); err != nil {
+			h.mu.Unlock()
+			return
+		}
+	}
+	h.status.Message = "Checking approved Minecraft players…"
+	h.mu.Unlock()
+	deadline := time.NewTimer(30 * time.Second)
+	defer deadline.Stop()
+	poll := time.NewTicker(250 * time.Millisecond)
+	defer poll.Stop()
+	ok := false
+check:
+	for {
+		if whitelistContains(filepath.Join(dir, "whitelist.json"), names) {
+			ok = true
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-deadline.C:
+			break check
+		case <-poll.C:
+		}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.current != run || run.stopping {
+		return
+	}
+	if ok {
+		h.status = Status{Version: h.status.Version, State: "running", Message: "Ready to join from Minecraft Java.", Address: endpoint}
+	} else {
+		h.status = Status{Version: h.status.Version, State: "needs-attention", Message: "Minecraft started, but some player names couldn’t be approved. Save and stop, then check the Minecraft Java names and your connection."}
+	}
+}
+
+func whitelistContains(path string, names []string) bool {
+	in, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer in.Close()
+	raw, err := io.ReadAll(io.LimitReader(in, 65537))
+	if err != nil || len(raw) > 65536 {
+		return false
+	}
+	var list []struct {
+		Name string
+		UUID string
+	}
+	if json.Unmarshal(raw, &list) != nil {
+		return false
+	}
+	for _, name := range names {
+		found := false
+		for _, entry := range list {
+			if len(entry.UUID) == 36 && strings.EqualFold(name, entry.Name) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+func configure(dir string, options Launch) error {
+	// Each start uses the names the host just approved. Java resolves them
+	// through its normal online-mode whitelist command once it is ready.
+	if err := writeText(dir, "whitelist.json", "[]\n"); err != nil {
+		return errors.New("Couldn’t reset the Minecraft player list.")
+	}
+	if err := writeText(dir, "eula.txt", "eula=true\n"); err != nil {
+		return errors.New("Couldn’t save EULA acceptance.")
+	}
+	properties := fmt.Sprintf("server-ip=%s\nserver-port=%d\nmotd=%s\nlevel-name=world\nonline-mode=true\nenforce-whitelist=true\nwhite-list=true\nenable-rcon=false\nenable-query=false\n", options.Address, options.Port, options.Name)
+	if err := writeText(dir, "server.properties", properties); err != nil {
+		return errors.New("Couldn’t save the Minecraft server configuration.")
+	}
+	return nil
+}
+
+// serverOutput extracts the ready signal without retaining console history.
+type serverOutput struct {
+	partial []byte
+	ready   func()
+	seen    bool
+	discard bool
+}
+
+var readyLine = regexp.MustCompile(`\[Server thread/INFO\](?: \[[^\]]+\])?: Done \([0-9.,]+s\)!`)
+
+func (o *serverOutput) Write(data []byte) (int, error) {
+	size := len(data)
+	for len(data) > 0 {
+		line, rest, found := bytes.Cut(data, []byte{'\n'})
+		if !o.discard && len(o.partial)+len(line) <= 4096 {
+			o.partial = append(o.partial, line...)
+		} else {
+			o.partial = nil
+			o.discard = true
+		}
+		if found {
+			if !o.seen && readyLine.Match(o.partial) {
+				o.seen = true
+				o.ready()
+			}
+			o.partial = o.partial[:0]
+			o.discard = false
+		}
+		data = rest
+	}
+	return size, nil
+}
