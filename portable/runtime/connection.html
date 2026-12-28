@@ -1,0 +1,440 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Connection guide · Game Harbor</title>
+<style>
+:root {
+  color-scheme: dark;
+  --page: #0d1020;
+  --panel: #161a30;
+  --line: #383d5c;
+  --soft: #c0c6e0;
+  --accent: #c5acff;
+  --mint: #86e3c6;
+  font: 16px/1.5 Inter, system-ui, sans-serif;
+  color: #f8f7ff;
+  background: var(--page);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: radial-gradient(ellipse 78% 60% at 50% 4%, #211f40, transparent);
+}
+header, main { width: min(900px, 92%); margin-inline: auto; }
+header, .brand, button, .field {
+  display: flex;
+  align-items: center;
+}
+header { min-height: 84px; justify-content: space-between; gap: 10px; }
+.brand { font-size: 1.29rem; font-weight: 700; letter-spacing: -.04em; gap: .65rem; }
+.brand span { padding-left: .7rem; border-left: 1px solid #545676; font-size: .94rem;
+  font-weight: 500; letter-spacing: normal; color: var(--soft); }
+#preview { font-size: .85rem; font-weight: 650; color: #ffe0ab; text-align: right; }
+main {
+  border: 1px solid #414569;
+  border-radius: 22px;
+  background: var(--panel);
+  overflow: hidden;
+  box-shadow: 0 22px 70px #06071965;
+}
+body::after { content: ""; display: block; height: 3rem; }
+.hero {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 168px;
+  padding: 18px 34px;
+  background: #222449;
+}
+.art {
+  position: absolute;
+  right: 0; bottom: 0;
+  height: 100%;
+  max-height: 168px;
+  width: auto;
+  z-index: -1;
+  mask-image: linear-gradient(90deg, transparent 10%, black 42%);
+}
+.eyebrow { margin: 0 0 6px; color: #d9c7ff; font-size: .78rem; font-weight: 750;
+  letter-spacing: .11em; text-transform: uppercase; }
+h1, h2, p, dl { margin: 0; }
+h1 { font-size: clamp(1.8rem, 4vw, 2.2rem); letter-spacing: -.043em; line-height: 1.2; }
+
+#intro { max-width: 46%; margin-top: 10px; color: #e3e2fb; }
+a, summary { color: #d6c1ff; font-weight: 600; }
+a { text-underline-offset: .18em; }
+a:hover, summary:hover { color: white; }
+summary, button, select, .toggle label { cursor: pointer; }
+button, select, textarea { font: inherit; }
+:focus-visible, .toggle input:focus-visible + span {
+  outline: 3px solid #9ae4ff; outline-offset: 3px;
+}
+form { display: grid; gap: 28px; grid-template-columns: 1.15fr 1fr; border-block: 1px solid var(--line);
+  padding: 22px 34px; background: #191e35; }
+fieldset { padding: 0; margin: 0; min-width: 0; border: 0; }
+legend, label[for=game] { display: block; font-size: .96rem; font-weight: 640; margin-bottom: 10px; padding: 0; }
+.toggle { display: flex; border-radius: 12px; padding: 4px; background: var(--page); border: 1px solid #505779; }
+.toggle label { flex: 1; position: relative; }
+.toggle input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.toggle span { display: flex; align-items: center; justify-content: center; gap: 9px; color: var(--soft);
+  font-weight: 600; border-radius: 8px; min-height: 42px; }
+.toggle svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linejoin: round; }
+.toggle input:checked + span { background: var(--accent); color: #201835; }
+select { width: 100%; min-height: 52px; padding: 8px 15px; background: #242944; border: 1px solid #60678c;
+  color: #fff; border-radius: 12px; font-weight: 600; }
+select:hover { border-color: var(--accent); }
+article { padding: 26px 34px; }
+h2 { font-size: 1.38rem; letter-spacing: -.028em; margin-bottom: 6px; }
+h3 { margin: 18px 0 6px; font-size: 1.04rem; }
+article p, article li { color: #d2d7ed; max-width: 77ch; }
+article p + p { margin-top: 8px; }
+strong { color: #faf9ff; font-weight: 660; }
+ol, ul { margin: 12px 0 4px; padding-left: 23px; }
+li { padding-left: 6px; margin-block: 7px; }
+li::marker { color: var(--accent); font-weight: 680; }
+#lead { color: var(--mint); font-weight: 550; }
+.field { margin-top: 20px; padding: 15px 17px; gap: 14px; justify-content: space-between; flex-wrap: wrap;
+  border-radius: 12px; border: 1px solid #4b5273; background: #101428; }
+small { display: block; font-size: .88rem; color: var(--soft); }
+output, code { letter-spacing: -.02em; user-select: all; overflow-wrap: anywhere; }
+output { font-size: 1.24rem; font-weight: 550; font-family: monospace; }
+button { justify-content: center; min-height: 44px; padding: 10px 17px; border-radius: 10px;
+  background: #2c284d; border: 1px solid #746496; color: #e6d8ff; font-size: .94rem; font-weight: 670; }
+button:hover { background: #3b3663; }
+summary { padding: 14px 0; }
+details { border-top: 1px solid var(--line); margin-top: 20px; }
+details[open] > summary { padding-bottom: 8px; }
+details details { margin: 0; border: 0; font-size: .94rem; }
+details details summary { padding: 8px 0; }
+#manual > summary { font-size: 1.04rem; }
+.warning { padding: 12px 16px; color: #ffdfbe; background: #392c34; border-radius: 10px; }
+#rules { padding: 14px 18px 18px; background: #101428; border-radius: 12px; border: 1px solid #4b5273; margin-top: 12px; }
+#rules h3 { margin: 0; }
+dl { margin: 12px 0; }
+dl div { display: grid; gap: 10px; grid-template-columns: 44% 1fr; border-top: 1px solid var(--line); padding: 6px 0; }
+dt { color: var(--soft); }
+dd { font-weight: 600; margin: 0; user-select: all; overflow-wrap: anywhere; }
+footer { display: flex; flex-wrap: wrap; padding: 17px 34px; gap: 10px 24px; border-top: 1px solid var(--line);
+  font-size: .89rem; color: var(--soft); }
+#status { color: var(--mint); margin-top: 10px; font-size: .92rem; }
+#status:empty { margin: 0; }
+textarea { width: 100%; background: var(--page); color: #eee; margin-top: 8px; font-family: monospace; }
+@media(max-width: 900px) {
+  .art { width: 58%; height: auto; mask-image: linear-gradient(90deg,transparent 20%, black 45%), linear-gradient(0deg,black 77%,transparent); mask-composite: intersect; }
+  h1, #intro { max-width: 56%; }
+  form, article, footer, .hero { padding-inline: 22px; }
+  form { gap: 18px; }
+}
+@media(max-width: 660px) {
+  header { min-height: 68px; }
+  .brand span { display: none; }
+  .brand { font-size: 1.07rem; gap: 7px; }
+  #preview { max-width: 41%; font-size: .8rem; }
+  .hero { padding-bottom: 24vw; }
+  .art { width: 83%; mask-image: linear-gradient(90deg,transparent, black 32%), linear-gradient(0deg,black 65%,transparent); }
+  h1, #intro { max-width: none; }
+  #intro { font-size: .94rem; margin-top: 6px; }
+  form, article, footer, .hero { padding-inline: 18px; }
+  form { grid-template-columns: 1fr; padding-block: 16px; gap: 14px; }
+  legend, label[for=game] { margin-bottom: 6px; }
+  article { padding-block: 18px; }
+  h2 { font-size: 1.18rem; }
+  .field button { flex-grow: 1; }
+  dl div { grid-template-columns: 1fr; gap: 1px; }
+  .toggle span { gap: 5px; }
+  output { font-size: 1.12rem; }
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg width="35" height="35" viewBox="0 0 36 36" aria-hidden="true">
+      <path fill="#b694ff" d="M1 24 19 1v23zM1 27h34l-5 6H7z"/>
+      <path fill="#865aff" d="M21 8v16h14zM19 1 11 24h8z"/>
+    </svg>
+    Game Harbor <span>Connection guide</span>
+  </div>
+  <p hidden id="preview">Demo · Example address only</p>
+</header>
+<main>
+  <div class="hero">
+    <svg class="art" viewBox="0 0 550 200" aria-hidden="true">
+      <defs>
+        <linearGradient id="sky" x2="0" y2="1">
+          <stop stop-color="#222449"/><stop offset=".42" stop-color="#51538e"/>
+          <stop offset=".73" stop-color="#ffbf92"/><stop offset="1" stop-color="#ffc59e"/>
+        </linearGradient>
+        <linearGradient id="sea" x2="0" y2="1">
+          <stop stop-color="#67659e"/><stop offset="1" stop-color="#202744"/>
+        </linearGradient>
+        <radialGradient id="halo">
+          <stop stop-color="#fff9cb" stop-opacity=".82"/><stop offset="1" stop-color="#f2a9aa" stop-opacity="0"/>
+        </radialGradient>
+        <linearGradient id="beam">
+          <stop stop-color="#fff1c9" stop-opacity="0"/><stop offset="1" stop-color="#fff1c9" stop-opacity=".6"/>
+        </linearGradient>
+        <path id="pine" d="M-2 0v-7h-12l8-13h-5l8-15h-4l7-18 8 18H4l7 15H7l7 13H2v7z"/>
+        <path id="star" d="M0-5 1-1 5 0 1 1 0 5-1 1-5 0-1-1z"/>
+      </defs>
+      <path fill="url(#sky)" d="M0 0h550v151H0z"/>
+      <g fill="#fff7de">
+        <use href="#star" x="208" y="43"/><use href="#star" x="398" y="23"/><use href="#star" x="508" y="48"/>
+        <circle cx="274" cy="21" r="1"/><circle cx="421" cy="40" r="1"/>
+        <circle cx="484" cy="19" r="1.1"/><circle cx="157" cy="24" r="1.1"/>
+        <circle cx="303" cy="47" r="1.3"/><circle cx="532" cy="27" r="1.1"/>
+        <circle cx="355" cy="14" r="1.2"/><circle cx="246" cy="63" r=".9"/>
+      </g>
+      <circle cx="343" cy="68" r="81" fill="url(#halo)"/>
+      <circle cx="343" cy="68" r="23" fill="#ffe9bc"/>
+      <path d="M174 77h68l13-6h40l10 5h45l-20 4H223zM354 90h46l8-4h23l15 6h-80z" fill="#ffe1d3" opacity=".3"/>
+      <path fill="#72618d" d="M0 128 149 89l55 19 57-23 53 28 47-10 32 13 90-37 67 22v50H0z"/>
+      <path fill="#494779" d="M0 126 159 84l62 30 50-13 59 28 64-18 19 8 89-29 48 25v36H0z"/>
+      <path fill="#333862" d="M0 93 129 114l72-3 112 34h51l81-32 38 4 67-10v44H0z"/>
+      <path fill="url(#sea)" d="M0 141h550v59H0z"/>
+      <g fill="none" stroke-linecap="round" stroke-width="2">
+        <path stroke="#ffa8a7" d="M316 145h62m-52 5h32m-43 5h33m-21 6h38m-19 6h13m-36 7h22m-6 8h10"/>
+        <path stroke="#ffdda9" d="M331 145h21m-11 10h14m-21 12h6"/>
+        <path stroke="#8985ba" d="M190 158h27m49-12h19m-84 33h54m24-12h21m-50 20h24m99-29h29m-114 19h16"/>
+      </g>
+      <path d="M226 166h59l-10 7h-39zM229 163l30-48v48zM263 163v-39l20 39z" fill="#171d3b"/>
+      <path d="M260 115v48h-7z" fill="#a49dd2"/>
+      <path d="M458 51 206 35v81l252-60z" fill="url(#beam)"/>
+      <circle cx="461" cy="53" r="41" fill="url(#halo)"/>
+      <g fill="#1c2241">
+        <use href="#pine" x="428" y="133"/><use href="#pine" transform="translate(401 139) scale(.72)"/>
+        <use href="#pine" transform="translate(503 131) scale(1.29)"/><use href="#pine" transform="translate(530 126) scale(1.59)"/>
+        <path d="M353 164 385 144l32-6 15-13 54-7 64-6v88H353z"/>
+      </g>
+      <path fill="#ffe4cb" d="M452 63h19l9 73h-38z"/>
+      <path fill="#ef7976" d="m448 91 25-13 2 14-29 14zm-4 29 33-16 2 15-37 16z"/>
+      <path fill="#4d395b" opacity=".42" d="M463 63h8l9 73h-14z"/>
+      <path fill="#29253f" d="M447 60h29v6h-29zM451 47h21v13h-21zM448 47l13-11 14 11zm12-16h2v8h-2zm-5 91h8v14h-8z"/>
+      <path fill="#ffecb3" d="M452 48h8v12h-8zm11 0h7v12h-7z"/>
+      <g fill="#10172e">
+        <use href="#pine" transform="translate(489 147) scale(.77)"/>
+        <use href="#pine" transform="translate(518 154) scale(1.08)"/>
+        <use href="#pine" transform="translate(547 160) scale(1.6)"/>
+        <path d="M291 200 380 176l23-19 25-5 13-16 34-6 30 4 45-9v75z"/>
+      </g>
+    </svg>
+    <p class="eyebrow">Connection guide</p>
+    <h1>Help friends join</h1>
+    <p id="intro">Pick a game to see how to connect. This guide won’t change your network.</p>
+  </div>
+  <form autocomplete="off">
+    <fieldset>
+      <legend>Where are your friends?</legend>
+      <div class="toggle">
+        <label><input type="radio" name="where" value="home" checked>
+          <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 11 10-9 10 9M5 9v12h5v-7h4v7h5V9"/></svg>At home</span>
+        </label>
+        <label><input type="radio" name="where" value="away" id="away">
+          <span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4" ry="10"/><path d="M2 12h20"/></svg>Elsewhere</span>
+        </label>
+      </div>
+    </fieldset>
+    <div>
+      <label for="game">Which game?</label>
+      <select id="game">
+        <option value="minecraft">Minecraft Java</option>
+        <option value="valheim">Valheim</option>
+        <option value="zomboid">Project Zomboid</option>
+        <option value="palworld">Palworld</option>
+      </select>
+    </div>
+  </form>
+  <article>
+    <noscript>Enable JavaScript to see the connection steps for your game.</noscript>
+    <div aria-live="polite" aria-atomic="true">
+      <h2 id="heading"></h2>
+      <p id="lead"></p>
+    </div>
+    <section id="home" hidden>
+      <ol>
+        <li>Connect everyone to your home network by Wi-Fi or Ethernet. Avoid guest Wi-Fi.</li>
+        <li>Start the server in Game Harbor. Wait until it’s ready.</li>
+        <li id="join"></li>
+      </ol>
+      <div class="field">
+        <div><small id="addressLabel"></small><output id="address"></output></div>
+        <button type="button" id="copyAddress">Copy address</button>
+      </div>
+      <details>
+        <summary>Can’t connect at home?</summary>
+        <ul>
+          <li>Check that the host PC is awake and the game is running. Everyone needs a compatible game version and matching mods.</li>
+          <li>Use the same home network. Guest Wi-Fi, mobile data and some VPNs can keep devices apart.</li>
+          <li>Compare the address with the running server’s join details. If it changes often, reserve the host PC’s current address in your router’s DHCP settings.</li>
+          <li>If a guest can’t open the invitation, allow inbound TCP 8798 in the host PC’s firewall only from your home subnet <strong id="homeSubnet"></strong>. Keep the firewall on.</li>
+          <li>If the game itself is blocked, allow its game port from the same trusted network. Minecraft Java at home normally uses TCP 25576. Check the running world for the actual port.</li>
+        </ul>
+      </details>
+    </section>
+    <section id="minecraft" hidden>
+      <ol>
+        <li>Open <a id="minecraftSetup" href="/games#minecraft">the Minecraft setup guide</a><span id="offlineGuide" hidden><strong>Game addresses → Minecraft Java</strong> on the host dashboard</span>. A relay such as playit.gg can carry game traffic to this PC without changing your router.</li>
+        <li>Save the public address and approved Java names. Stop running worlds safely, then close and reopen Game Harbor.</li>
+        <li>In <strong>Game Night</strong>, choose <strong>Play now</strong> to start without an RSVP. For a scheduled start, a paired friend at home must confirm at least ten minutes early.</li>
+        <li>Once the world is live, choose <strong>Invite friends to play</strong>. Send the instructions in a private message. Friends paste the public address into <strong>Multiplayer → Direct Connection</strong> in Minecraft Java.</li>
+      </ol>
+      <details>
+        <summary>Can’t connect from another home?</summary>
+        <ul>
+          <li>Check your relay is running and sends Minecraft Java traffic to <strong id="target"></strong> on TCP. Keep your dashboard and regular Minecraft world private.</li>
+          <li>Compare the public address in the invite with your relay. If it includes a port, copy that too. An at-home chat link won’t work away from home.</li>
+          <li>Check that the player’s Java name is on your list and their game version matches the invite. Each player needs their own account.</li>
+        </ul>
+      </details>
+    </section>
+    <section id="valheim" hidden>
+      <ol>
+        <li>Start the Valheim server with <strong>Crossplay</strong> selected.</li>
+        <li>Give the current join code only to approved players. Send the world password separately.</li>
+        <li>Friends open <strong>Join Game</strong> in Valheim and enter the code. If you restart the server, check for a new code.</li>
+      </ol>
+    </section>
+    <section id="online" hidden>
+      <p>Start a password-protected <strong>Online</strong> world. If you have a hosted relay that supports this game’s UDP traffic, share the relay’s join address privately. Send the password separately.</p>
+      <details id="manual">
+        <summary>Set up port forwarding manually</summary>
+        <p class="warning">Forwarding lets anyone on the internet reach the game server. Only use it while this password-protected Online world is running. Remove the rules when you finish.</p>
+        <h3>1. Check your internet connection</h3>
+        <p>Look for the Internet or WAN IPv4 address in your router. Continue only if it matches the public IPv4 your internet provider assigns directly to this router.</p>
+        <details>
+          <summary>How can I tell if I have a public IPv4?</summary>
+          <p>A WAN address starting with 10., 192.168. or 172.16. through 172.31. is private. Two routers in a row can cause this, a setup called double NAT.</p>
+          <p>Addresses from 100.64.0.0 to 100.127.255.255 often mean your provider shares a public address between customers (CGNAT). A rule on your router alone won’t work in either case.</p>
+          <p>If you’re unsure, ask your provider whether your router has its own public IPv4. Otherwise, use a hosted relay or play at home.</p>
+        </details>
+        <h3>2. Reserve the host’s home address</h3>
+        <p>In your router’s DHCP settings, select this PC and reserve <strong class="ip"></strong> so the rule keeps pointing to the right device.</p>
+        <h3>3. Add the game rules</h3>
+        <p>Open <strong>Port forwarding</strong> on your router. On ASUS, go to <a href="https://www.asus.com/support/faq/1037906/" target="_blank" rel="noopener noreferrer">WAN → Virtual Server / Port Forwarding → Add profile</a>.</p>
+        <p>Never forward Game Harbor (TCP 8798), the owner port, remote controls or the whole PC. Leave DMZ and automatic port mapping (UPnP) off.</p>
+        <div id="rules">
+          <h3 id="ruleHeading"></h3>
+          <div id="rows"></div>
+          <button type="button" id="copyRules">Copy router settings</button>
+        </div>
+        <h3>4. Test with a friend, then remove the rules</h3>
+        <p>Send a trusted friend your <strong>public IPv4</strong> and game port <strong id="port"></strong> privately. Send the password separately. The home address above only works inside your network.</p>
+        <p>Ask them to join in the game from another network. When you stop playing or if the test fails, delete the forwarding rules on your router. Stopping the game alone leaves the rules in place.</p>
+      </details>
+    </section>
+    <p id="addressSettings" hidden><a href="/games">Game addresses</a> · <a href="/harbor">Return to Game Harbor</a></p>
+    <p id="status" role="status"></p>
+    <textarea aria-label="Select and copy these settings" readonly hidden id="fallback" rows="4"></textarea>
+  </article>
+  <footer hidden>More help
+    <a href="https://www.valheimgame.com/support/a-guide-to-dedicated-servers/" target="_blank" rel="noopener noreferrer" data-game="valheim">Valheim dedicated server guide ↗</a>
+    <a href="https://docs.palworldgame.com/getting-started/requirements/" target="_blank" rel="noopener noreferrer" data-game="palworld">Palworld server requirements ↗</a>
+    <a href="https://projectzomboid.com/blog/news/2022/09/upstairs-downstairs/" target="_blank" rel="noopener noreferrer" data-game="zomboid">Project Zomboid multiplayer ports ↗</a>
+  </footer>
+</main>
+<script>
+(() => {
+  'use strict';
+  const $ = selector => document.querySelector(selector);
+  const supplied = '__HOME_ADDRESS__';
+  const demo = location.protocol === 'file:' || !/^\d{1,3}(\.\d{1,3}){3}$/.test(supplied);
+  const ip = demo ? '192.0.2.12' : supplied;
+  $('#homeSubnet').textContent = demo ? '(example 192.0.2.0/24)' : '__HOME_SUBNET__';
+  const onHost = location.protocol === 'http:' && !demo;
+  $('#addressSettings').hidden = $('#minecraftSetup').hidden = !onHost;
+  $('#offlineGuide').hidden = onHost;
+  $('#target').textContent = (demo ? 'the local IP in Game addresses' : ip) + ' on port 25577';
+  $('#preview').hidden = !demo;
+  document.querySelectorAll('.ip').forEach(node => { node.textContent = ip; });
+
+  const headings = {
+    home: ['Play on your home network', 'No router changes needed.'],
+    minecraft: ['Play Minecraft from different homes', 'Only the host needs to set up a relay.'],
+    valheim: ['Share a Crossplay join code', 'Valheim handles the connection. No port forwarding needed.'],
+    online: ['Use a hosted game relay if available', 'Invite only players you approve.']
+  };
+
+  function buildRules(game) {
+    const ports = game === 'zomboid' ? ['16261', '16262'] : ['8211'];
+    const name = $('#game').selectedOptions[0].textContent;
+    $('#port').textContent = ports[0];
+    $('#ruleHeading').textContent = (demo ? 'Example only · ' : '') +
+      (ports.length > 1 ? 'Add two separate rules' : 'Add one rule');
+    for (const port of ports) {
+      const settings = document.createElement('dl');
+      for (const [label, value] of [
+        ['Service name', name + ' ' + port], ['Protocol', 'UDP'], ['External port', port],
+        ['Internal port', port], ['Internal IP / device', ip]
+      ]) {
+        const row = document.createElement('div');
+        const term = document.createElement('dt');
+        const description = document.createElement('dd');
+        term.textContent = label;
+        description.textContent = value;
+        row.append(term, description);
+        settings.append(row);
+      }
+      $('#rows').append(settings);
+    }
+  }
+
+  function update() {
+    const game = $('#game').value;
+    const online = game === 'zomboid' || game === 'palworld';
+    const panel = !$('#away').checked ? 'home' : online ? 'online' : game;
+    document.querySelectorAll('section').forEach(s => {s.hidden = s.id !== panel;});
+    document.querySelectorAll('details').forEach(d => {d.open = false;});
+    document.querySelectorAll('[data-game]').forEach(link => {link.hidden = link.dataset.game !== game;});
+    $('footer').hidden = game === 'minecraft';
+    $('#heading').textContent = headings[panel][0];
+    $('#lead').textContent = headings[panel][1];
+    $('#fallback').hidden = true;
+    $('#fallback').value = $('#status').textContent = '';
+    $('#rows').replaceChildren();
+    if (panel === 'online') buildRules(game);
+    if (panel === 'home') {
+      const minecraft = game === 'minecraft';
+      $('#addressLabel').textContent = (demo ? 'Example · ' : '') +
+        (minecraft ? 'Minecraft Java join address' : 'Host PC on this network');
+      $('#address').textContent = ip + (minecraft ? ':25576' : '');
+      $('#join').textContent = minecraft ?
+        'In Minecraft Java, choose Multiplayer → Direct Connection and enter the address below.' :
+        'Use the running server’s join details in the game. If it asks for a local IP, use the host address below.';
+    }
+  }
+
+  async function copy(text) {
+    $('#fallback').hidden = true;
+    try {
+      await navigator.clipboard.writeText(text);
+      $('#status').textContent = demo ? 'Example copied.' : 'Copied.';
+    } catch {
+      $('#status').textContent = 'Use your device’s Copy command on the selected text.';
+      $('#fallback').hidden = false;
+      $('#fallback').value = text;
+      $('#fallback').focus();
+      $('#fallback').select();
+    }
+    $('#status').scrollIntoView({block:'nearest'});
+  }
+
+  $('form').addEventListener('change', update);
+  $('#copyAddress').addEventListener('click', () => copy($('#address').textContent));
+  $('#copyRules').addEventListener('click', () => {
+    const rules = [...document.querySelectorAll('#rows dl')].map(group =>
+      [...group.children].map(row => row.firstChild.textContent + ' = ' + row.lastChild.textContent).join('\n'));
+    copy((demo ? 'Example only\n' : '') + rules.join('\n\n'));
+  });
+  if (location.hash === '#minecraft') $('#away').checked = true;
+  update();
+})();
+</script>
+</body>
+</html>

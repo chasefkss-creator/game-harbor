@@ -1,0 +1,537 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Game addresses · Game Harbor</title>
+<style>
+:root {
+  color-scheme: dark;
+  --page: #0d1020;
+  --panel: #161a30;
+  --line: #383d5c;
+  --soft: #c0c6e0;
+  --accent: #c5acff;
+  --mint: #86e3c6;
+  font: 16px/1.5 Inter, system-ui, sans-serif;
+  color: #f8f7ff;
+  background: var(--page);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: radial-gradient(ellipse 78% 60% at 50% 4%, #211f40, transparent);
+}
+header, main { width: min(900px, 92%); margin-inline: auto; }
+header, .brand, button, .field {
+  display: flex;
+  align-items: center;
+}
+header { min-height: 84px; justify-content: space-between; gap: 10px; }
+.brand { font-size: 1.29rem; font-weight: 700; letter-spacing: -.04em; gap: .65rem; }
+.brand span { padding-left: .7rem; border-left: 1px solid #545676; font-size: .94rem;
+  font-weight: 500; letter-spacing: normal; color: var(--soft); }
+nav { display: flex; gap: 22px; font-size: .94rem; }
+main {
+  border: 1px solid #414569;
+  border-radius: 22px;
+  background: var(--panel);
+  overflow: hidden;
+  box-shadow: 0 22px 70px #06071965;
+}
+body::after { content: ""; display: block; height: 3rem; }
+.hero {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 168px;
+  padding: 18px 34px;
+  background: #222449;
+}
+.art {
+  position: absolute;
+  right: 0; bottom: 0;
+  height: 100%;
+  max-height: 168px;
+  width: auto;
+  z-index: -1;
+  mask-image: linear-gradient(90deg, transparent 10%, black 42%);
+}
+.eyebrow { margin: 0 0 6px; color: #d9c7ff; font-size: .78rem; font-weight: 750;
+  letter-spacing: .11em; text-transform: uppercase; }
+h1, h2, p, dl { margin: 0; }
+h1 { font-size: clamp(1.8rem, 4vw, 2.2rem); letter-spacing: -.043em; line-height: 1.2; }
+
+#intro { max-width: 46%; margin-top: 10px; color: #e3e2fb; }
+a, summary { color: #d6c1ff; font-weight: 600; }
+a { text-underline-offset: .18em; }
+a:hover, summary:hover { color: white; }
+
+:focus-visible { outline: 3px solid #9ae4ff; outline-offset: 3px; }
+summary, button { cursor: pointer; }
+input, button { font: inherit; }
+fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
+.content { padding: 23px 34px 28px; }
+.info { margin: 0 0 19px; color: #dde0f4; }
+details { margin-bottom: 12px; border: 1px solid #464c6b; border-radius: 14px; background: #1c213a; }
+details[open] { border-color: #8f7fc1; }
+summary { display: flex; align-items: center; gap: 13px; padding: 16px 19px;
+  list-style: none; color: #f7f6ff; font-size: 1.08rem; letter-spacing: -.015em; }
+summary::-webkit-details-marker { display: none; }
+summary::after { content: ''; border: solid currentColor; border-width: 0 2px 2px 0; padding: 4px;
+  transform: rotate(45deg); margin: -4px 3px 0 2px; }
+details[open] > summary::after { transform: rotate(225deg); margin-top: 5px; }
+.state { font-size: .87rem; margin-left: auto; font-weight: 500; letter-spacing: normal; color: var(--soft); }
+.state.saved { color: var(--mint); }
+.state.changed, #removeList { color: #ffdfac; }
+.body { padding: 0 19px 20px; }
+.body p, .note, .aside { color: var(--soft); font-size: .93rem; }
+#relay { background: #161b35; margin: 0 0 14px; border-radius: 12px; }
+#relay summary { color: #dcceff; font-size: .97rem; padding: 12px 15px; justify-content: space-between; }
+#relay ol { padding: 0 15px 1px 37px; margin: 0; }
+#relay li { margin: 0 0 12px; font-size: .92rem; color: #dbe0fa; padding-left: 3px; }
+#relay li::marker { font-weight: 700; color: var(--accent); }
+#relay strong { color: #fff; }
+.targets { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; margin-top: 10px; }
+.target { color: var(--soft); font-size: .82rem; display: flex; align-items: center; gap: 10px;
+  flex-wrap: wrap; padding: 9px 11px; background: #0f1327; border-radius: 10px; border: 1px solid #40496d; }
+.target code { display: block; font-size: 1rem; font-weight: 650; color: var(--mint); user-select: all; overflow-wrap: anywhere; }
+.target button { margin-left: auto; font-size: .86rem; min-height: 44px; padding: 7px 13px; }
+#copyStatus:not(:empty) { margin-top: 6px; color: var(--mint); }
+#relay .caution { font-size: .85rem; color: #ffdaaa; margin: 12px 0 0; }
+.body .feedback { margin: 12px 0 0; color: #ffcec8; }
+.body .feedback:empty { display: none; }
+.inputs { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) 8.5rem; margin-top: 16px; }
+.wide { grid-column: 1/-1; }
+label { font-size: .94rem; font-weight: 620; }
+input { display: block; margin-top: 6px; width: 100%; border-radius: 10px; border: 1px solid #636d93;
+  padding: 11px 13px; color: #f8f6ff; background: var(--page); font-size: 1rem; font-weight: 500; }
+input::placeholder { color: #a4aecf; }
+input[aria-invalid=true] { border-color: #ff9c9c; }
+label span { display: block; font-weight: 450; font-size: .86rem; margin-top: 5px; color: var(--soft); }
+button { min-height: 46px; padding: 10px 18px; border-radius: 10px; border: 1px solid #655b86;
+  background: #25264a; color: #ede5ff; font-weight: 650; justify-content: center; }
+button:hover { background: #3e3b62; }
+button:disabled { opacity: .52; cursor: default; }
+.remove { margin: 12px 0 -7px; padding: 0; min-height: 40px; background: none; border: 0;
+  color: #ffd1c6; font-size: .92rem; text-decoration: underline; text-underline-offset: 3px; }
+.remove:hover { background: none; color: white; }
+.aside { padding: 6px 0; }
+.aside b { color: #f7f6ff; }
+footer { padding-top: 19px; margin-top: 14px; border-top: 1px solid var(--line); }
+.actions { display: flex; align-items: center; gap: 18px; justify-content: space-between; }
+#save { flex: none; background: var(--accent); color: #1c1533; border-color: transparent; }
+#save:not(:disabled):hover { background: #dac8ff; }
+#error, #status, #removeList { border-radius: 10px; padding: 12px 15px; margin: 14px 0; }
+#error { color: #ffdad1; background: #392838; overflow-wrap: anywhere; }
+#status { color: var(--mint); background: #18303c; }
+#removeList { background: #342b32; }
+#error:empty, #status:empty, #removeList:empty { display: none; }
+@media(max-width: 900px) {
+  .art { width: 58%; height: auto; mask-image: linear-gradient(90deg,transparent 20%, black 45%), linear-gradient(0deg,black 77%,transparent); mask-composite: intersect; }
+  h1, #intro { max-width: 56%; }
+  .content, .hero { padding-inline: 22px; }
+}
+@media(max-width: 660px) {
+  header { min-height: 64px; flex-wrap: wrap; padding-block: 10px; }
+  .brand span { display: none; }
+  .brand { font-size: 1.07rem; gap: 7px; }
+  nav { gap: 14px; font-size: .87rem; }
+  .hero { padding-bottom: 24vw; }
+  .art { width: 83%; mask-image: linear-gradient(90deg,transparent, black 32%), linear-gradient(0deg,black 65%,transparent); }
+  h1, #intro { max-width: none; }
+  #intro { font-size: .94rem; margin-top: 6px; }
+  .content, .hero { padding-inline: 16px; }
+  summary { font-size: 1rem; padding: 14px; gap: 7px; }
+  .state { font-size: .79rem; text-align: right; }
+  .body { padding-inline: 14px; }
+  .targets, .inputs { grid-template-columns: minmax(0, 1fr); gap: 11px; }
+  .actions { display: grid; gap: 12px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg width="35" height="35" viewBox="0 0 36 36" aria-hidden="true">
+      <path fill="#b694ff" d="M1 24 19 1v23zM1 27h34l-5 6H7z"/>
+      <path fill="#865aff" d="M21 8v16h14zM19 1 11 24h8z"/>
+    </svg>
+    Game Harbor <span>Host settings</span>
+  </div>
+  <nav><a href="/harbor">Dashboard</a><a href="/help">Connection guide</a></nav>
+</header>
+<main>
+  <div class="hero">
+    <svg class="art" viewBox="0 0 550 200" aria-hidden="true">
+      <defs>
+        <linearGradient id="sky" x2="0" y2="1">
+          <stop stop-color="#222449"/><stop offset=".42" stop-color="#51538e"/>
+          <stop offset=".73" stop-color="#ffbf92"/><stop offset="1" stop-color="#ffc59e"/>
+        </linearGradient>
+        <linearGradient id="sea" x2="0" y2="1">
+          <stop stop-color="#67659e"/><stop offset="1" stop-color="#202744"/>
+        </linearGradient>
+        <radialGradient id="halo">
+          <stop stop-color="#fff9cb" stop-opacity=".82"/><stop offset="1" stop-color="#f2a9aa" stop-opacity="0"/>
+        </radialGradient>
+        <linearGradient id="beam">
+          <stop stop-color="#fff1c9" stop-opacity="0"/><stop offset="1" stop-color="#fff1c9" stop-opacity=".6"/>
+        </linearGradient>
+        <path id="pine" d="M-2 0v-7h-12l8-13h-5l8-15h-4l7-18 8 18H4l7 15H7l7 13H2v7z"/>
+        <path id="star" d="M0-5 1-1 5 0 1 1 0 5-1 1-5 0-1-1z"/>
+      </defs>
+      <path fill="url(#sky)" d="M0 0h550v151H0z"/>
+      <g fill="#fff7de">
+        <use href="#star" x="208" y="43"/><use href="#star" x="398" y="23"/><use href="#star" x="508" y="48"/>
+        <circle cx="274" cy="21" r="1"/><circle cx="421" cy="40" r="1"/>
+        <circle cx="484" cy="19" r="1.1"/><circle cx="157" cy="24" r="1.1"/>
+        <circle cx="303" cy="47" r="1.3"/><circle cx="532" cy="27" r="1.1"/>
+        <circle cx="355" cy="14" r="1.2"/><circle cx="246" cy="63" r=".9"/>
+      </g>
+      <circle cx="343" cy="68" r="81" fill="url(#halo)"/>
+      <circle cx="343" cy="68" r="23" fill="#ffe9bc"/>
+      <path d="M174 77h68l13-6h40l10 5h45l-20 4H223zM354 90h46l8-4h23l15 6h-80z" fill="#ffe1d3" opacity=".3"/>
+      <path fill="#72618d" d="M0 128 149 89l55 19 57-23 53 28 47-10 32 13 90-37 67 22v50H0z"/>
+      <path fill="#494779" d="M0 126 159 84l62 30 50-13 59 28 64-18 19 8 89-29 48 25v36H0z"/>
+      <path fill="#333862" d="M0 93 129 114l72-3 112 34h51l81-32 38 4 67-10v44H0z"/>
+      <path fill="url(#sea)" d="M0 141h550v59H0z"/>
+      <g fill="none" stroke-linecap="round" stroke-width="2">
+        <path stroke="#ffa8a7" d="M316 145h62m-52 5h32m-43 5h33m-21 6h38m-19 6h13m-36 7h22m-6 8h10"/>
+        <path stroke="#ffdda9" d="M331 145h21m-11 10h14m-21 12h6"/>
+        <path stroke="#8985ba" d="M190 158h27m49-12h19m-84 33h54m24-12h21m-50 20h24m99-29h29m-114 19h16"/>
+      </g>
+      <path d="M226 166h59l-10 7h-39zM229 163l30-48v48zM263 163v-39l20 39z" fill="#171d3b"/>
+      <path d="M260 115v48h-7z" fill="#a49dd2"/>
+      <path d="M458 51 206 35v81l252-60z" fill="url(#beam)"/>
+      <circle cx="461" cy="53" r="41" fill="url(#halo)"/>
+      <g fill="#1c2241">
+        <use href="#pine" x="428" y="133"/><use href="#pine" transform="translate(401 139) scale(.72)"/>
+        <use href="#pine" transform="translate(503 131) scale(1.29)"/><use href="#pine" transform="translate(530 126) scale(1.59)"/>
+        <path d="M353 164 385 144l32-6 15-13 54-7 64-6v88H353z"/>
+      </g>
+      <path fill="#ffe4cb" d="M452 63h19l9 73h-38z"/>
+      <path fill="#ef7976" d="m448 91 25-13 2 14-29 14zm-4 29 33-16 2 15-37 16z"/>
+      <path fill="#4d395b" opacity=".42" d="M463 63h8l9 73h-14z"/>
+      <path fill="#29253f" d="M447 60h29v6h-29zM451 47h21v13h-21zM448 47l13-11 14 11zm12-16h2v8h-2zm-5 91h8v14h-8z"/>
+      <path fill="#ffecb3" d="M452 48h8v12h-8zm11 0h7v12h-7z"/>
+      <g fill="#10172e">
+        <use href="#pine" transform="translate(489 147) scale(.77)"/>
+        <use href="#pine" transform="translate(518 154) scale(1.08)"/>
+        <use href="#pine" transform="translate(547 160) scale(1.6)"/>
+        <path d="M291 200 380 176l23-19 25-5 13-16 34-6 30 4 45-9v75z"/>
+      </g>
+    </svg>
+    <p class="eyebrow">Playing away · Optional</p>
+    <h1>Game addresses</h1>
+    <p id="intro">Invite friends who play from another home.</p>
+  </div>
+  <div class="content">
+    <noscript>Enable JavaScript to view and save game addresses.</noscript>
+    <p class="info">Choose a game to save its public address for invites. Harbor won’t create or test the connection.</p>
+    <fieldset id="editor" aria-label="Online game addresses" hidden disabled></fieldset>
+    <p class="aside"><b>Playing at home?</b> Leave these settings alone. Valheim Crossplay uses a join code and needs no address here.</p>
+    <footer id="actions" hidden>
+      <p id="removeList" role="status"></p>
+      <div class="actions">
+        <p class="note">After saving, stop your games safely, then close and reopen Game Harbor. Changing a saved address won’t turn off a relay.</p>
+        <button id="save" type="button" disabled>Save changes</button>
+      </div>
+    </footer>
+    <p role="status" id="status">Loading saved addresses…</p>
+    <p role="alert" id="error"></p>
+    <button id="retry" type="button" hidden>Try loading again</button>
+  </div>
+</main>
+<template id="group">
+  <details>
+    <summary><span class="name"></span><span class="state"></span></summary>
+    <div class="body">
+      <p class="description"></p>
+      <div class="inputs">
+        <label>Public hostname or IPv4
+          <input class="host" placeholder="play.example.org" type="text" spellcheck="false" autocapitalize="off" autocomplete="off">
+        </label>
+        <label>Port
+          <input class="port" type="number" min="1" max="65535" step="1" inputmode="numeric" autocomplete="off">
+        </label>
+      </div>
+      <p class="feedback" role="alert"></p>
+      <button class="remove" type="button" hidden>Remove saved address</button>
+    </div>
+  </details>
+</template>
+<template id="relayGuide">
+  <details id="relay">
+    <summary>Set up a relay with playit.gg</summary>
+    <ol>
+      <li>Run <a href="https://playit.gg/download/linux" target="_blank" rel="noopener noreferrer">playit on this PC ↗</a> and follow its link to connect your account. Your friends only need Minecraft Java.</li>
+      <li>In playit, open <b>Tunnels</b> and choose this PC and <b>Minecraft Java (TCP)</b>. Replace the local settings with these values, then create the tunnel.
+        <div class="targets">
+          <div class="target"><div>Local IP<code id="localIp">__HOME_ADDRESS__</code></div>
+            <button type="button" data-copy="localIp" aria-label="Copy local IP">Copy</button></div>
+          <div class="target"><div>Local port<code id="localPort">25577</code></div>
+            <button type="button" data-copy="localPort" aria-label="Copy local port">Copy</button></div>
+        </div>
+        <p id="copyStatus" role="status"></p>
+        <p class="caution">Only connect this game port. Keep your dashboard and home worlds private. Leave router settings alone.</p>
+      </li>
+      <li>In playit, choose <b>Copy address</b> on the tunnel. Paste that public address below. Keep playit running while you play.</li>
+    </ol>
+  </details>
+</template>
+<template id="approval">
+  <label class="wide">Public Minecraft address
+    <input class="host" placeholder="play.example.org" spellcheck="false" autocapitalize="off" autocomplete="off">
+    <span>Paste the full address. Keep the port if the relay includes one, like play.example.org:31042.</span>
+  </label>
+  <label class="wide">Approved Minecraft Java players
+    <input id="players" placeholder="Alex, Jamie" spellcheck="false" autocapitalize="off" autocomplete="off">
+    <span>Include your own Java name if you’re playing. Separate names with commas. Only listed players can join.</span>
+  </label>
+</template>
+<script>
+(() => {
+  'use strict';
+  const $ = selector => document.querySelector(selector);
+  const games = [
+    {key: 'minecraft', title: 'Minecraft Java',
+      description: 'Once saved, restart Harbor and choose Play now in Game Night. No RSVP needed.'},
+    {key: 'zomboid', title: 'Project Zomboid', port: '16261',
+      description: 'For a password-protected Online world only. Use the public UDP address and game port.'},
+    {key: 'palworld', title: 'Palworld', port: '8211',
+      description: 'For a password-protected Online world only. Use the public UDP address and game port.'}
+  ];
+  const path = '/api/game-addresses';
+  let loaded = false;
+  let busy = false;
+  const validPort = port => /^[1-9]\d{0,4}$/.test(port) && Number(port) >= 1 && Number(port) <= 65535;
+  function validHost(host) {
+    if (/^[0-9.]+$/.test(host)) {
+      const parts = host.split('.');
+      if (parts.length !== 4 || parts.some(p => !/^(0|[1-9]\d{0,2})$/.test(p) || Number(p) > 255)) return false;
+      const [a,b] = parts.map(Number);
+      return a > 0 && a < 224 && ![10,127].includes(a) && !(a === 192 && b === 168) &&
+        !(a === 172 && b >= 16 && b <= 31) && !(a === 169 && b === 254) && !(a === 100 && b >= 64 && b <= 127);
+    }
+    return host.length <= 253 && !/\.(local|lan|home|internal|localhost|arpa)$/i.test(host) &&
+      /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(host);
+  }
+  function checkMinecraft(address) {
+    if (!address) return 'Add the public address from your Minecraft tunnel.';
+    const [host, port, extra] = address.split(':');
+    if (extra !== undefined || /[\/?#@]/.test(address)) {
+      return 'Paste the public game address from the tunnel. Leave out web links and account details.';
+    }
+    if (!validHost(host)) return 'Use the public address from your relay. The local IP only works at home.';
+    if (port !== undefined && !validPort(port)) return 'Use the port your relay assigned, from 1 to 65535.';
+    if (port === undefined && /^[0-9.]+$/.test(host)) return 'Add the public port after the IP, or paste the relay’s full hostname.';
+    return '';
+  }
+  const playerList = () => $('#players').value.split(',').map(name => name.trim()).join(',');
+
+  for (const game of games) {
+    const section = $('#group').content.firstElementChild.cloneNode(true);
+    section.id = game.key;
+    section.querySelector('.name').textContent = game.title;
+    section.querySelector('.description').textContent = game.description;
+    const fields = section.querySelector('.inputs');
+    if (game.key === 'minecraft') {
+      fields.replaceChildren($('#approval').content.cloneNode(true));
+      section.querySelector('.description').before($('#relayGuide').content.cloneNode(true));
+    }
+    const remove = section.querySelector('.remove');
+    Object.assign(game, {section, fields, remove, host: fields.querySelector('.host'), number: fields.querySelector('.port')});
+    game.feedback = section.querySelector('.feedback');
+    game.feedback.id = game.key + '-error';
+    for (const input of fields.querySelectorAll('input')) input.setAttribute('aria-describedby', game.feedback.id);
+    if (game.number) {
+      game.host.setAttribute('aria-label', game.title + ' public hostname or IPv4');
+      game.number.setAttribute('aria-label', game.title + ' port');
+    }
+    remove.setAttribute('aria-label', 'Remove saved address for ' + game.title);
+    remove.addEventListener('click', () => {
+      if (busy || !loaded || !game.saved) return;
+      game.removing = !game.removing;
+      game.fields.hidden = game.removing;
+      remove.textContent = game.removing ? 'Undo removal' : 'Remove saved address';
+      remove.setAttribute('aria-label', remove.textContent + ' for ' + game.title);
+      update();
+    });
+    $('#editor').append(section);
+  }
+
+  function changed(game) {
+    return game.removing || game.host.value.trim() !== game.initialHost ||
+      (game.number && game.number.value !== game.initialPort) ||
+      (game.key === 'minecraft' && playerList() !== game.initialPlayers);
+  }
+
+  function update() {
+    $('#status').textContent = $('#error').textContent = '';
+    document.querySelectorAll('[aria-invalid]').forEach(input => input.removeAttribute('aria-invalid'));
+    const removals = [];
+    for (const game of games) {
+      game.feedback.textContent = '';
+      const state = game.section.querySelector('.state');
+      state.className = 'state' + (changed(game) ? ' changed' : game.saved ? ' saved' : '');
+      state.textContent = game.removing ? 'Removing' : changed(game) ? 'Edited' : game.saved ? 'Saved' : 'Optional';
+      if (game.removing) removals.push(game.title + (game.key === 'minecraft' ? ' and its player list' : ''));
+    }
+    $('#removeList').textContent = removals.length ? 'Saving will remove ' + removals.join(', ') + ' from these settings. Choose Undo removal to keep them.' : '';
+    $('#save').disabled = !loaded || busy || !games.some(changed);
+  }
+
+  function populate(values) {
+    if (!values || typeof values !== 'object' || Array.isArray(values) ||
+        Object.keys(values).some(k => !['minecraft','players','zomboid','palworld'].includes(k) || typeof values[k] !== 'string')) {
+      throw new Error('Invalid address list');
+    }
+    for (const game of games) {
+      const value = values[game.key] || '';
+      game.saved = Boolean(value);
+      if (game.key === 'minecraft') {
+        if (value && checkMinecraft(value)) throw new Error('Invalid saved address');
+        game.host.value = game.initialHost = value;
+        $('#players').value = values.players || '';
+        game.initialPlayers = playerList();
+      } else {
+        const [host, port] = value ? value.split(':') : ['', game.port];
+        if (value && (host + ':' + port !== value || !validHost(host) || !validPort(port))) {
+          throw new Error('Invalid saved address');
+        }
+        game.host.value = game.initialHost = host;
+        game.number.value = game.initialPort = port;
+      }
+      game.remove.hidden = !game.saved;
+      game.remove.textContent = 'Remove saved address';
+      game.remove.setAttribute('aria-label', 'Remove saved address for ' + game.title);
+      game.removing = game.fields.hidden = false;
+    }
+    update();
+  }
+
+  function invalid(game, field, message) {
+    game.section.open = true;
+    field.setAttribute('aria-invalid', 'true');
+    game.feedback.textContent = message;
+    field.focus();
+    return null;
+  }
+
+  function collect() {
+    const values = {};
+    for (const game of games) {
+      if (game.removing) continue;
+      const host = game.host.value.trim();
+      if (!host && game.saved) return invalid(game, game.host, 'Choose Remove saved address to clear this game.');
+      if (game.key === 'minecraft') {
+        if (!host && !playerList()) continue;
+        const error = checkMinecraft(host);
+        if (error) return invalid(game, game.host, error);
+        const names = playerList().split(',');
+        if (names.some(name => !/^[A-Za-z0-9_]{3,16}$/.test(name))) {
+          return invalid(game, $('#players'), 'Add each player’s exact Java name, separated by commas. Use 3–16 letters, numbers or underscores per name.');
+        }
+        if (new Set(names.map(name => name.toLowerCase())).size !== names.length) {
+          return invalid(game, $('#players'), 'List each player only once, even if the capital letters differ.');
+        }
+        values.minecraft = host;
+        values.players = playerList();
+      } else {
+        const port = game.number.value;
+        if (!host && port === game.port) continue;
+        if (!validHost(host)) return invalid(game, game.host, 'Enter a public hostname or IPv4 without a link or port.');
+        if (!validPort(port)) return invalid(game, game.number, 'Enter an assigned port from 1 to 65535.');
+        values[game.key] = host + ':' + port;
+      }
+    }
+    return values;
+  }
+
+  async function load() {
+    if (busy || loaded || location.protocol === 'file:') return;
+    busy = true;
+    $('#retry').hidden = true;
+    $('#error').textContent = '';
+    $('#status').textContent = 'Loading saved addresses…';
+    try {
+      const response = await fetch(path, {cache:'no-store', redirect:'error', mode:'same-origin'});
+      if (!response.ok) throw new Error();
+      populate(await response.json());
+      loaded = true;
+      $('#editor').disabled = $('#editor').hidden = $('#actions').hidden = false;
+      games[0].section.open = true;
+      if (location.hash === '#minecraft') {
+        $('#relay').open = true;
+        games[0].section.scrollIntoView({block:'start'});
+      }
+      update();
+    } catch {
+      $('#status').textContent = '';
+      $('#error').textContent = 'Couldn’t load your saved addresses. Open Game Harbor on the host PC and try again. Saving is disabled.';
+      $('#retry').hidden = false;
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function save() {
+    if (busy || !loaded || !games.some(changed)) return;
+    const values = collect();
+    if (!values) return;
+    busy = $('#editor').disabled = $('#save').disabled = true;
+    $('#status').textContent = 'Saving…';
+    $('#error').textContent = '';
+    try {
+      const response = await fetch(path, {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        redirect:'error', mode:'same-origin', body:JSON.stringify(values)
+      });
+      const result = await response.json();
+      if (!response.ok || result.saved !== true) {
+        $('#error').textContent = result.error || 'Couldn’t save. Check the addresses and try again.';
+        $('#status').textContent = '';
+        return;
+      }
+      populate(values);
+      $('#status').textContent = 'Saved. Stop your games, then close and reopen Game Harbor to use the changes.';
+    } catch {
+      $('#status').textContent = '';
+      $('#error').textContent = 'Couldn’t confirm the save. Check the host and try again.';
+    } finally {
+      busy = $('#editor').disabled = false;
+      $('#save').disabled = !loaded || !games.some(changed);
+    }
+  }
+
+  for (const button of document.querySelectorAll('[data-copy]')) {
+    button.addEventListener('click', async () => {
+      const value = document.getElementById(button.dataset.copy);
+      const status = $('#copyStatus');
+      try {
+        await navigator.clipboard.writeText(value.textContent);
+        status.textContent = value.id === 'localIp' ? 'Local IP copied.' : 'Local port copied.';
+      } catch {
+        window.getSelection().selectAllChildren(value);
+        status.textContent = 'Use your device’s Copy command on the selected value.';
+      }
+    });
+  }
+  $('#editor').addEventListener('input', update);
+  $('#retry').addEventListener('click', load);
+  $('#save').addEventListener('click', save);
+  if (location.protocol === 'file:') {
+    $('#status').textContent = 'Open this page in Game Harbor on the host PC to edit saved addresses.';
+  } else {
+    load();
+  }
+})();
+</script>
+</body>
+</html>

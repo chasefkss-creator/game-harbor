@@ -1,0 +1,34 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Set up Minecraft · Game Harbor</title>
+<style>body{background:#101327;color:#f7f7ff;font:17px/1.55 system-ui;margin:auto;max-width:36rem;padding:6vh 5vw}
+a{color:#d4c7ff}h1{font-size:2rem;letter-spacing:-.7px}p{color:#c5cbe3}section{border:1px solid #424665;background:#1c2041;padding:1.5rem;border-radius:21px}
+button{display:block;font:inherit;font-weight:650;border:0;border-radius:12px;margin-top:1rem;padding:.7rem 1.1rem;background:#cab3ff;color:#19112b;cursor:pointer}
+button:disabled{opacity:.55;cursor:auto}[hidden]{display:none}input{width:18px;height:18px;vertical-align:middle}#message{color:#8debd9}</style>
+<a href="/harbor">← Game Harbor</a><h1>Set up Minecraft Java</h1>
+<p>This step is optional. It prepares the server for Game Night on __PC_NAME__. You’ll still need a Minecraft Java account to play.</p>
+<section><p id="message" role="status">Checking this PC…</p>
+<p id="javaHelp" hidden>Can’t find Java 21 in your software manager? Follow the
+<a href="https://adoptium.net/installation/linux/" target="_blank" rel="noopener noreferrer">Eclipse Temurin Linux guide</a>
+and choose the <strong>temurin-21-jdk</strong> package. Then close Game Harbor and open it again.</p>
+<div id="prepare" hidden><p>Read the <a href="https://www.minecraft.net/eula" target="_blank" rel="noopener noreferrer">Minecraft EULA</a> before continuing. Game Harbor will download the official Minecraft Java server from Mojang, check the file and save your acceptance on this PC.</p>
+<label><input type="checkbox" id="terms"> I have read and agree to the Minecraft EULA.</label>
+<button disabled id="download">Download server files</button></div></section>
+<p>When you’re ready, go back to Game Harbor. Select Minecraft and choose a world, or plan a Game Night. Downloading files leaves the server stopped.</p>
+<script>
+const message=document.getElementById('message'), prepare=document.getElementById('prepare'), button=document.getElementById('download'), terms=document.getElementById('terms');
+let working=false;
+async function check(install){
+ if(working || (install && !terms.checked))return;
+ working=true;button.disabled=true;terms.disabled=true;
+ if(install)message.textContent='Downloading and checking the server…';
+ try{
+ const req=await fetch('/api/prepare-minecraft',install?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({accept:true})}:{});
+ const data=await req.json();if(!req.ok)throw Error(data.error);
+ message.textContent=data.ready?'Minecraft Java '+data.version+' is ready.':!data.java?'Install OpenJDK 21 using your software manager. Then reopen Game Harbor.':'Java 21 is installed. You can download Minecraft Java '+data.version+'.';
+ document.getElementById('javaHelp').hidden=data.ready||data.java;
+ prepare.hidden=data.ready||!data.java;
+ }catch(e){message.textContent=e.message||'Check the connection and try again.'}
+ finally{working=false;terms.disabled=false;button.disabled=!terms.checked}
+}
+terms.onchange=()=>button.disabled=!terms.checked;button.onclick=()=>check(true);check(false);
+</script></html>

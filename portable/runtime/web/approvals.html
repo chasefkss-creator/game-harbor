@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Game Harbor · Approvals</title>
+<style>
+:root { color-scheme:dark; --mint:#b8e88b; --sub:#acb9b4; --rule:#2c3934; --surface:#18231e }
+* { box-sizing:border-box }
+body { margin:0; color:#f5f8f3; background:radial-gradient(ellipse 95% 38% at 4% -8%,#24362d,transparent),#0e1613; font:16px/1.4 "Adwaita Sans",system-ui,sans-serif }
+main { max-width:510px; padding:0 18px 20px; margin:auto }
+svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; flex-shrink:0 }
+header,button,nav a,.line,.muted,.logo,.row,.who,.actions,.detail span,.mark,.avatar,nav,.hero small,h1 { display:flex; align-items:center }
+header,.row,.who,.detail,.line { justify-content:space-between }
+header { height:71px; border-bottom:1px solid var(--rule) }
+.logo { font-weight:750; letter-spacing:.23em; font-size:15px; gap:10px }
+.logo svg { height:27px; width:27px; color:var(--mint) }
+button { font:inherit; background:none; color:inherit; border:0; padding:0; cursor:pointer; justify-content:center; gap:7px }
+.history { height:42px; gap:7px; font-size:14px; color:#ccdad3 }
+.history svg { width:18px }
+h1 { margin:20px 2px 18px; line-height:42px; font-size:34px; letter-spacing:-1.25px; font-weight:690; gap:12px }
+h1 span { letter-spacing:0; font-size:14px; font-weight:620; color:var(--mint); border-radius:12px; background:#23362a; line-height:26px; padding:0 10px }
+section { background:var(--surface); border-radius:24px; border:1px solid #324139; overflow:hidden }
+.hero { position:relative; height:152px; display:flex; flex-direction:column; justify-content:flex-end; padding:0 18px 18px; isolation:isolate }
+canvas { position:absolute; width:100%; height:100%; object-fit:cover; z-index:-2; inset:0 }
+.hero::before { position:absolute; inset:0; content:""; z-index:-1; background:linear-gradient(90deg,#150f29cb 0%,#1b173e85 40%,transparent 75%),linear-gradient(0deg,#18182fcc,transparent 57%) }
+.hero small { font-weight:580; line-height:20px; color:#f3eaff; gap:7px; font-size:14px }
+.hero svg { width:19px }
+h2 { margin:4px 0 0; font-size:28px; line-height:1.15; letter-spacing:-.9px }
+.content { padding:0 17px 17px }
+.who { min-height:78px; padding:12px 0; gap:10px; border-bottom:1px solid var(--rule) }
+.avatar { background:#3b304b; border-radius:50%; width:39px; height:39px; justify-content:center; color:#e3c4ff; font-size:17px; font-weight:600; flex-shrink:0 }
+.who div { flex:1 }
+b { font-weight:620 }
+small,time { font-size:13.5px; color:var(--sub) }
+.who small { display:block }
+.detail { display:flex; line-height:1.4; font-size:15px; min-height:42px; align-items:center; gap:10px }
+.detail span { gap:10px; color:var(--sub) }
+.detail svg { width:18px; height:18px }
+.details { padding:11px 1px }
+.notice { display:flex; align-items:center; color:#c6d7c9; border-top:1px solid var(--rule); padding:13px 0 17px; font-size:13.5px; gap:8px }
+.notice svg { width:17px; height:17px; color:var(--mint) }
+.actions { gap:10px }
+.actions button { height:49px; background:#293830; flex:1; border-radius:15px; font-weight:630; font-size:16px }
+.actions .accept { color:#10240c; background:var(--mint); flex:1.38 }
+.actions svg { width:20px; height:20px; stroke-width:2.1 }
+.compact { margin-top:14px; padding:18px 15px 18px 17px; display:flex; gap:12px; align-items:center }
+.compact h3{font-size:17px; font-weight:620; margin:3px 0; letter-spacing:-.2px}
+.compact .mark { border-radius:14px; background:linear-gradient(145deg,#503d7a,#2d244b); width:44px; height:44px; justify-content:center }
+.mark svg { width:27px; height:27px; stroke:none }
+.compact div { flex:1 }
+.compact button { color:var(--mint); font-size:14px; gap:0; font-weight:540 }
+.compact button svg { width:18px }
+nav { max-width:510px; background:#131d19; margin:auto; justify-content:space-around; border-top:1px solid #2a3931; padding:14px 10px 16px }
+nav a { flex-direction:column; font-size:12px; color:#a9b8af; flex:1; gap:6px }
+nav a.on { color:var(--mint) }
+body { min-height:100dvh;display:flex; flex-direction:column }
+main,nav { width:100%;margin:0 auto }
+nav {margin-top:auto}
+@media(max-width:375px) {main{padding-inline:12px}.compact {gap:8px;padding-inline:11px}.compact h3{font-size:15px}.detail {font-size:14px}.who small,time{font-size:12px} }
+[hidden]{display:none!important}
+a{color:inherit;text-decoration:none}
+button:focus-visible,a:focus-visible{outline:2px solid var(--mint);outline-offset:3px}
+button:disabled{opacity:.55;cursor:wait}
+button:not(:disabled):hover,a:hover{filter:brightness(1.15)}
+main{padding-bottom:26px}
+header{gap:12px}
+.logo{margin-right:auto}
+#back{min-width:34px;min-height:44px;color:var(--mint)}
+#queue{display:grid;gap:14px}
+#queue section{margin-top:0}
+#queue .hero{background:#231b47}
+.who div,.compact div{min-width:0;overflow-wrap:anywhere}
+.who time{flex-shrink:0}
+.detail span{flex:none}
+.detail b{text-align:right;word-break:normal;overflow-wrap:anywhere;text-wrap:balance;padding-block:5px}
+p{margin:0}
+.alert{display:flex;gap:12px;justify-content:space-between;align-items:center;border:1px solid #5b4032;background:#30231f;border-radius:15px;padding:12px 15px;margin-bottom:14px;color:#ffd3b8}
+.alert button{min-height:42px;color:#fff;font-weight:550}
+#loading{color:var(--sub)}
+#flash{margin:0 0 15px;color:var(--mint);font-size:15px;overflow-wrap:anywhere}
+#flash:empty{display:none}
+.empty{padding:44px 22px;text-align:center;background:linear-gradient(155deg,#1e2d24,#16221e)}
+.empty h2{font-size:22px;margin:0 0 7px;letter-spacing:-.5px}
+.empty p{color:var(--sub);font-size:15px}
+.empty i{display:grid;place-items:center;margin:0 auto 21px;border-radius:50%;background:#293e2d;color:var(--mint);width:59px;height:59px;box-shadow:0 0 0 9px #b4f9ad08}
+.empty svg{width:31px;height:31px}
+.active{color:var(--mint)}
+.mark{flex-shrink:0}
+.compact .harborMark{background:#263848;color:#b3dfff}
+.harborMark svg{stroke:currentColor;width:22px;height:22px}
+.compact h3 b{color:#c6b6e8;font-weight:520}
+.compact button{min-height:44px;flex:none}
+.session,.review{padding:0 17px 17px}
+.session p{color:var(--sub);font-size:14px;overflow-wrap:anywhere;margin:0 0 10px}
+.session code{color:var(--mint);display:block;user-select:all;margin-bottom:12px}
+.session button{border-radius:13px;background:#40292e;border:1px solid #81505a;color:#ffd3db;min-height:46px;width:100%;font-weight:600}
+.review iframe{display:block;width:100%;height:clamp(280px,50vh,570px);border:1px solid var(--rule);border-radius:12px;background:#101224}
+.review .notice{border:0}
+#confirm{width:min(90%,410px);border:1px solid #394941;background:#1b2922;color:inherit;border-radius:22px;padding:22px;box-shadow:0 20px 80px #0008}
+#confirm::backdrop{background:#04120bbd}
+#confirm h2{font-size:23px;letter-spacing:-.5px}
+#confirm p{font-size:15px;color:#cbd5ce;line-height:1.55;margin:12px 0 20px;overflow-wrap:anywhere}
+#confirmButton{color:#2a0915;background:#ffa696}
+#confirm button{font-size:15px}
+nav{padding-bottom:max(16px,env(safe-area-inset-bottom))}
+nav a{min-height:46px}
+@media(max-width:355px){
+ .detail{font-size:13px}.detail span{gap:5px}.who{gap:7px}.avatar{width:32px;height:32px;font-size:15px}
+ .who small{font-size:12px}.compact .mark{width:36px;height:36px;border-radius:11px}
+ .content{padding-inline:13px}.actions button{font-size:15px}
+}
+</style></head>
+<body>
+<main>
+<header>
+<button id="back" aria-label="Back to Game Harbor" hidden><svg viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg></button>
+<div class="logo"><svg viewBox="0 0 28 28"><circle cx="14" cy="14" r="12" opacity=".35"/><circle cx="14" cy="14" r="8"/><circle cx="14" cy="14" r="3" fill="currentColor"/></svg>GAME HARBOR</div>
+<button class="history" id="history" hidden><svg viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 1.5 7M12 7v5l4 2"/></svg><span id="toggleLabel">History</span></button>
+</header>
+<h1 id="title">Approvals</h1>
+<p id="loading" role="status">Checking for requests…</p>
+<div class="alert" id="network" role="alert" hidden><span></span><button id="retry">Retry</button></div>
+<div class="alert" id="problem" role="alert" hidden><span></span><button id="dismiss">Dismiss</button></div>
+<p id="flash" role="status"></p>
+<div id="queue" aria-live="polite"></div>
+</main>
+<nav aria-label="Shortcuts">
+<a href="/harbor"><svg viewBox="0 0 24 24"><path d="M7 6h10c2 0 3 2 4 6s2 7-1 7c-2 0-3-4-6-4h-4c-3 0-4 4-6 4-3 0-2-3-1-7S5 6 7 6Zm-.5 5h4m-2-2v4M15 12h.1M17.5 10h.1"/></svg>Game Harbor</a>
+<a class="on" aria-current="page" href="/approvals" id="inbox"><svg viewBox="0 0 24 24"><path d="m3 16 3-11h12l3 11v4H3zm0-2h5l2 3h4l2-3h5m-11-4 2 2 4-4"/></svg>Approvals</a>
+
+</nav>
+<dialog id="confirm" aria-labelledby="confirmHeading" aria-describedby="confirmDetail">
+  <h2 id="confirmHeading"></h2><p id="confirmDetail"></p>
+  <div class="actions"><button id="keep" autofocus></button><button id="confirmButton"></button></div>
+</dialog>
+<script src="/art.js"></script>
+<script src="/harbor.js"></script>
+<script>
+const icons = {
+  game:'M7 6h10c2 0 3 2 4 6s2 7-1 7c-2 0-3-4-6-4h-4c-3 0-4 4-6 4-3 0-2-3-1-7S5 6 7 6Zm-.5 5h4m-2-2v4M15 12h.1M17.5 10h.1',
+  host:'M4 3h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V5q0-2 2-2Zm8 14v4m-5 0h10',
+  world:'m3 7 9-5 9 5v10l-9 5-9-5zm0 0 9 5 9-5m-9 5v10',
+  limits:'M7 5h10q2 0 2 2v10q0 2-2 2H7q-2 0-2-2V7q0-2 2-2Zm2 4h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3',
+  time:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2',
+  shield:'M12 2 3 6v6q0 6 9 10 9-4 9-10V6Zm-4 10 3 3 5-6',
+  check:'m5 12 4 4L19 6',
+  arrow:'m9 6 6 6-6 6',
+  close:'M6 6l12 12M6 18 18 6',
+  inbox:'m3 16 3-11h12l3 11v4H3zm0-2h5l2 3h4l2-3h5m-11-4 2 2 4-4'
+};
+const icon = name => '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' + icons[name] + '"/></svg>';
+const actions = `<div class="actions"><button data-action="decline">Decline</button><button data-action="approve" class="accept">${icon('check')}Approve</button></div>`;
+let state, viewingHistory = false, reviewing = null, flashTimer;
+
+function detail(key, label, value) {
+  return `<div class="detail"><span>${icon(key)}${label}</span><b>${esc(value)}</b></div>`;
+}
+function pendingCard(r) {
+  return `<div class="hero">
+    ${r.game in scene ? '<canvas data-scene="' + Number(scene[r.game]) + '" aria-hidden="true"></canvas>' : ''}
+    <small>${icon('game')}Game Harbor</small>
+    <h2>${esc(gameName[r.game] || r.game)}</h2>
+  </div>
+  <div class="content">
+    <div class="who"><span class="avatar">${esc([...r.actor][0]?.toUpperCase())}</span>
+      <div><b>${esc(r.actor)}</b><small>Wants to start a server</small></div>${timeTag(r)}
+    </div>
+    <div class="details">
+      ${detail('host', 'Host', 'the host PC')}
+      ${r.version ? detail('world', 'Modpack', packLabel(r)) : ''}
+      ${detail('world', 'World', r.world_name || worldName(r.world, state.requests))}
+      ${r.ram_gb ? detail('limits', 'Limits', r.ram_gb + ' GB RAM · ' + r.players + ' players') : ''}
+      ${r.setup ? detail('game', 'Profile', r.setup) : ''}
+      ${r.mods?.length ? detail('world', 'Mods', r.mods.join(', ')) : ''}
+      ${r.network ? detail('host', 'Network', r.network === 'lan' ? 'Home network' : 'Online') : ''}
+      ${r.difficulty ? detail('game', 'Gameplay', playRules(r)) : ''}
+      ${r.view_distance && r.simulation_distance ? detail('world', 'Distance', 'View ' + r.view_distance + ' · Simulation ' + r.simulation_distance + ' chunks') : ''}
+      ${r.seed ? detail('world', 'Seed', r.seed) : ''}
+      ${detail('time', 'Duration', duration(r.hours))}
+    </div>
+    <div class="notice">${icon('shield')}${r.modpack==='catalog'?'Only approve packs you trust. Third-party mods run with network access in a separate game folder.':'Game Harbor saves the world before shutdown.'}</div>
+    ${actions}
+  </div>`;
+}
+
+function sessionCard(r) {
+  const live = isLive(r);
+  return `<div class="compact">
+    <span class="mark harborMark">${icon('game')}</span>
+    <div><small>Game Harbor · ${timeTag(r)}</small>
+      <h3>${esc(gameName[r.game] || r.game)} · ${esc(r.actor)}</h3>
+      <small class="${live ? 'active' : ''}">${esc(statusText[r.status] || r.status)}</small>
+    </div>
+  </div>
+  <div class="session">
+    <p>${esc(r.world_name || worldName(r.world, state.requests))} · ${esc(duration(r.hours))}${r.version ? ' · ' + esc(packLabel(r)) : ''}</p>
+    ${r.message ? '<p>' + esc(r.message) + '</p>' : ''}
+    ${r.difficulty ? '<p>' + esc(serverSummary(r)) + '</p>' : ''}
+    ${endsAt(r) ? '<p>' + esc(endsAt(r)) + '</p>' : ''}
+    ${r.status === 'running' ? '<code>' + esc(r.address) + '</code>' : ''}
+    ${r.game === 'minecraft' && live && r.status !== 'stopping' ? '<button data-action="stop">Stop server</button>' : ''}
+  </div>`;
+}
+
+function render(data) {
+  state = data;
+  $('history').hidden = false;
+  $('toggleLabel').textContent = viewingHistory ? 'Approvals' : 'History';
+  const active = data.requests.filter(isLive);
+  const pending = [...active, ...data.releases].filter(r => r.status === 'pending');
+  const list = viewingHistory ?
+    [...data.requests, ...data.releases].filter(r => !isLive(r)).sort((a,b) => b.created - a.created) :
+    [...active.filter(r => r.status !== 'pending'), ...pending];
+  $('title').innerHTML = viewingHistory ? 'History' : 'Approvals <span>' + pending.length + '</span>';
+  const keys = new Set();
+  // Updating active servers must not reload an open release preview.
+  for (const item of list) {
+    const key = (item.game ? 'harbor-' : 'release-') + item.id;
+    keys.add(key);
+    const card = $(key) || document.createElement('section');
+    const signature = JSON.stringify([item, reviewing === item.id]);
+    if (card.signature !== signature) {
+      card.id = key;
+      card.dataset.id = item.id;
+      card.dataset.type = item.game ? 'harbor' : 'releases';
+      card.innerHTML = item.game ? (item.status === 'pending' ? pendingCard(item) : sessionCard(item)) : '';
+      const canvas = card.querySelector('canvas');
+      if (canvas) landscape(canvas, Number(canvas.dataset.scene));
+      card.signature = signature;
+    }
+    if (!card.parentNode) $('queue').append(card);
+  }
+  for (const card of [...$('queue').children]) if (!keys.has(card.id)) card.remove();
+  if (!list.length) $('queue').innerHTML = `<section class="empty"><i>${icon('inbox')}</i>
+    <h2>${viewingHistory ? 'No history yet' : 'All caught up'}</h2>
+    <p>${viewingHistory ? 'Finished requests will appear here.' :
+      'New game requests will appear here.'}</p></section>`;
+}
+
+const send = watch('/api/approvals', render);
+$('back').hidden = !new URLSearchParams(location.search).has('desktop');
+$('back').onclick = () => history.back();
+function changeView(history) {
+  viewingHistory = history;
+  reviewing = null;
+  $('flash').textContent = '';
+  if (state) render(state);
+  window.scrollTo(0, 0);
+}
+$('history').onclick = () => changeView(!viewingHistory);
+$('inbox').onclick = event => {
+  event.preventDefault();
+  changeView(false);
+};
+$('queue').onclick = event => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  const {type, id} = button.closest('section').dataset;
+  const item = (type === 'harbor' ? state.requests : state.releases).find(r => r.id === id);
+  const action = button.dataset.action;
+  if (action === 'review') {
+    reviewing = reviewing === id ? null : id;
+    render(state);
+    return;
+  }
+  $('flash').textContent = '';
+  function completed(result) {
+    reviewing = null;
+    Object.assign(item, result);
+    render(state);
+    $('flash').textContent = (type === 'harbor' ? gameName[item.game] + ' · ' + item.actor : item.name + ' ' + item.version) +
+      ' · ' + (statusText[item.status] || item.status);
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => { $('flash').textContent = ''; }, 4500);
+    $('flash').scrollIntoView({block:'nearest'});
+  }
+  if (action === 'stop') confirmStop(item, send, completed);
+  else send(button, '/api/' + type + '/' + routeId(id) + '/decide', {approve:action === 'approve'}, completed);
+};
+</script>
+</body></html>

@@ -1,0 +1,919 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Mod workshop · Game Harbor</title>
+<style>
+:root{color-scheme:dark;font:16px/1.46 Inter,system-ui,sans-serif;background:#0d1020;color:#f8f7ff;--lavender:#c8adff;--soft:#c1c7e1;--mint:#8de7ca;--line:#3c4261}
+*{box-sizing:border-box}
+[hidden],:is(.notice,.problem):empty{display:none!important}
+body{margin:0;min-height:100vh;padding-bottom:3rem;background:radial-gradient(ellipse at top,#242046,transparent 74%)}
+header,main{width:min(1050px,94%);margin:auto}
+header,.brand,.row,.spread{display:flex;align-items:center;gap:10px}
+header,.spread{justify-content:space-between}
+header{min-height:76px}
+.brand{font-size:1.23rem;font-weight:700;letter-spacing:-.04em;gap:8px}
+main,dialog{background:#161a30;border:1px solid #434569;border-radius:22px;box-shadow:0 22px 70px #06071965;color:inherit;overflow-wrap:anywhere}
+main{overflow:hidden}
+.hero{position:relative;background:#262050;isolation:isolate;padding:23px 28px}
+canvas{position:absolute;right:0;bottom:0;height:100%;width:51%;object-fit:cover;object-position:74% 66%;z-index:-1;mask-image:linear-gradient(90deg,transparent,#000 51%)}
+h1,h2,p,ol,fieldset{margin:0}
+h1,h2{line-height:1.2;letter-spacing:-.035em}
+h1{font-size:clamp(1.72rem,4vw,2.15rem);margin:.35rem 0 .55rem}
+h2{font-size:1.18rem}
+.hero p{max-width:55%;color:#ebe7ff}
+.eyebrow{color:var(--mint);text-transform:uppercase;font-weight:740;font-size:.76rem;letter-spacing:.1em}
+a{color:#dbc4ff;font-weight:600;text-underline-offset:3px}
+a:hover{color:white}
+:focus-visible{outline:3px solid #a2ecff;outline-offset:2px}
+button,input,select,textarea,.btn{font:inherit;color:inherit;border-radius:10px;padding:10px 12px;border:1px solid #5b6082;background:#101326;min-width:0;max-width:100%;min-height:44px;font-size:.92rem}
+button,.btn{cursor:pointer;font-weight:650;border-color:#635b88;background:#2a2a50;text-align:center;text-decoration:none}
+button:disabled,select:disabled,input:disabled{cursor:default;opacity:.58}
+button:enabled:hover,.btn:hover{filter:brightness(1.14);border-color:#ad91eb}
+.primary{color:#1c1039;background:var(--lavender);border-color:transparent}
+.row,.spread{flex-wrap:wrap}
+select{white-space:nowrap;text-overflow:ellipsis;padding-right:16px}
+fieldset{min-width:0;border:none;padding:0}
+.content{padding:22px 28px 28px}
+label{font-weight:620;font-size:.93rem}
+#instance{font-size:1rem;flex:1;width:100%}
+#pick{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;margin-top:5px}
+#stats{padding-top:5px}
+#controls{margin-top:13px}
+#locked,.problem,#warning{color:#ffdaad;background:#372937;border-radius:10px;padding:10px 13px}
+.notice,.problem{margin-top:12px;font-size:.92rem}
+.notice{color:var(--mint)}
+.note,small{color:var(--soft);font-size:.9rem}
+small{display:block;line-height:1.4}
+.grid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:24px;margin-top:20px;border-top:1px solid var(--line);padding-top:22px;align-items:start}
+aside{background:#1d2340;border:1px solid #424d74;border-radius:15px;padding:17px}
+aside p,aside ol{margin-top:10px}
+aside .btn,aside button{display:block;width:100%;margin-top:10px}
+aside ol{padding-left:21px}
+aside li{margin:7px 0}
+aside li::marker{color:var(--mint);font-weight:700}
+#counts{font-size:.86rem;color:var(--mint)}
+#filter{display:grid;grid-template-columns:minmax(0,1fr) minmax(7.4rem,36%);gap:9px;margin:12px 0}
+#mods{max-height:395px;overflow:auto;scrollbar-color:#646c92 transparent;scrollbar-width:thin;padding:3px 5px}
+.mod{display:grid;grid-template-columns:minmax(0,1fr) minmax(8.5rem,31%) 5.5rem;align-items:center;gap:8px;padding:10px 0;border-top:1px solid var(--line)}
+.mod:first-child{border:none}
+.mod b{font-size:.95rem;display:block}
+.mod small{font-size:.81rem;margin-top:2px}
+.mod select,.mod button{padding-inline:7px;font-size:.84rem;width:100%}
+.mod .off b{color:var(--soft)}
+.mod .manual{color:#ffdaad}
+#sideHelp{margin-top:10px}
+#summary{background:#12182e;border-radius:10px;padding:10px 12px;color:#d4dbfd;font-size:.9rem}
+#job{color:var(--mint)}
+#job progress,#manual{width:100%;margin-top:10px;accent-color:var(--mint);display:block}
+#ready,#launch{border-top:1px solid #515478;margin-top:17px;padding-top:16px}
+#ready h2{color:var(--mint)}
+#missing{font-size:.85rem;margin:8px 0 0;padding-left:15px}
+#warning{margin-top:10px;font-size:.9rem}
+dialog{width:min(442px,93vw);padding:22px}
+dialog::backdrop{background:#040617b8}
+dialog p,dialog label{display:block;margin-top:14px}
+dialog .row{justify-content:flex-end;margin-top:18px}
+dialog .pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+dialog input:not([type=checkbox]){display:block;width:100%;margin-top:6px}
+dialog input[type=checkbox]{vertical-align:middle;min-height:0;height:20px;width:20px;accent-color:var(--lavender)}
+#catalog{width:min(650px,94vw);max-height:92dvh;overscroll-behavior:contain;scrollbar-color:#646c92 transparent}
+#catalog .row{justify-content:flex-start;margin-top:0}
+#catalog h3{margin:16px 0 5px;font-size:1.1rem}
+#catalog p{margin:7px 0 12px}
+#catalogHost{color:var(--mint);font-weight:600;font-size:.92rem}
+#catalogClose,#catalogBack,#refreshJars{background:transparent;color:#dfd6ff;padding-inline:10px}
+#providers,.lookup{display:grid;gap:8px;grid-template-columns:1fr 1fr}
+#providers button[aria-pressed=true]{background:#413461;border-color:var(--lavender);box-shadow:inset 0 -2px var(--lavender)}
+.lookup{grid-template-columns:minmax(0,1fr) auto;margin:6px 0 10px}
+#catalog .lookup input{margin:0}
+#catalog .hint{margin-top:12px;padding:12px;background:#262c48;border-radius:11px}
+#catalog .hint p{margin:0}
+.choices{margin-top:12px;display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
+.choices article{padding:12px 14px;border:1px solid #3e466b;border-radius:12px;background:#1d2340}
+.choices small{margin-top:4px}
+.choices .spread{margin-top:10px;font-size:.9rem}
+.choices a{display:inline-block;padding:5px 0}
+#catalog .caution{color:#ffdaad;background:#372937;padding:12px;border-radius:10px;white-space:pre-line}
+#catalog .caution:empty,#catalog .note:empty{display:none}
+#catalog .consent{display:flex;align-items:flex-start;gap:8px}
+#catalog .consent input{flex:none;margin:1px 0}
+#addProfile{width:100%;margin-top:15px}
+#catalog .chooseFile{display:block;width:100%;text-align:left;overflow-wrap:anywhere}
+@media(max-width:800px){
+  .grid{grid-template-columns:minmax(0,1fr);gap:20px}
+  .content,.hero{padding:18px}
+}
+@media(max-width:570px){
+  header{min-height:64px;font-size:.88rem;flex-wrap:wrap;padding-block:9px}
+  .brand{font-size:1.07rem;gap:5px}
+  .hero{padding-bottom:24vw}
+  canvas{width:81%;height:28vw;mask-image:linear-gradient(0deg,black 60%,transparent),linear-gradient(90deg,transparent,black 32%);mask-composite:intersect}
+  .hero p{max-width:none;font-size:.93rem}
+  #controls button{flex:auto}
+  #play{width:100%}
+  #mods{max-height:332px}
+  .mod{grid-template-columns:minmax(0,1fr) 6rem}
+  .mod div{grid-column:1/-1}
+  .mod small{font-size:.85rem}
+  aside{padding:14px}
+  #catalog{padding:15px}
+  #catalog .choices article{padding:10px}
+  #catalog .hint button{width:100%}
+  #catalog .choices .spread{gap:6px}
+  button,select,input{font-size:1rem}
+}
+</style>
+<script src="/art.js"></script>
+</head>
+<body>
+<header>
+  <div class="brand"><svg width="32" height="32" viewBox="0 0 36 36" aria-hidden="true">
+    <path fill="#b694ff" d="M1 24 19 1v23zM1 27h34l-5 6H7z"/>
+    <path fill="#865aff" d="M21 8v16h14zM19 1 11 24h8z"/>
+  </svg>Game Harbor</div>
+  <nav class="row"><a href="/integrations">Mod sources</a><a href="/packs">Modpacks</a><a href="/harbor">Dashboard</a></nav>
+</header>
+<main>
+  <div class="hero">
+    <canvas id="scene" aria-hidden="true"></canvas>
+    <span class="eyebrow">Minecraft Java · Preview</span>
+    <h1>Mod workshop</h1>
+    <p>Choose a Prism Launcher instance on this PC. Tweak the mods you play with or build a matching pack for friends.</p>
+  </div>
+  <div class="content">
+    <noscript>Enable JavaScript to see your local instances.</noscript>
+    <fieldset id="tools">
+      <label for="instance">Your Prism instance</label>
+      <div id="pick"><select id="instance" disabled></select><button id="reload">Refresh</button></div>
+      <div class="spread">
+        <p class="note" id="stats"></p><p class="note" id="skipped"></p>
+      </div>
+      <p id="locked" class="notice" role="status"></p>
+      <div class="row" id="controls" hidden>
+        <button id="play" class="primary">Play on this PC</button>
+        <button id="addMods" disabled>Add mods</button>
+        <button id="duplicate">Make a copy</button>
+        <button id="memory">Memory</button>
+      </div>
+      <p id="feedback" role="status" class="notice"></p>
+      <p id="error" role="alert" class="problem"></p>
+      <div id="workspace" class="grid" hidden>
+        <section>
+          <div class="spread"><h2>Installed mods</h2><span id="counts" role="status"></span></div>
+          <div id="filter">
+            <input type="search" id="search" aria-label="Find a mod" placeholder="Find a mod" autocomplete="off" spellcheck="false">
+            <select aria-label="Filter mods" id="filterBy">
+              <option value="all">All mods</option><option value="enabled">Enabled</option>
+              <option value="disabled">Disabled</option><option value="client">Player only</option>
+              <option value="server">Server only</option><option value="both">Both</option>
+              <option value="manual">Needs JAR</option>
+            </select>
+          </div>
+          <div id="mods" role="region" aria-label="Mods in this instance"></div>
+          <p id="sideHelp" class="note">Close Prism and Minecraft before editing. Turning a mod on or off edits Prism. The dropdown only changes your draft. Keep Auto unless the author recommends another setting.</p>
+        </section>
+        <aside>
+          <h2>Share a custom pack</h2>
+          <p class="note" id="unavailable"></p>
+          <div id="draft">
+            <p id="summary"></p>
+            <p class="note">Export works offline using local Prism details. The pack shares download instructions for enabled mods. It leaves out JARs, settings and worlds.</p>
+            <p class="note" id="needed"></p>
+            <button id="export" class="primary">Make a friend pack</button>
+            <button id="prepare">Prepare server &amp; friend pack</button>
+            <p class="note">Preparing may download server files to this PC. You decide when to start the world.</p>
+          </div>
+          <div id="job" role="status" hidden><p id="progress"></p><progress aria-label="Checking files"></progress></div>
+          <div id="ready" hidden>
+            <h2 id="resultTitle"></h2>
+            <p id="resultStats"></p>
+            <div id="warning" hidden>
+              <strong>Some mods need a manual download</strong>
+              <p>Friends need the matching JARs from their authors. Select these in Game Harbor Pack Helper before importing into Prism.</p>
+              <ul id="missing"></ul>
+            </div>
+            <ol class="note">
+              <li><a download id="download">Download the .mrpack</a> to this PC.</li>
+              <li>Attach that file in a private Discord message. Paste the note with its sync code alongside it.</li>
+            </ol>
+            <button id="copy" class="primary">Copy Discord message</button>
+            <p id="copied" class="notice" role="status"></p>
+            <textarea id="manual" aria-label="Select and copy the message" rows="7" readonly hidden></textarea>
+            <div id="launch" hidden>
+              <p class="note">Starting this world runs server mods on this PC. Only start packs you trust. <a href="/minecraft">Review the Minecraft EULA</a>.</p>
+              <button id="start">Start a new home world</button>
+              <a id="online" class="btn">Play online with this pack →</a>
+            </div>
+            <p class="notice" id="started" hidden><a href="/harbor">Check progress on the dashboard →</a></p>
+            <button id="edit">Back to draft</button>
+          </div>
+          <p id="jobError" class="problem" role="alert"></p>
+        </aside>
+      </div>
+    </fieldset>
+  </div>
+</main>
+<dialog id="catalog" aria-labelledby="catalogTitle">
+  <div class="spread"><h2 id="catalogTitle">Add mods</h2><button id="catalogClose">Close</button></div>
+  <p id="catalogHost"></p>
+  <p id="catalogStatus" class="notice" role="status"></p>
+  <p id="catalogError" class="problem" role="alert" tabindex="-1"></p>
+  <fieldset id="catalogTools">
+    <button id="catalogBack" hidden>← Back</button>
+    <section id="discover">
+      <p class="note">Find a Fabric mod for this Minecraft version. Add it to a new copy of your instance so the original stays untouched.</p>
+      <div id="providers" role="group" aria-label="Search provider">
+        <button id="modrinth" aria-pressed="true">Modrinth</button>
+        <button id="curseforge" aria-pressed="false">CurseForge</button>
+      </div>
+      <form id="catalogSearch">
+        <label id="queryLabel" for="query">Search Modrinth</label>
+        <div class="lookup">
+          <input id="query" type="search" placeholder="Try a mod name" maxlength="60" autocomplete="off">
+          <button class="primary" id="lookup">Browse</button>
+        </div>
+      </form>
+      <p id="providerHint" class="note"></p>
+      <p id="matches" class="note" role="status"></p>
+      <div id="searchLink"></div>
+      <div id="projects" class="choices"></div>
+    </section>
+    <section id="releases" hidden>
+      <h3 id="projectTitle"></h3>
+      <p class="note" id="releaseHint"></p>
+      <div id="projectLink"></div>
+      <div id="versions" class="choices"></div>
+    </section>
+    <section id="downloads" hidden>
+      <div class="spread"><h3>JARs in Downloads</h3><button id="refreshJars">Refresh</button></div>
+      <p id="jarHint" class="note"></p>
+      <div id="jars" class="choices"></div>
+    </section>
+    <section id="review" hidden>
+      <h3 id="reviewTitle"></h3>
+      <p class="note" id="reviewSource"></p>
+      <p id="compatibility" class="caution"></p>
+      <div id="planFiles" class="choices"></div>
+      <form id="createProfile">
+        <label for="profileName">New Prism instance name</label>
+        <input id="profileName" maxlength="48" pattern="[a-zA-Z0-9][a-zA-Z0-9 _+\-]{0,47}" required autocomplete="off" aria-describedby="nameHelp">
+        <p class="note" id="nameHelp">Start with a letter or number. Use up to 48 English letters, numbers, spaces, +, _ or -.</p>
+        <p class="note">Close Prism and Minecraft first. The new copy keeps the same game version, your enabled mods and the additions above. Worlds and personal settings stay in the original.</p>
+        <label class="consent"><input type="checkbox" id="trustFiles" required><span id="trustText"></span></label>
+        <button class="primary" id="addProfile" disabled>Add to copy</button>
+      </form>
+    </section>
+    <div class="hint spread" id="manualAdd">
+      <p class="note" id="manualHint">Already have a Fabric .jar?</p>
+      <button id="fromDownloads">Choose from Downloads</button>
+    </div>
+  </fieldset>
+</dialog>
+<dialog id="confirm" aria-labelledby="confirmTitle">
+  <form id="confirmForm">
+    <h2 id="confirmTitle"></h2>
+    <p id="confirmText"></p>
+    <label id="copyFields" hidden>New instance name
+      <input id="newName" maxlength="48" pattern="[a-zA-Z0-9][a-zA-Z0-9 _+\-]{0,47}" required autocomplete="off">
+    </label>
+    <div id="memoryFields" hidden>
+      <label><input type="checkbox" id="override"> Set memory for this instance</label>
+      <div class="pair">
+        <label>Minimum MiB<input type="number" min="256" max="16384" step="1" id="minimum" required></label>
+        <label>Maximum MiB<input type="number" min="1024" max="16384" step="1" id="maximum" required></label>
+      </div>
+      <p class="note">Use 256–16,384 MiB. Leave enough memory for your desktop.</p>
+    </div>
+    <p id="dialogError" class="problem" role="alert"></p>
+    <div class="row"><button type="button" id="cancel">Cancel</button><button id="proceed" class="primary">Confirm</button></div>
+  </form>
+</dialog>
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const show = (id, value) => $(id).hidden = !value;
+  const say = (id, value) => $(id).textContent = value || '';
+  const hash = /^[a-f0-9]{64}$/;
+  const names = {client:'Player only', server:'Server only', both:'Both'};
+  const picker = $('instance'), dialog = $('confirm');
+  if (typeof landscape === 'function') landscape($('scene'), 0);
+  let instances = [], current, inspected, pending, result, locked, busy = false;
+  let items = [], overrides = new Map();
+
+  async function api(body, url = '/api/workshop') {
+    const response = await fetch(url, {mode:'same-origin',redirect:'error',cache:'no-store',
+      ...(body ? {method:'POST', headers:{'Content-Type':'application/json'},body:JSON.stringify(body)} : {})});
+    const data = await response.json();
+    if (!response.ok) {
+      const error = Error(data.error || 'Couldn’t reach the host. Return to the dashboard and try again.');
+      error.rejected = !!data.error && response.status>=400 && response.status<500;
+      throw error;
+    }
+    return data;
+  }
+
+  async function run(task, error='error') {
+    if (busy) return;
+    busy = $('tools').disabled = true;
+    $('online').inert = true;
+    $('tools').setAttribute('aria-busy','true');
+    say('error','');
+    say('jobError','');
+    say('feedback','');
+    try { await task(); }
+    catch (err) {
+      say('feedback','');
+      say(error,err.message || 'Refresh the page and try again.');
+      $(error).scrollIntoView({block:'nearest'});
+    } finally {
+      busy = $('tools').disabled = false;
+      $('online').inert = false;
+      $('tools').removeAttribute('aria-busy');
+    }
+  }
+
+  function clearResult() {
+    result = null;
+    show('ready',false);
+    show('manual',false);
+    $('manual').value = '';
+    $('download').removeAttribute('href');
+    $('online').removeAttribute('href');
+    say('copied','');
+    say('jobError','');
+    show('draft',!!inspected);
+  }
+
+  function side(item) { return overrides.get(item.detail?.id) || item.detail?.side; }
+  function needsJar(item) { return item.enabled && item.detail?.available===false && side(item)!=='server'; }
+  function summary() {
+    const enabled = items.filter(m=>m.enabled);
+    const players = enabled.filter(m=>side(m) !== 'server').length;
+    const server = enabled.filter(m=>side(m) !== 'client').length;
+    say('counts',enabled.length+' enabled · '+(items.length-enabled.length)+' disabled');
+    say('summary','Draft · '+players+' for players · '+server+' for server'+
+      (overrides.size ? ' · '+overrides.size+' manual' : ''));
+    const manual = enabled.filter(needsJar).length;
+    say('needed',manual ? 'Friends need '+manual+' separate JAR '+(manual===1?'file':'files')+'. Review these with the Needs JAR filter.' : '');
+    $('export').disabled = $('prepare').disabled = !enabled.length || !!inspected?.duplicate ||
+      (!!inspected?.conflict && !overrides.size);
+  }
+
+  function renderMods() {
+    const find = $('search').value.trim().toLowerCase(), filter = $('filterBy').value;
+    const list = $('mods');
+    list.replaceChildren();
+    for (const item of items) {
+      if (find && ![item.name,item.file,item.version].join(' ').toLowerCase().includes(find)) continue;
+      if (filter === 'enabled' ? !item.enabled : filter === 'disabled' ? item.enabled :
+          filter === 'manual' ? !needsJar(item) :
+          filter !== 'all' && (!item.enabled || side(item) !== filter)) continue;
+      const line = document.createElement('div'), label = document.createElement('div');
+      line.className = 'mod';
+      const title = document.createElement('b'), note = document.createElement('small');
+      title.textContent = item.name || item.file;
+      title.dir = 'auto';
+      note.textContent = [item.enabled?'Enabled':'Disabled',item.version].filter(Boolean).join(' · ');
+      label.className = item.enabled ? '' : 'off';
+      label.append(title,note);
+      const select = document.createElement('select');
+      select.setAttribute('aria-label','Where to use '+title.textContent);
+      const detail = item.detail;
+      if (detail?.sharedDependency) note.textContent += ' · Shared library';
+      if (needsJar(item)) {
+        note.textContent += ' · Needs JAR';
+        note.classList.add('manual');
+      }
+      select.disabled = !item.enabled || !detail || detail.fixed;
+      const auto = !item.enabled ? 'Excluded' : !detail ? 'Unavailable' :
+        detail.fixed ? names[detail.side]+' (fixed)' : 'Auto · '+names[detail.side];
+      select.add(new Option(auto,''));
+      if (!select.disabled) {
+        for (const [key, name] of Object.entries(names)) select.add(new Option(name,key));
+        select.value = overrides.get(detail.id) || '';
+        select.onchange = () => {
+          if (select.value) overrides.set(detail.id,select.value);
+          else overrides.delete(detail.id);
+          clearResult();
+          summary();
+          if (Object.hasOwn(names,filter) || filter==='manual' || !detail.available) renderMods();
+        };
+      }
+      const toggle = document.createElement('button');
+      toggle.textContent = item.enabled ? 'Turn off' : 'Turn on';
+      toggle.setAttribute('aria-label',toggle.textContent+' '+title.textContent);
+      toggle.disabled = !!locked;
+      toggle.onclick = () => ask('mod',item);
+      line.append(label,select,toggle);
+      list.append(line);
+    }
+    if (!list.childElementCount) list.textContent = items.length ?
+      'No matches. Change your search or filter.' : 'No installed mods found in this instance.';
+  }
+
+  async function choose(id, retain=false) {
+    const previous = current;
+    current = instances.find(item=>item.id===id);
+    inspected = null;
+    clearResult();
+    if (!retain || previous?.id !== id) {
+      overrides.clear();
+      $('search').value = '';
+      $('filterBy').value = 'all';
+      $('mods').scrollTop = 0;
+    }
+    show('workspace',false);
+    show('controls',!!current);
+    $('play').disabled = true;
+    $('addMods').disabled = true;
+    $('duplicate').disabled = $('memory').disabled = !!locked;
+    if (!current) {
+      say('stats','No instances found. Create a Minecraft Java instance in Prism Launcher, then refresh.');
+      say('feedback','');
+      return;
+    }
+    const loader = current.loader === 'fabric' ? 'Fabric' : current.loader;
+    say('stats',[current.minecraft && 'Minecraft '+current.minecraft,loader,current.loader_version,
+      current.override ? current.maximum+' MiB max' : 'Prism memory defaults'].filter(Boolean).join(' · '));
+    let reason = 'Choose a Fabric instance to prepare a server or share a custom pack.';
+    items = current.mods.map(mod=>({...mod}));
+    if (current.loader === 'fabric') {
+      say('feedback','Reading local mod details…');
+      try {
+        const data = await api({action:'inspect',instance:id});
+        if (!hash.test(data.revision) || data.minecraft !== current.minecraft || data.loader !== current.loader_version)
+          throw Error('This instance changed. Refresh to read it again.');
+        const byFile = new Map(data.mods.filter(m=>m.enabled).map(mod=>[mod.file,mod]));
+        const ids = new Set();
+        for (const item of items) {
+          if (!item.enabled) continue;
+          const detail = byFile.get(item.file);
+          if (!detail?.enabled || !detail.id || ids.has(detail.id) || !Object.hasOwn(names,detail.side))
+            throw Error('The mod list changed. Refresh to see the latest files.');
+          ids.add(detail.id);
+          if (detail.fixed) overrides.delete(detail.id);
+          item.detail = detail;
+        }
+        if (ids.size !== data.mods.filter(mod=>mod.enabled).length)
+          throw Error('The mod list changed. Refresh to see the latest files.');
+        for (const key of overrides.keys()) if (!ids.has(key)) overrides.delete(key);
+        inspected = data;
+        reason = data.duplicate ? 'Turn off duplicate copies of the same mod before adding or sharing mods.' :
+          data.conflict || (!ids.size ? 'Add a mod or turn one on to make a friend pack.' : '');
+      } catch (err) {
+        items = current.mods;
+        reason = err.message || 'Can’t read this instance. Refresh and try again.';
+      }
+    }
+    $('play').disabled = !inspected;
+    $('addMods').disabled = !!locked || !inspected || !!inspected.duplicate || !!inspected.conflict;
+    say('unavailable',reason);
+    say('feedback','');
+    show('workspace',true);
+    show('draft',!!inspected);
+    summary();
+    renderMods();
+  }
+
+  async function reload(id,retain=false) {
+    say('feedback','Checking Prism Launcher…');
+    const data = await api();
+    instances = data.instances;
+    locked = data.locked;
+    say('locked',locked ? locked+' Refresh when you’re ready to edit.' : '');
+    say('skipped',data.skipped ? data.skipped+' unreadable or unsupported' : '');
+    picker.replaceChildren(...instances.map(i=>new Option(i.name,i.id)));
+    picker.disabled = !instances.length;
+    if (!instances.length) picker.add(new Option('No local instances',''));
+    picker.value = instances.find(i=>i.id===id)?.id ?? instances.find(i=>i.loader==='fabric')?.id ?? instances[0]?.id ?? '';
+    await choose(picker.value,retain);
+  }
+  picker.onchange = () => run(()=>choose(picker.value));
+  $('reload').onclick = () => run(()=>reload(current?.id,true));
+  $('search').oninput = $('filterBy').onchange = renderMods;
+
+  // The catalog is a preview until the owner approves one exact plan for a new copy.
+  const catalog = $('catalog'), catalogTools = $('catalogTools');
+  const providers = {modrinth:'Modrinth',curseforge:'CurseForge'};
+  let source, snapshot, activePlan, previousPage, request = 0, installing = false;
+
+  function catalogPage(page, back) {
+    for (const id of ['discover','releases','downloads','review']) show(id,id===page);
+    previousPage = back;
+    show('catalogBack',!!back);
+    show('manualAdd',page==='discover' || page==='releases');
+    say('manualHint','Already have a Fabric .jar?');
+    say('catalogError','');
+    activePlan = null;
+    $('createProfile').reset();
+    $('addProfile').disabled = true;
+    catalog.scrollTop = 0;
+    if (catalog.open && !catalogTools.disabled) focusPage();
+  }
+
+  function focusPage() {
+    const title = catalog.querySelector('section:not([hidden]) h3') ||
+      ($('matches').textContent ? $('matches') : $('query'));
+    if (title!==$('query')) title.tabIndex = -1;
+    title.focus();
+  }
+
+  function catalogBusy(message, saving=false) {
+    installing = saving;
+    $('tools').inert = saving;
+    catalog.setAttribute('closedby',saving ? 'none' : 'closerequest');
+    catalogTools.disabled = !!message;
+    $('catalogClose').disabled = saving;
+    say('catalogStatus',message);
+  }
+
+  // Closing and reopening the dialog must never activate a delayed search or old plan.
+  async function lookup(data, message, render) {
+    if (!catalog.open || catalogTools.disabled) return;
+    const ticket = ++request;
+    say('catalogError','');
+    catalogBusy(message,data.action==='add');
+    try {
+      const result = await api({...snapshot,...data},'/api/mods');
+      if (ticket===request && (catalog.open || installing)) render(result);
+    } catch (error) {
+      if (ticket!==request || (!catalog.open && !installing)) return;
+      if (installing && !catalog.open) catalog.showModal();
+      if (installing && !error.rejected) {
+        activePlan = null;
+        $('addProfile').disabled = true;
+        say('catalogError','Couldn’t confirm the copy. Close this and refresh your instances before retrying.');
+      } else say('catalogError',error.message || 'Check the mod and try again.');
+      catalog.scrollTop = 0;
+    } finally {
+      if (ticket===request) {
+        catalogBusy('');
+        if (catalog.open) {
+          if ($('catalogError').textContent) $('catalogError').focus();
+          else focusPage();
+        }
+      }
+    }
+  }
+
+  function addText(container, tag, text) {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    container.append(node);
+    return node;
+  }
+
+  function official(container, address, label) {
+    const domain = source==='modrinth' ? 'modrinth.com' : 'curseforge.com';
+    let url;
+    try { url = new URL(address); } catch { return; }
+    if (url.protocol!=='https:' || url.username || url.password || url.port ||
+        ![domain,'www.'+domain].includes(url.hostname)) return;
+    const link = addText(container,'a',label+' ↗');
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.href = url.href;
+  }
+
+  function choice(list, title, detail, link, button, action) {
+    const card = document.createElement('article');
+    addText(card,'b',title);
+    if (detail) addText(card,'small',detail);
+    if (link || action) {
+      const row = document.createElement('div');
+      row.className = 'spread';
+      if (link) official(row,link,'View on '+providers[source]);
+      if (action) {
+        const open = addText(row,'button',button);
+        open.setAttribute('aria-label',button+' for '+title);
+        open.onclick = action;
+      }
+      if (row.childElementCount) card.append(row);
+    }
+    list.append(card);
+    return card;
+  }
+
+  function clearMatches() {
+    $('projects').replaceChildren();
+    $('searchLink').replaceChildren();
+    say('matches','');
+    say('lookup',$('query').value.trim() ? 'Search' : 'Browse');
+  }
+
+  function provider(key) {
+    source = key;
+    for (const name of Object.keys(providers)) $(name).setAttribute('aria-pressed',String(name===key));
+    say('queryLabel','Search '+providers[key]);
+    say('providerHint',key==='curseforge'
+      ? 'CurseForge search needs an API key on the host. Without one, search here and open the CurseForge link. Save a matching Fabric .jar and choose it from Downloads.'
+      : 'Browse matching Fabric mods or search by name.');
+    clearMatches();
+  }
+
+  $('addMods').onclick = () => {
+    if (busy || installing || !inspected || locked || inspected.duplicate || inspected.conflict) return;
+    ++request;
+    snapshot = {instance:current.id,revision:inspected.revision};
+    say('catalogHost',current.name+' · Minecraft '+current.minecraft+' · Fabric '+current.loader_version);
+    $('query').value = '';
+    catalogBusy('');
+    catalogPage('discover');
+    provider('modrinth');
+    catalog.showModal();
+    $('query').focus();
+  };
+  $('catalogClose').onclick = () => catalog.close();
+  catalog.oncancel = event => { if (installing) event.preventDefault(); };
+  catalog.onclose = () => { if (installing && !catalog.open) catalog.showModal(); };
+  $('catalogBack').onclick = () => {
+    catalogPage(previousPage,previousPage==='discover' ? null : 'discover');
+  };
+  for (const key of Object.keys(providers)) $(key).onclick = () => provider(key);
+  $('query').oninput = clearMatches;
+  $('catalogSearch').onsubmit = event => {
+    event.preventDefault();
+    clearMatches();
+    lookup({action:'search',source,query:$('query').value.trim()},'Searching '+providers[source]+'…',data=>{
+      const list = $('projects');
+      official($('searchLink'),data.url,'Open '+providers[source]+' search');
+      say('matches',data.message || (data.results.length ?
+        'Choose a project to see releases.' : 'No matches. Try another name or source.'));
+      for (const mod of data.results) {
+        const title = mod.author ? mod.title+' · '+mod.author : mod.title;
+        choice(list,title,mod.description,mod.url,'See releases',()=>loadVersions(mod));
+      }
+    });
+  };
+
+  function loadVersions(mod) {
+    const project = mod.project;
+    lookup({action:'versions',source,project},'Finding matching versions…',data=>{
+      catalogPage('releases','discover');
+      say('projectTitle',mod.title+' · '+providers[source]);
+      say('releaseHint',data.message || (data.versions.length ? 'Choose a release for Fabric on Minecraft '+current.minecraft+'.' :
+        'No matching release for this instance. Try another project.'));
+      $('projectLink').replaceChildren();
+      official($('projectLink'),mod.url,'Open project');
+      const list = $('versions');
+      list.replaceChildren();
+      for (const entry of data.versions) {
+        const detail = [entry.number,entry.type,entry.published?.slice(0,10),
+          entry.manual && 'Manual download'].filter(Boolean).join(' · ');
+        choice(list,entry.name,detail,entry.url,'Review files',()=>{
+          lookup({action:'plan',source,project,release:entry.release},'Checking required dependencies…',
+            plan=>reviewPlan(plan,mod.title+' · '+(entry.number || entry.name),!!entry.manual,false));
+        });
+      }
+    });
+  }
+
+  function fileSize(bytes) {
+    if (!Number.isFinite(bytes) || bytes<=0) return '';
+    return bytes>=1048576 ? (bytes/1048576).toFixed(1)+' MiB' : Math.ceil(bytes/1024)+' KiB';
+  }
+
+  function loadJars() {
+    lookup({action:'downloads'},'Looking for .jar files in Downloads…',data=>{
+      catalogPage('downloads','discover');
+      say('jarHint',data.files.length ? 'Choose a file from this PC. Check the author’s page for the Fabric version and any required dependencies.' :
+        'No .jar files found. Download a mod for Fabric '+current.minecraft+' to this PC’s Downloads folder, then refresh.');
+      const list = $('jars');
+      list.replaceChildren();
+      for (const item of data.files) {
+        const button = addText(list,'button',item.file);
+        button.className = 'chooseFile';
+        addText(button,'small',fileSize(item.size));
+        button.onclick = () => lookup({action:'local',id:item.id},'Reading this mod…',plan=>
+          reviewPlan(plan,item.file,false,true));
+      }
+    });
+  }
+  $('fromDownloads').onclick = $('refreshJars').onclick = loadJars;
+
+  function reviewPlan(data, title, manual, local) {
+    if (!Array.isArray(data.mods) || !data.mods.length) throw Error('No files to install. Choose another release.');
+    manual = manual || data.mods.some(file=>file.manual);
+    if (!manual && !hash.test(data.plan)) throw Error('This selection is incomplete. Choose the mod again.');
+    catalogPage('review',local?'downloads':'releases');
+    say('reviewTitle',title);
+    say('reviewSource',local ? 'From Downloads on this PC. Check the author’s instructions for required dependencies.' :
+      'From '+providers[source]+' · Selected mod and required dependencies');
+    const list = $('planFiles');
+    list.replaceChildren();
+    for (const file of data.mods) {
+      const text = [file.file,fileSize(file.size),file.manual && 'Manual download'].filter(Boolean).join(' · ');
+      choice(list,file.title || file.file,text,local ? '' : file.url);
+    }
+    show('createProfile',!manual);
+    show('manualAdd',manual);
+    say('compatibility',data.message);
+    if (manual) {
+      say('manualHint','This release needs a manual download. Save the matching Fabric .jar from the official site and select it below. Check dependencies separately.');
+      return;
+    }
+    activePlan = data.plan;
+    say('trustText',data.message ?
+      'I trust these files and understand the compatibility notice above. Install them only in the new copy.' :
+      'I trust these files and want them installed only in the new copy.');
+  }
+
+  function mayInstall() {
+    const name = $('profileName');
+    $('addProfile').disabled = !activePlan || !$('trustFiles').checked || !name.validity.valid || !name.value.trim();
+  }
+  $('profileName').oninput = $('trustFiles').onchange = mayInstall;
+  $('createProfile').onsubmit = event => {
+    event.preventDefault();
+    mayInstall();
+    if ($('addProfile').disabled) return;
+    const name = $('profileName').value.trim();
+    lookup({action:'add',plan:activePlan,name,confirm:true},'Creating the copy and adding mods…',data=>{
+      if (!data.ok || !data.instance) throw Error('Check your Prism instances before trying again.');
+      activePlan = null;
+      catalog.close();
+      run(async()=>{
+        inspected = null;
+        clearResult();
+        show('controls',false);
+        show('workspace',false);
+        try { await reload(data.instance); }
+        catch { throw Error('Created '+data.instance+', but the list couldn’t refresh. Select Refresh to see the copy.'); }
+        say('feedback',current?.id===data.instance ?
+          'Added mods to '+current.name+'. The original instance is unchanged.' :
+          'Created '+data.instance+'. Refresh to select your new copy.');
+      });
+    });
+  };
+
+  function memoryMode() {
+    $('minimum').disabled = $('maximum').disabled = !$('override').checked || $('memoryFields').hidden;
+  }
+  $('override').onchange = memoryMode;
+  function ask(action,mod) {
+    const snapshot = action==='play' || action==='prepare';
+    if (busy || !current || (snapshot ? !inspected : !!locked)) return;
+    pending = {action,instance:current.id,revision:snapshot?inspected.revision:current.revision,confirm:true};
+    show('copyFields',action==='duplicate');
+    show('memoryFields',action==='memory');
+    $('newName').disabled = action!=='duplicate';
+    $('newName').value = '';
+    $('override').checked = current.override;
+    $('minimum').value = current.minimum || 512;
+    $('maximum').value = current.maximum || 4096;
+    memoryMode();
+    say('dialogError','');
+    let title, note, accept;
+    if (action === 'prepare') {
+      title = 'Prepare '+current.name+'?';
+      note = 'This saves a separate server profile for Minecraft '+current.minecraft+' on this PC. '+
+        (items.some(item=>item.enabled && side(item)!=='client') ? 'It may download the Fabric server launcher.' : 'Players use Fabric. The server runs plain Minecraft.')+
+        ' The world stays stopped. Share the .mrpack and code privately.'+
+        (items.some(needsJar) ? ' Friends need to select the matching JARs from their authors in Game Harbor Pack Helper before importing into Prism.' : '');
+      accept = 'Prepare pack';
+    } else if (action === 'play') {
+      title = 'Open '+current.name+' in Prism?';
+      note = 'This runs the installed mods on your PC. Only continue if you trust them. Sign in through Prism Launcher. Your draft choices won’t change the game.';
+      accept = 'Trust and play';
+    } else if (action === 'duplicate') {
+      title = 'Copy '+current.name;
+      note = 'Make a separate instance with the same version and enabled mods. Worlds and personal settings stay behind.';
+      accept = 'Make a copy';
+    } else if (action === 'memory') {
+      title = 'Memory for '+current.name;
+      note = 'Turn this off to use the default memory settings in Prism Launcher.';
+      accept = 'Save memory';
+    } else {
+      pending.mod = mod.id;
+      pending.enabled = !mod.enabled;
+      accept = mod.enabled ? 'Turn off' : 'Turn on';
+      title = accept+' '+mod.name+'?';
+      note = 'This changes '+current.name+' in Prism. Other mods may depend on this file. '+mod.file;
+    }
+    say('confirmTitle',title);
+    say('confirmText',note);
+    say('proceed',accept);
+    dialog.showModal();
+  }
+  for (const action of ['play','duplicate','memory']) $(action).onclick = ()=>ask(action);
+  $('cancel').onclick = () => dialog.close();
+  $('confirmForm').onsubmit = event => {
+    event.preventDefault();
+    if (!dialog.open || !pending || busy) return;
+    const body = pending;
+    if (body.action==='duplicate') body.name = $('newName').value.trim();
+    if (body.action==='memory') {
+      body.override = $('override').checked;
+      body.minimum = Number($('minimum').value);
+      body.maximum = Number($('maximum').value);
+      if (body.override && body.minimum>body.maximum) return say('dialogError','Minimum must be at most the maximum.');
+    }
+    pending = null;
+    dialog.close();
+    if (body.action==='prepare') return build('prepare');
+    run(async()=>{
+      say('feedback',body.action==='play' ? 'Opening Prism Launcher…' : 'Saving your change…');
+      const response = await api(body);
+      if (!response.ok) throw Error('Couldn’t confirm the change. Refresh and check your instance.');
+      if (body.action==='play') {
+        say('feedback','Sent to Prism Launcher. Continue there to play.');
+      } else {
+        inspected = null;
+        clearResult();
+        show('workspace',false);
+        show('controls',false);
+        await reload(body.name || body.instance,true);
+        say('feedback',body.action==='duplicate' ? 'Copy created. Check the selected instance before editing.' : 'Saved in Prism.');
+      }
+    });
+  };
+
+  function ready(data,action) {
+    if (!/^\/export\/[a-f0-9]{64}\.mrpack$/.test(data.url) || !/^GH2\.[a-f0-9]{128}$/i.test(data.syncCode)
+        || !Array.isArray(data.missing) || (action==='prepare' && !hash.test(data.revision))) {
+      throw Error('The pack details were incomplete. Refresh and try again.');
+    }
+    result = data;
+    $('download').href = data.url;
+    say('resultTitle',data.missing.length ? 'Pack needs extra files' : 'Friend pack ready');
+    say('resultStats','Minecraft '+data.version+' · '+data.loader+' · '+data.clientMods+' player mods · '+data.serverMods+' server mods');
+    const manual = data.missing.map(file=>String(file).split(/[\\/]/).pop());
+    $('missing').replaceChildren(...manual.map(name=>{
+      const li = document.createElement('li');
+      li.textContent = name;
+      return li;
+    }));
+    show('warning',!!manual.length);
+    const launch = action==='prepare' && hash.test(data.revision);
+    show('launch',launch);
+    show('started',false);
+    if (launch) $('online').href = '/harbor#play-now='+data.revision;
+    show('draft',false);
+    show('ready',true);
+    $('ready').scrollIntoView({block:'nearest'});
+  }
+  function build(action) {
+    run(async()=>{
+      if (!inspected) return;
+      clearResult();
+      show('draft',false);
+      show('job',true);
+      say('progress','Checking enabled mods…');
+      $('job').scrollIntoView({block:'nearest'});
+      try {
+        const {job} = await api({action,instance:current.id,revision:inspected.revision,sides:Object.fromEntries(overrides)});
+        if (!/^[a-f0-9]{32}$/.test(job)) throw Error('Couldn’t start the pack check.');
+        while (true) {
+          const data = await api({action:'status',job});
+          if (data.state==='ready') return ready(data,action);
+          if (data.state!=='preparing') throw Error(data.message || 'Check the mod files and try again.');
+          say('progress',data.message || 'Checking mod files…');
+          await new Promise(resolve=>setTimeout(resolve,1000));
+        }
+      } finally {
+        show('job',false);
+        if (!result) show('draft',true);
+      }
+    },'jobError');
+  }
+  $('export').onclick = () => build('export');
+  $('prepare').onclick = () => ask('prepare');
+  $('edit').onclick = clearResult;
+  $('copy').onclick = async () => {
+    const item = result;
+    if (!item || busy) return;
+    const lines = ['Let’s play Minecraft Java '+item.version+' with '+item.loader+'.',
+      'Paste this message into Game Harbor Pack Helper and select the attached .mrpack.',
+      item.syncCode];
+    if (item.missing.length) lines.push('If prompted, get the exact JARs from their authors and select them in Pack Helper.');
+    lines.push('Review the pack before importing into Prism. I’ll send the game address separately.');
+    const note = lines.join('\n');
+    try {
+      await navigator.clipboard.writeText(note);
+      if (result !== item) return;
+      show('manual',false);
+      say('copied','Copied. Remember to attach the .mrpack in your private message.');
+    } catch {
+      if (result !== item) return;
+      $('manual').value = note;
+      show('manual',true);
+      $('manual').select();
+      say('copied','Copy the selected message and attach the .mrpack.');
+    }
+  };
+  $('start').onclick = () => run(async()=>{
+    if (!result || !hash.test(result.revision)) return;
+    const started = await api({action:'start',revision:result.revision},'/api/packs');
+    if (started.status==='failed') throw Error(started.message || 'Check the dashboard for details.');
+    show('launch',false);
+    show('started',true);
+  },'jobError');
+  run(()=>reload());
+})();
+</script>
+</body>
+</html>

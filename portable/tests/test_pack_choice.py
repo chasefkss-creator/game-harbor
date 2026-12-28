@@ -1,0 +1,223 @@
+"""Offline owner flows with synthetic archives. No service, game or Prism is launched."""
+import hashlib
+import io
+import json
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import patch
+import zipfile
+
+import catalog
+import client_packs
+import harbor
+import minecraft_versions
+import pack_choice
+import profile_session
+import runtimes
+import share
+from access import OWNER
+
+PROJECT = "Pack0123"
+VERSION = "Ver12345"
+PREPARE = dict(action="prepare", project=PROJECT, version=VERSION)
+PREFIX = f"/data/{PROJECT}/versions/{VERSION}/"
+
+
+def archive(files):
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as z:
+        for name, value in files.items():
+            z.writestr(name, value)
+    return data.getvalue()
+
+
+def sha512(data):
+    return hashlib.sha512(data).hexdigest()
+
+
+class PackChoice(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.h = harbor.Harbor(self.root)
+        self.h.bind = "10.0.0.5"
+        self.enterContext(patch.object(catalog, "DOWNLOADS", self.root / "downloads"))
+        self.enterContext(patch.object(runtimes, "JOBS", {}))
+        self.enterContext(patch.multiple(harbor, EULA=self.root / "eula.txt", SYSTEMD_RUN=sys.executable))
+        self.enterContext(patch.object(harbor, "_check_port"))
+        self.enterContext(patch.object(harbor.shutil, "disk_usage")).return_value.free = 10 * 2**30
+        self.ready = self.enterContext(patch.object(profile_session, "ready"))
+        self.launch = self.enterContext(patch.object(self.h, "_launch"))
+        self.api = self.enterContext(patch.object(catalog, "_api", side_effect=self.metadata))
+        self.transfer = self.enterContext(patch.object(catalog, "_read", side_effect=self.fetch))
+        self.launcher = archive({"install.properties": b"fabric-loader-version=0.16.10\ngame-version=1.21.4",
+                                 "stub": b"fixture"})
+        pin = hashlib.sha256(b"stub\0" + hashlib.sha256(b"fixture").digest()).hexdigest()
+        self.enterContext(patch.object(runtimes, "INSTALLER", pin))
+        self.info = dict(id=PROJECT, title="Lighthouse", slug="lighthouse", project_type="modpack", status="approved")
+        self.mod = archive({"fabric.mod.json": json.dumps({"id":"example", "environment":"*"})})
+        self.index = dict(formatVersion=1, game="minecraft",
+                          dependencies={"minecraft":"1.21.4", "fabric-loader":"0.16.10"},
+                          files=[dict(path="mods/test.jar", fileSize=len(self.mod),
+                                      hashes=dict(sha512=sha512(self.mod)),
+                                      downloads=["https://cdn.modrinth.com" + PREFIX + "test.jar"])])
+        self.release = dict(id=VERSION, project_id=PROJECT, name="A release", version_number="1.0",
+                            status="listed", version_type="release", date_published="2026-10-01",
+                            game_versions=["1.21.5", "1.21.4"], loaders=["fabric"])
+        self.make_pack()
+
+    def make_pack(self):
+        self.pack = archive({"modrinth.index.json": json.dumps(self.index)})
+        self.release["files"] = [dict(primary=True, filename="pack.mrpack", size=len(self.pack),
+                                       hashes=dict(sha512=sha512(self.pack)),
+                                       url="https://cdn.modrinth.com" + PREFIX + "pack.mrpack")]
+
+    def metadata(self, path, **params):
+        return {"project/" + PROJECT: self.info, "version/" + VERSION: self.release}[path]
+
+    def fetch(self, host, path, limit, **kwargs):
+        if host == "meta.fabricmc.net" and path == "/v2/versions/loader/1.21.4/0.16.10/2.0.1/server/jar":
+            return self.launcher
+        self.assertEqual(host, "cdn.modrinth.com")
+        kwargs["sink"].write({PREFIX+"pack.mrpack": self.pack, PREFIX+"test.jar": self.mod}[path])
+        return b""
+
+    def finish(self, job):
+        for _ in range(300):
+            data = pack_choice.handle(self.h, dict(action="status", **job))
+            if data["state"] != "preparing":
+                return data
+            time.sleep(.01)
+        self.fail("Preparation did not finish.")
+
+    def prepare(self):
+        data = self.finish(pack_choice.handle(self.h, PREPARE))
+        self.assertEqual(data["state"], "ready", data)
+        return data
+
+    def test_search_only_relevant_candidates_and_no_downloads(self):
+        self.api.side_effect = None
+        hit = dict(project_id=PROJECT, title="Pack", author="Creator", description="Sample",
+                   project_type="modpack", downloads=14, categories=["fabric"], versions=["1.21.4", "1.16"])
+        self.api.return_value = dict(hits=[hit, dict(hit, server_side="unsupported"),
+                                           dict(hit, categories=["neoforge"]), dict(hit, versions=["1.16"])],
+                                     total_hits=4)
+        hits = pack_choice.handle(self.h, dict(action="search", query=""))["results"]
+        self.assertEqual([h["minecraft"] for h in hits], [["1.21.4"], ["1.21.4"]])
+        self.assertEqual(self.api.call_args.kwargs["index"], "downloads")
+        self.assertIn(["categories:fabric"], json.loads(self.api.call_args.kwargs["facets"]))
+        self.api.return_value = [self.release, dict(self.release, environment="client_only"),
+                                 dict(self.release, game_versions=["1.19"]), dict(self.release, loaders=["quilt"])]
+        releases = pack_choice.handle(self.h, dict(action="versions", project=PROJECT))["versions"]
+        self.assertEqual([r["version"] for r in releases], [VERSION, VERSION])
+        self.assertNotIn("path", releases[0])
+        self.transfer.assert_not_called()
+
+    def test_prepare_resolves_archive_and_launch_requires_explicit_confirmation(self):
+        ready = self.prepare()
+        self.assertEqual((ready["version"], ready["loader"]), ("1.21.4", "Fabric 0.16.10"))
+        self.assertEqual(ready["url"], f"https://modrinth.com/modpack/{PROJECT}/version/{VERSION}")
+        self.assertIn("omitted", ready["message"])
+        self.assertEqual(pack_choice.handle(self.h, None), {"profiles":[ready]})
+        self.launch.assert_not_called()
+        self.api.reset_mock()
+        self.transfer.reset_mock()
+        start = dict(action="start", revision=ready["revision"])
+        with self.assertRaisesRegex(ValueError, "EULA"):
+            pack_choice.handle(self.h, start)
+        harbor.EULA.write_text("eula=true\n")
+        with patch.object(profile_session, "ready", side_effect=ValueError("Missing Java")), \
+                self.assertRaisesRegex(ValueError, "Missing Java"):
+            pack_choice.handle(self.h, start)
+        self.launch.assert_not_called()
+        row = pack_choice.handle(self.h, start)
+        self.assertEqual((row["actor"], row["status"], row["world"], row["modpack"]),
+                         (OWNER, "starting", "new", "catalog"))
+        for field in ("version", "loader"):
+            self.assertEqual(row[field], ready[field])
+        self.assertEqual(row["mod_revision"], ready["revision"])
+        with self.assertRaises(ValueError):
+            pack_choice.handle(self.h, start)
+        self.launch.assert_called_once()
+        with self.h._db() as db:
+            self.h._prepare(self.h._get(db, row["id"]))
+        self.assertEqual((self.root / row["id"] / "server.jar").read_bytes(), self.launcher)
+        self.api.assert_not_called()
+        self.transfer.assert_not_called()
+
+    def test_busy_job_survives_a_refresh_in_its_own_root(self):
+        stop = threading.Event()
+        self.api.side_effect = lambda path: (stop.wait(2), self.metadata(path))[1]
+        job = pack_choice.handle(self.h, PREPARE)
+        try:
+            self.assertEqual(pack_choice.handle(self.h, None)["job"], job["job"])
+            other = harbor.Harbor(self.root / "second")
+            self.assertEqual(pack_choice.handle(other, None), {"profiles":[]})
+            with self.assertRaises(ValueError):
+                pack_choice.handle(other, dict(action="status", **job))
+        finally:
+            stop.set()
+        self.assertEqual(self.finish(job)["state"], "ready")
+        self.assertNotIn("job", pack_choice.handle(self.h, None))
+
+    def test_reject_singleplayer_and_wrong_release_before_downloading(self):
+        for obj, data in ((self.release, dict(loaders=["forge"])),
+                          (self.release, dict(id="Wrong123")), (self.release, dict(environment="singleplayer_only"))):
+            with patch.dict(obj, data):
+                self.assertEqual(self.finish(pack_choice.handle(self.h, PREPARE))["state"], "failed")
+        self.transfer.assert_not_called()
+        self.launch.assert_not_called()
+
+    def test_installed_client_pack_matches_26_without_copying_mods(self):
+        self.info["server_side"] = "unsupported"
+        self.release.update(environment="client_only", game_versions=["26.3"])
+        self.index["dependencies"] = {"minecraft":"26.3", "fabric-loader":"0.20.1"}
+        self.make_pack()
+        instance = dict(project=PROJECT,release=VERSION,version="26.3",loader="Fabric 0.20.1",id="f"*64)
+        command = dict(action="prepare_installed",id=instance["id"])
+        with patch.object(client_packs, "installed",return_value=[]), self.assertRaises(ValueError):
+            pack_choice.handle(self.h, command)
+        self.api.assert_not_called()
+        with patch.object(client_packs, "installed",return_value=[instance]):
+            self.assertEqual(pack_choice.handle(self.h,dict(action="installed"))["instances"],[instance])
+            with patch.dict(instance,version="26.4.1"):
+                self.assertEqual(self.finish(pack_choice.handle(self.h, command))["state"],"failed")
+            ready = self.finish(pack_choice.handle(self.h, command))
+        self.assertTrue(ready["clientOnly"])
+        self.assertEqual(ready["syncCode"], f"GH1.{PROJECT}.{VERSION}.26.3.0.20.1.{sha512(self.pack)}")
+        folder = self.root / "profiles" / ready["revision"]
+        self.assertEqual([p.name for p in folder.iterdir()],["profile.json"])
+        harbor.EULA.write_text("eula=true\n")
+        row = pack_choice.handle(self.h,dict(action="start",revision=ready["revision"]))
+        row.update(status="running",address="10.0.0.5:25576")
+        share.annotate(None, [row])
+        self.assertIn(ready["syncCode"],row["share"])
+        with patch.object(minecraft_versions, "install") as install, patch.object(minecraft_versions, "stage") as stage:
+            runtimes.stage(self.root,ready["revision"],self.root/"game")
+            install.assert_called_once_with(self.root, "26.3")
+            stage.assert_called_once_with(self.root, "26.3",self.root/"game")
+
+    def test_archive_version_and_loader_must_match(self):
+        for deps in ({"minecraft":"1.20.5"}, {"quilt-loader":"0.25.4"}, {"fabric-loader":"bad"}):
+            with patch.dict(self.index["dependencies"], deps), tempfile.TemporaryDirectory() as temp, \
+                    patch.object(catalog, "DOWNLOADS", Path(temp).resolve()):
+                self.make_pack()
+                self.assertEqual(self.finish(pack_choice.handle(self.h, PREPARE))["state"], "failed")
+        self.assertEqual(pack_choice.handle(self.h, None)["profiles"], [])
+        self.launch.assert_not_called()
+
+    def test_forged_fields_absent_revision_and_tampered_metadata(self):
+        for body in ([], {}, dict(action=[]), dict(action="add"), dict(PREPARE, command="other"),
+                     dict(action="search", query="", loader="forge"), dict(action="start", revision="0"*64),
+                     dict(action="start", revision="../test"), dict(action="start", revision="a"*64, owner=True)):
+            with self.assertRaises(ValueError):
+                pack_choice.handle(self.h, body)
+        self.api.assert_not_called()
+        revision = self.prepare()["revision"]
+        (self.root / "profiles" / revision / "profile.json").write_text("{}")
+        with self.assertRaises(ValueError):
+            pack_choice.handle(self.h, dict(action="start", revision=revision))
+        self.launch.assert_not_called()

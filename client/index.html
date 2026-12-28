@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Game Harbor · Match your modpack</title>
+<style>
+*{box-sizing:border-box}
+[hidden],p:empty{display:none}
+body{margin:auto;padding:5vh 18px;max-width:630px;min-height:100vh;background:radial-gradient(ellipse at top,#302355,transparent 70%),#0e1226;color:#fbfaff;font:16px/1.55 system-ui}
+header{font-size:1.3rem;display:flex;align-items:center;gap:10px;font-weight:bold}
+main{background:#191d37;padding:clamp(16px,4vw,30px);margin-top:24px;border-radius:20px;border:1px solid #51577b}
+h1,h2{margin:0;line-height:1.2;letter-spacing:-.03em;overflow-wrap:anywhere}
+p{color:#d9d9ec}
+#status,#versions{color:#8be5cb}
+#problem,#omissions{color:#ffc9b3}
+#omissions{white-space:pre-line;overflow-wrap:anywhere;border-left:3px solid #ffc9b3;padding-left:12px;font-size:.9rem}
+button,textarea,input{width:100%;font:inherit;border-radius:12px;padding:12px;border:1px solid #696d91}
+input{background:#101328;color:#ebe9ff;margin:8px 0 16px}
+input::file-selector-button{font:inherit;color:#f1eaff;background:#393759;border:1px solid #78749a;border-radius:6px;padding:6px 10px;margin-right:10px;cursor:pointer}
+#summary,#missing,#downloads,#problem,#eligible{white-space:pre-line;overflow-wrap:anywhere}
+#missing{color:#ffe2bb}
+textarea{resize:vertical;background:#101328;color:white;margin:8px 0}
+button{cursor:pointer;background:#cbb1ff;color:#1d103c;font-weight:bold}
+button:disabled{opacity:.56;cursor:default}
+a{color:#dac4ff}
+#links a{display:block;overflow-wrap:anywhere;padding:10px 12px;margin-bottom:8px;border:1px solid #62577e;border-radius:10px;background:#2b264d}
+#sources{margin-bottom:22px}
+details summary{color:#dac4ff;cursor:pointer}
+#downloads{max-height:210px;overflow:auto;padding:10px;background:#101328;border-radius:10px}
+</style>
+<header><svg width="35" height="35" viewBox="0 0 36 36" aria-hidden="true"><path fill="#b694ff" d="M1 24 19 1v23zM1 27h34l-5 6H7z"/><path fill="#865aff" d="M21 8v16h14zM19 1 11 24h8z"/></svg>Game Harbor</header>
+<main>
+<div id="check">
+<h1>Match your modpack</h1>
+<p>Paste the message from your host. For a custom pack, save the attached .mrpack file and select it here.</p>
+<label for="code">Game Harbor code or invite</label>
+<textarea rows="4" maxlength="8000" id="code" placeholder="Paste your invite here" spellcheck="false" autocomplete="off"></textarea>
+<div id="custom" hidden>
+<label for="archive">Choose the .mrpack from your host</label>
+<input id="archive" type="file" accept=".mrpack">
+</div>
+<button id="verify">Check my pack</button>
+<p>You'll need <a href="https://prismlauncher.org/download/" target="_blank" rel="noreferrer">Prism Launcher</a> to import it. Custom files stay on this PC. For published packs, Harbor uses the IDs in your invite to download the pack from Modrinth.</p>
+</div>
+<p id="status" role="status"></p>
+<p id="problem" role="alert"></p>
+<div id="extras" hidden>
+<h2>Find the remaining mods</h2>
+<p>These files aren’t included. Harbor needs the exact versions before you can import.</p>
+<p id="missing"></p>
+<div id="provider" hidden>
+<button id="getMods">Get files from CurseForge</button>
+<p id="eligible"></p>
+<p>Harbor will send the listed project and file numbers to CurseForge. You can also choose the files yourself below.</p>
+</div>
+<div id="sources" hidden>
+<strong>Source hints from your host</strong>
+<p>Check the project and version on CurseForge. Download the file there if you trust it.</p>
+<div id="links"></div>
+</div>
+<label for="jars">Choose one or more mod files</label>
+<input id="jars" type="file" accept=".jar" multiple>
+<button id="supply">Check selected files</button>
+<p>Harbor keeps a temporary copy of matching files for this import. It won’t run them.</p>
+</div>
+<div id="details" hidden>
+<h2 id="title"></h2>
+<p id="versions"></p>
+<p id="summary"></p>
+<details id="downloadList" hidden><summary>Review Modrinth files</summary><p id="downloads"></p></details>
+<p id="omissions"></p>
+<p>The files match the host’s code. Harbor creates a separate import copy. Mods run code when you play. Only import packs you trust.</p>
+<p><b>Choose a new instance in Prism.</b> Cancel if Prism offers to replace an existing one.</p>
+<button id="approve">Open a new import in Prism</button>
+<p>Prism handles the Modrinth downloads. This helper never opens your existing worlds.</p>
+</div>
+<a id="manual" hidden target="_blank" rel="noreferrer">View this release on Modrinth ↗</a>
+</main>
+<script>
+const el=id=>document.getElementById(id), token=location.hash.slice(1);
+history.replaceState(null,'','/');
+let approval='',upload='',busy=false;
+let eligible=[];
+const skippedDownloads=new Set();
+function choose(){
+ const custom=el('code').value.includes('GH2.');
+ el('custom').hidden=!custom;
+ el('verify').textContent=custom?'Check this file':'Download and check pack';
+}
+el('code').oninput=choose;
+function display(data){
+ approval=data.approval||'';
+ upload=data.upload||'';
+ el('details').hidden=!approval;
+ el('extras').hidden=!upload;
+ el('check').hidden=!!(approval||upload||data.message);
+ el('status').textContent=data.message||'';
+ el('problem').textContent=data.error||'';
+ el('manual').hidden=!data.url;
+ if(data.url)el('manual').href=data.url;
+ if(approval||upload){
+  el('code').value=el('archive').value='';
+  choose();
+ }
+ if(upload){
+  el('missing').textContent=data.missing;
+  eligible=Object.entries(data).filter(([key])=>key.startsWith('curse:'))
+   .sort((a,b)=>Number(skippedDownloads.has(a[1]))-Number(skippedDownloads.has(b[1]))).slice(0,10);
+  el('provider').hidden=!eligible.length;
+  el('getMods').textContent='Get '+eligible.length+(eligible.length===1?' file':' files')+' from CurseForge';
+  el('eligible').textContent=eligible.map(([key])=>'• '+key.slice(6)).join('\n');
+  el('links').replaceChildren();
+  for(const [key,value] of Object.entries(data)){
+   if(!key.startsWith('source:')||!/^https:\/\/www\.curseforge\.com\/minecraft\/mc-mods\/[a-z0-9-]{1,100}\/files\/[1-9]\d*$/.test(value))continue;
+   const a=document.createElement('a');
+   a.href=value;
+   a.rel='noopener noreferrer';
+   a.target='_blank';
+   a.textContent='View '+key.slice(7)+' on CurseForge ↗';
+   el('links').append(a);
+  }
+  el('sources').hidden=el('links').childElementCount===0;
+ }
+ if(approval){
+  el('title').textContent=data.title;
+  el('summary').textContent=data.summary;
+  el('downloadList').hidden=!data.downloads;
+  el('downloadList').open=false;
+  el('downloads').textContent=data.downloads||'';
+  el('omissions').textContent=data.omissions||'';
+  el('versions').textContent='Minecraft Java '+data.minecraft+' · Fabric '+data.fabric+' · '+(data.url?'Release ':'Custom ')+data.release;
+  el('approve').textContent=data.url?'Open a new import in Prism':'Import this pack and its listed mods in Prism';
+ }
+}
+async function post(path,body,headers={}){
+ const response=await fetch(path,{method:'POST',headers:{'Content-Type':path==='/pack'?'application/json':'application/octet-stream','X-Harbor':token,...headers},body});
+ if(!response.ok)throw Error();
+ const data=await response.json();
+ display(data);
+ return data;
+}
+async function perform(message,action){
+ if(busy)return;
+ busy=true;
+ document.querySelectorAll('button,input,textarea').forEach(e=>e.disabled=true);
+ el('problem').textContent='';
+ el('status').textContent=message;
+ try{await action()}
+ catch{
+  el('status').textContent='';
+  el('problem').textContent='The helper stopped or expired. Open it again on your PC.';
+ }finally{
+  document.querySelectorAll('button,input,textarea').forEach(e=>e.disabled=false);
+  busy=false;
+ }
+}
+el('verify').onclick=()=>{
+ skippedDownloads.clear();
+ const code=el('code').value;
+ if(!code.includes('GH2.'))return perform('Checking release and archive with Modrinth…',()=>post('/pack',JSON.stringify({action:'check',code})));
+ const match=/(?:^|[^A-Za-z0-9_])(GH2\.[0-9a-f]{128})(?:$|[^A-Za-z0-9_])/.exec(code);
+ if(!match||code.match(/GH[12]\./g)?.length!==1){el('problem').textContent='Paste one complete GH2 code.';return}
+ const file=el('archive').files[0];
+ if(!file||!file.name.toLowerCase().endsWith('.mrpack')||file.size>1048576){
+  el('problem').textContent='Select the Game Harbor .mrpack file from your host, up to 1 MiB.';return
+ }
+ perform('Checking your custom pack…',()=>post('/custom',file,{'X-Pack-Code':match[1]}));
+};
+el('getMods').onclick=()=>perform('Checking CurseForge…',async()=>{
+ const batch=eligible, failures=[];
+ for(const [index,[key,code]] of batch.entries()){
+  el('status').textContent='Checking CurseForge file '+(index+1)+' of '+batch.length+'…';
+  const data=await post('/pack',JSON.stringify({action:'curseforge',code,approval:upload}));
+  if(!upload)return;
+  if(data.error){
+   skippedDownloads.add(code);
+   failures.push(key.slice(6)+' — '+data.error);
+   display(data);
+  }
+ }
+ if(failures.length)el('problem').textContent=failures.join('\n');
+});
+el('supply').onclick=()=>{
+ const files=Array.from(el('jars').files);
+ if(!files.length||files.some(file=>!file.name.toLowerCase().endsWith('.jar')||file.size>268435456)){
+  el('problem').textContent='Choose .jar files up to 256 MiB each.';return
+ }
+ perform('Checking files…',async()=>{
+  const skipped=[];
+  for(const [index,file] of files.entries()){
+   el('status').textContent='Checking file '+(index+1)+' of '+files.length+'…';
+   const result=await post('/extra',file,{'X-File-Check':upload});
+   if(result.error&&upload)skipped.push(file.name+' — '+result.error);
+   if(!upload)break;
+  }
+  if(skipped.length)el('problem').textContent='Skipped files\n'+skipped.join('\n');
+  el('jars').value='';
+ });
+};
+el('approve').onclick=()=>perform('Opening Prism…',()=>post('/pack',JSON.stringify({action:'import',approval})));
+if(!token){el('check').hidden=true;el('problem').textContent='Open Game Harbor Pack Helper again to start.';}
+</script>
+</html>

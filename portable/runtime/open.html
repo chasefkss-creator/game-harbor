@@ -1,0 +1,10 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Open Game Harbor</title><style>body{background:#101427;color:white;font:18px/1.6 system-ui;padding:10vh 8vw;max-width:36em;margin:auto}h1{color:#cdb9ff}</style>
+<h1>Game Harbor</h1><p role="status">Opening your dashboard…</p>
+<script>
+const token=location.hash.slice(1);
+history.replaceState(null,'','/open');
+fetch('/api/open',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})})
+.then(r=>{if(!r.ok)throw Error();location.replace('/harbor')})
+.catch(()=>document.querySelector('p').textContent='This link expired. Press Enter in the Game Harbor terminal to open a new one.');
+</script></html>

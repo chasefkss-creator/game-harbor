@@ -1,0 +1,447 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Game Harbor</title>
+<style>
+:root {
+  color-scheme: dark;
+  font: 100%/1.5 Inter, system-ui, sans-serif;
+  background: #0c0f1e;
+  color: #f5f5ff;
+  --muted: #bcc0da;
+  --line: #333756;
+  --lilac: #c6abff;
+  --aqua: #89e7d7;
+  --rose: #ffb6c6;
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { margin: 0; min-height: 100vh; background: radial-gradient(ellipse at 30% 0%, #1d1b3e, transparent 52rem) }
+header { background: #101326; border-bottom: 1px solid #252844 }
+.bar, .brand, .eyebrow, .line, .row, .title, button, a { display: flex; align-items: center; gap: .6rem }
+.bar { max-width: 77rem; padding: 1rem 4%; margin: auto; justify-content: space-between; flex-wrap: wrap }
+.brand { font-size: 1.3rem; font-weight: 700; letter-spacing: -.045em }
+.brand svg { width: 2.1rem; height: 2.1rem }
+a, button { text-decoration: none; font: inherit; font-weight: 600; font-size: .94rem; justify-content: center }
+a { color: #ddd0ff; min-height: 2.1rem }
+a:hover { text-decoration: underline }
+svg { flex: none; width: 1.15rem; height: 1.15rem }
+main { width: min(92%, 54rem); margin: clamp(1.5rem,6vh,4rem) auto 0; padding-bottom: 3rem }
+main.guest { max-width: 30rem }
+section, dialog { background: #15192e; border: 1px solid var(--line); border-radius: 1.3rem; overflow: hidden }
+section + section { margin-top: 1.5rem }
+.pad { padding: clamp(1.25rem,4vw,2rem) }
+#hero { background: linear-gradient(120deg,#29234e,#1b2040 70%); border-color: #494574 }
+.intro { display: flex; align-items: center; position: relative; isolation: isolate }
+.art { position: absolute; z-index: -1; right: 0; width: 50%; height: 100%; mask-image: linear-gradient(to right,transparent,black 36%) }
+.welcome { width: 61% }
+.eyebrow { color: var(--aqua); font-size: .83rem; font-weight: 600; overflow-wrap: anywhere; margin-bottom: .7rem }
+.eyebrow span, .who { min-width: 0; overflow-wrap: anywhere }
+h1,h2,h3,p { margin: 0 }
+h1,h2 { line-height: 1.18; letter-spacing: -.035em }
+h1 { font-size: clamp(1.7rem,4vw,2.1rem) }
+h2 { font-size: 1.35rem }
+h3 { font-size: .87rem; color: #d2bfff; margin-top: 1.5rem }
+p, small { color: var(--muted) }
+p, #linkLabel { overflow-wrap: anywhere }
+p { margin-top: .65rem }
+.welcome p { color: #d4d5ee }
+small { font-size: .86rem; display: block; margin-top: .2rem }
+.guest .intro { flex-direction: column }
+.guest .art { position: static; width: 100%; height: auto; mask-image: none }
+.guest .welcome { width: 100% }
+#accept { margin-top: 1.35rem; width: 100% }
+#invite, #result { background: #15192e; border-top: 1px solid var(--line); padding-block: 1.4rem }
+#result { background: #162439 }
+label { display: block; font-size: .94rem; font-weight: 600; margin-bottom: .55rem }
+.line { gap: .75rem }
+input, button { border-radius: .72rem; min-height: 2.85rem; border: 1px solid #4a5076; padding: .65rem 1rem }
+input { flex: 1; min-width: 0; width: 100%; font: inherit; background: #0e1224; color: inherit }
+input::placeholder { color: #a7accc }
+button { background: #232744; color: #e6dfff; cursor: pointer; overflow-wrap: anywhere }
+button:hover { background: #31375e }
+button:disabled { cursor: wait; opacity: .7 }
+.primary { background: var(--lilac); color: #171430; border-color: transparent }
+.primary:hover { background: #d8c6ff }
+:focus-visible { outline: 3px solid var(--aqua); outline-offset: 3px }
+.tip, #copyStatus, #loadStatus, .error { font-size: .91rem; margin-top: .7rem }
+#copyStatus, #result label { color: var(--aqua) }
+.error { color: var(--rose) }
+p:empty { display: none }
+.title, .row { justify-content: space-between; gap: 1rem }
+#refresh { font-size: .86rem; padding: .45rem .75rem; border-color: transparent; background: transparent; color: #d2bfff }
+#refresh:hover { background: #232744 }
+ul { list-style: none; margin: 0; padding: 0 }
+.row { border-top: 1px solid var(--line); padding-block: 1rem }
+.row:last-child { padding-bottom: 0 }
+h3 + ul { margin-top: .6rem }
+.who { flex: 1 }
+.who bdi { font-weight: 600 }
+.badge { width: 2.6rem; height: 2.6rem; border-radius: 50%; display: grid; place-items: center; color: var(--aqua); background: #1d3b49 }
+#away .badge { background: #38295a; color: #d9c3ff }
+.danger { color: var(--rose); background: #322337; border-color: #644059 }
+.danger:hover { background: #492d43 }
+dialog { color: inherit; width: min(26rem,92%); max-height: 90vh; overflow: auto; overflow-wrap: anywhere }
+dialog::backdrop { background: #050716bf }
+dialog .line { justify-content: flex-end; margin-top: 1.35rem; flex-wrap: wrap }
+@media (max-width: 44rem) {
+  .intro { flex-direction: column }
+  .art { position: static; width: 100%; height: clamp(8.5rem,35vw,12.5rem); mask-image: none }
+  .welcome { width: 100% }
+  .guest .art { height: auto }
+}
+@media (max-width: 32rem) {
+  .bar { padding-block: .8rem }
+  .brand { font-size: 1.1rem }
+  .brand svg { width: 1.65rem; height: 1.65rem }
+  .line { flex-direction: column; align-items: stretch }
+  .badge { display: none }
+  .row, .title { gap: .65rem }
+  .row button, #refresh { padding-inline: .6rem; font-size: .85rem }
+  .row button { max-width: 45% }
+  #refresh svg { display: none }
+  h2 { font-size: 1.16rem }
+}
+</style>
+</head>
+<body>
+<header><div class="bar">
+  <div class="brand">
+    <svg viewBox="0 0 36 36" aria-hidden="true"><path fill="#b997ff" d="M1 24 19 1v23z"/><path fill="#855bff" d="M21 8 36 24H21zM1 27h35l-6 6H7z"/><path fill="#966dff" d="M10 24 19 1v23z"/></svg>
+    Game Harbor
+  </div>
+  <a id="back" href="/harbor" hidden>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
+    Back to Harbor
+  </a>
+</div></header>
+<main class="guest">
+  <section id="hero" aria-labelledby="heading">
+    <div class="intro">
+      <svg class="art" aria-hidden="true" viewBox="0 0 460 212" preserveAspectRatio="xMidYMid slice">
+        <defs>
+          <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#171d42"/><stop offset=".45" stop-color="#514c89"/><stop offset=".72" stop-color="#e38f98"/></linearGradient>
+          <linearGradient id="sea" x2="0" y2="1"><stop stop-color="#596fa1"/><stop offset="1" stop-color="#171e46"/></linearGradient>
+          <radialGradient id="haze"><stop stop-color="#ffdca9" stop-opacity=".8"/><stop offset="1" stop-color="#f8b1a9" stop-opacity="0"/></radialGradient>
+          <linearGradient id="beam"><stop stop-color="#ffdfaa" stop-opacity="0"/><stop offset="1" stop-color="#ffe8bb" stop-opacity=".7"/></linearGradient>
+          <path id="pine" d="m0 0 7 17h-3l7 12H6l8 14H2v6h-4v-6h-12l8-14h-5l7-12h-3z"/>
+          <path id="spark" d="m0-5 1 4 4 1-4 1-1 4-1-4-4-1 4-1z"/>
+        </defs>
+        <path fill="url(#sky)" d="M0 0h460v152H0z"/>
+        <circle cx="228" cy="60" r="84" fill="url(#haze)"/>
+        <circle cx="228" cy="60" r="22" fill="#ffe8bf"/>
+        <g fill="#fff3dd">
+          <use href="#spark" x="113" y="48"/><use href="#spark" x="323" y="31"/><use href="#spark" x="411" y="50"/>
+          <path d="M81 14h2v2h-2zM164 26h2v2h-2zM265 15h2v2h-2zM294 54h2v2h-2zM372 24h2v2h-2zM143 72h2v2h-2zM431 16h2v2h-2z"/>
+        </g>
+        <path fill="#706092" d="m0 93 70 13 60-23 79 29 40-17 32 15 63-29 116 21v44H0z"/>
+        <path fill="#414375" d="m0 80 116 33 56-10 59 27 72-23 61 8 96-29v60H0z"/>
+        <path fill="#2a315f" d="m0 112 52-9 64 25 25-4 50 16 57-4 99-21 113 13v20H0z"/>
+        <path fill="url(#sea)" d="M0 144h460v68H0z"/>
+        <path stroke="#ffc6aa" stroke-width="2.5" stroke-linecap="round" opacity=".83" d="M188 148h82m-68 5h57m-64 6h36m9 0h17m-43 6h39m-47 6h23m-9 7h18m-13 7h8"/>
+        <path stroke="#95cdd8" opacity=".6" stroke-width="1.5" d="M50 162h34m-7 17h27m70-2h20m-18 18h18m60-13h31m-55 13h17M30 188h43m204-35h14"/>
+        <path fill="#1a2047" d="m274 156 26-21 38-4 22-18 62-6 38-17v122H243l22-18 42-7 22-21z"/>
+        <g fill="#1a2047"><use href="#pine" x="320" y="90"/><use href="#pine" x="338" y="78"/><use href="#pine" x="398" y="72"/></g>
+        <path fill="url(#beam)" d="m363 66-204 4v55l204-54z"/>
+        <circle cx="366" cy="68" r="39" fill="url(#haze)"/>
+        <path fill="#fae1cd" d="m356 79-8 55 32-1-6-54z"/>
+        <path fill="#eb767a" d="m354 96 21-10 2 14-25 12zm-4 29 28-13 2 14-18 8h-14z"/>
+        <path fill="#4a3556" d="M359 123h7v12h-7zM353 75h25v6h-25zM352 62l13-11 13 11zM364 45h2v9h-2z"/>
+        <path fill="#fff1ad" d="M357 63h16v11h-16z"/>
+        <path fill="#271e46" opacity=".32" d="M367 62h6v14l7 57h-13z"/>
+        <g fill="#0f1532">
+          <path d="m237 212 62-24 12-26 37-7 18-19 41-13 53-36v125z"/>
+          <use href="#pine" transform="translate(392 91) scale(1.2)"/><use href="#pine" transform="translate(421 61) scale(1.85)"/><use href="#pine" transform="translate(451 33) scale(2.15)"/>
+          <path d="m109 167 30-49v49zm34-35 20 35h-20zm-38 39h62l-10 7h-42z"/>
+        </g>
+      </svg>
+      <div class="welcome pad">
+        <div class="eyebrow">
+          <svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/></svg>
+          <span>Hosted by <bdi>__PC_NAME__</bdi></span>
+        </div>
+        <h1 id="heading">Game Harbor</h1>
+        <p id="intro"></p>
+        <button class="primary" id="accept" type="button" hidden>Accept invite</button>
+        <p class="error" role="alert" id="joinError"></p>
+        <noscript>Turn on JavaScript in this browser to use Game Harbor.</noscript>
+      </div>
+    </div>
+    <form id="invite" class="pad" hidden>
+      <label for="name">Friend’s name</label>
+      <div class="line">
+        <input id="name" name="name" placeholder="e.g. Jamie" required autocomplete="off" aria-describedby="inviteError">
+        <button type="submit" class="primary">Create invite link</button>
+      </div>
+      <p id="inviteError" role="alert" class="error"></p>
+    </form>
+    <div class="pad" id="result" hidden>
+      <label for="link" id="linkLabel"></label>
+      <div class="line">
+        <input type="text" id="link" readonly spellcheck="false" autocomplete="off" aria-describedby="copyTip">
+        <button class="primary" type="button" id="copy">
+          <svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2"/></svg>
+          Copy link
+        </button>
+      </div>
+      <p class="tip" id="copyTip">Send this link privately. It works once and expires in 15 minutes.</p>
+      <p id="copyStatus" role="status"></p>
+    </div>
+  </section>
+  <section id="access" class="pad" aria-labelledby="accessTitle" hidden>
+    <div class="title">
+      <h2 id="accessTitle">Guest access</h2>
+      <button type="button" id="refresh">
+        <svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11a9 9 0 1 0-2 7M21 4v7h-7"/></svg>
+        Refresh
+      </button>
+    </div>
+    <p id="loadStatus" role="status"></p>
+    <p id="accessError" class="error" role="alert"></p>
+    <ul id="active" aria-label="Current guests"></ul>
+    <h3 hidden id="past">Past guests</h3>
+    <ul id="away" aria-labelledby="past"></ul>
+  </section>
+</main>
+<dialog class="pad" id="confirm" aria-labelledby="question" aria-describedby="consequence">
+  <h2 id="question"></h2>
+  <p id="consequence">They’ll need a new invite to come back. Their worlds will stay saved.</p>
+  <p role="alert" class="error" id="revokeError"></p>
+  <div class="line">
+    <button type="button" id="cancel" autofocus>Cancel</button>
+    <button type="button" id="revoke" class="danger">Revoke access</button>
+  </div>
+</dialog>
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const path = location.pathname;
+  let token = path === '/join' ? location.hash.slice(1) : '';
+  if (location.hash) history.replaceState(null, '', path);
+
+  function describe(title, message) {
+    document.title = title + ' · Game Harbor';
+    $('heading').textContent = title;
+    $('intro').textContent = message;
+  }
+
+  async function request(url, body) {
+    const options = { cache: 'no-store' };
+    if (body) {
+      options.method = 'POST';
+      options.headers = { 'Content-Type': 'application/json' };
+      options.body = JSON.stringify(body);
+    }
+    let response;
+    try {
+      response = await fetch(url, options);
+    } catch {
+      throw new Error('Can’t reach Game Harbor. Check your home network and try again.');
+    }
+    const data = response.status === 204 ? {} : await response.json().catch(() => null);
+    if (!response.ok || !data || data.error) {
+      throw new Error(data?.error || 'Game Harbor couldn’t finish that. Please try again.');
+    }
+    return data;
+  }
+
+  if (path !== '/invite') {
+    if (/^[A-Za-z0-9_-]{43}$/.test(token)) {
+      describe('Join Game Harbor', 'Connect to the same home network as the host. Accepting gives this browser guest access.');
+      const accept = $('accept');
+      accept.hidden = false;
+      accept.onclick = async () => {
+        accept.disabled = true;
+        accept.textContent = 'Joining…';
+        $('joinError').textContent = '';
+        try {
+          const data = await request('/api/pair', {token});
+          if (data.owner !== false) throw new Error('Couldn’t confirm guest access.');
+          token = '';
+          location.replace('/harbor');
+        } catch (error) {
+          $('joinError').textContent = error.message + ' If the link has expired or was used, ask the host for a new invite.';
+          accept.disabled = false;
+          accept.textContent = 'Try again';
+        }
+      };
+    } else if (['127.0.0.1','localhost','[::1]'].includes(location.hostname)) {
+      describe('Reopen Game Harbor', 'Open Game Harbor from the launcher on this computer to get back in.');
+    } else {
+      describe('You’ll need an invite', 'Ask the host for a new invite link. Open it on this device while you’re on the same home network.');
+    }
+    return;
+  }
+
+  document.querySelector('main').classList.remove('guest');
+  describe('Invite a friend', 'Your friend can open the link in a browser on their phone or computer while connected to your home network.');
+  for (const id of ['back','invite','access']) $(id).hidden = false;
+  const name = $('name');
+  const link = $('link');
+  const modal = $('confirm');
+  let loading = false;
+  let saving = false;
+  let selected;
+  let expiryTimer;
+
+  function updateButtons() {
+    $('refresh').disabled = loading || saving;
+    $('invite').querySelector('button').disabled = saving;
+    for (const button of document.querySelectorAll('.row button')) button.disabled = loading || saving;
+  }
+
+  function showInvite(actor, url) {
+    clearTimeout(expiryTimer);
+    $('linkLabel').textContent = 'Private invite for ' + actor;
+    link.value = url;
+    $('copyStatus').textContent = '';
+    $('result').hidden = false;
+    link.focus();
+    link.select();
+    expiryTimer = setTimeout(() => {
+      link.value = '';
+      $('result').hidden = true;
+      $('inviteError').textContent = 'The 15-minute window for this link has ended. Create a new link if needed.';
+    }, 15 * 60 * 1000);
+  }
+
+  async function invite(details, actor, errorBox) {
+    if (saving) return;
+    saving = true;
+    updateButtons();
+    $('inviteError').textContent = '';
+    $('accessError').textContent = '';
+    try {
+      const data = await request('/api/invite', {...details, local: true});
+      if (!data.link) throw new Error('No link was returned. Create another invite.');
+      if (details.name && name.value.trim() === actor) name.value = '';
+      showInvite(actor, data.link);
+      refresh();
+    } catch (error) {
+      errorBox.textContent = error.message;
+    } finally {
+      saving = false;
+      updateButtons();
+    }
+  }
+
+  $('invite').onsubmit = event => {
+    event.preventDefault();
+    const actor = name.value.trim();
+    if (!actor || [...actor].length > 35 || /[\x00-\x1f\x7f-\x9f]/.test(actor) || /^host$/i.test(actor)) {
+      $('inviteError').textContent = 'Enter a name with 1 to 35 printable characters. “Host” is reserved.';
+      name.focus();
+      return;
+    }
+    invite({name: actor}, actor, $('inviteError'));
+  };
+  link.onclick = () => link.select();
+  $('copy').onclick = async () => {
+    const url = link.value;
+    if (!url) return;
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(url);
+      copied = true;
+    } catch {
+      if (link.value !== url) return;
+      link.focus();
+      link.select();
+      link.setSelectionRange(0, url.length);
+      try { copied = document.execCommand('copy'); } catch {}
+    }
+    if (link.value === url) {
+      $('copyStatus').textContent = copied
+        ? 'Link copied. Share it only with your friend.'
+        : 'Use Copy on the selected link, or press Ctrl+C (⌘C on Mac).';
+    }
+  };
+
+  function guestRow(person, past) {
+    const row = document.createElement('li');
+    row.className = 'row';
+    const badge = document.createElement('span');
+    badge.className = 'badge';
+    badge.setAttribute('aria-hidden', 'true');
+    badge.textContent = Array.from(person.actor)[0];
+    const who = document.createElement('div');
+    who.className = 'who';
+    const actor = document.createElement('bdi');
+    actor.textContent = person.actor;
+    const note = document.createElement('small');
+    note.textContent = past
+      ? (person.revoked ? 'Access revoked' : 'Access expired')
+      : 'Access until ' + new Date(person.expires * 1000).toLocaleString(undefined, {dateStyle:'medium', timeStyle:'short'});
+    who.append(actor, note);
+    const action = document.createElement('button');
+    action.type = 'button';
+    action.textContent = past ? 'Invite again' : 'Revoke access';
+    action.setAttribute('aria-label', action.textContent + ' · ' + person.actor);
+    if (past) {
+      action.onclick = () => invite({id:person.id}, person.actor, $('accessError'));
+    } else {
+      action.className = 'danger';
+      action.onclick = () => {
+        selected = person;
+        $('question').textContent = 'Revoke access for ' + person.actor + '?';
+        $('revokeError').textContent = '';
+        modal.showModal();
+      };
+    }
+    row.append(badge, who, action);
+    return row;
+  }
+
+  async function refresh() {
+    if (loading) return;
+    loading = true;
+    updateButtons();
+    $('loadStatus').textContent = 'Checking guest access…';
+    $('accessError').textContent = '';
+    try {
+      const data = await request('/api/access');
+      const active = data.devices.filter(device => device.scope === 'guest');
+      $('active').replaceChildren(...active.map(person => guestRow(person, false)));
+      $('away').replaceChildren(...data.away.map(person => guestRow(person, true)));
+      $('past').hidden = data.away.length === 0;
+      $('loadStatus').textContent = active.length ? '' : 'No guests have access yet.';
+    } catch (error) {
+      $('loadStatus').textContent = '';
+      $('accessError').textContent = error.message + ' Refresh to check guest access.';
+    } finally {
+      loading = false;
+      updateButtons();
+    }
+  }
+  $('refresh').onclick = refresh;
+  $('cancel').onclick = () => modal.close();
+  modal.oncancel = event => { if (saving) event.preventDefault(); };
+  $('revoke').onclick = async () => {
+    if (saving || !selected) return;
+    saving = true;
+    updateButtons();
+    $('revoke').disabled = $('cancel').disabled = true;
+    $('revokeError').textContent = '';
+    try {
+      await request('/api/revoke', {id:selected.id});
+      modal.close();
+      selected = null;
+      await refresh();
+    } catch (error) {
+      $('revokeError').textContent = error.message;
+    } finally {
+      saving = false;
+      updateButtons();
+      $('revoke').disabled = $('cancel').disabled = false;
+      if (!modal.open) $('refresh').focus();
+    }
+  };
+  refresh();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mod sources · Game Harbor</title>
+<style>
+:root{color-scheme:dark;font:16px/1.5 system-ui,sans-serif;background:#101327;color:#f7f5ff}
+body{margin:auto;padding:0 18px 50px;max-width:740px}
+header,nav,.line{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{padding:24px 0;font-weight:700}a{color:#dccbff;text-underline-offset:3px}
+section{padding:22px 24px;background:#1c2039;border:1px solid #424661;border-radius:16px;margin:16px 0}
+h1,h2{margin:0;letter-spacing:-.035em;line-height:1.2}h1{font-size:2rem;margin-top:22px}h2{font-size:1.25rem}
+p{color:#c9cce5;margin:10px 0 0}strong,#feedback{color:#9bf5d2}
+button,input{font:inherit;border:1px solid #585b81;border-radius:10px;padding:10px 14px;background:#12162e;color:inherit}
+input{display:block;margin:6px 0 10px;width:100%;box-sizing:border-box}button{cursor:pointer;font-weight:650}
+button:disabled{opacity:.55;cursor:wait}button[type=submit]{background:#c6adff;color:#251444}
+form{margin-top:18px}#error{color:#ffcbac}:focus-visible{outline:3px solid #9bf5d2}
+@media(max-width:460px){section{padding:17px}header{font-size:.92rem}}
+</style>
+<header><a href="/harbor">◢ Game Harbor</a><nav><a href="/workshop">My mods</a> <a href="/harbor">Dashboard</a></nav></header>
+<main>
+<h1>Mod sources</h1>
+<p>Choose a source when you add a mod. These settings apply to this PC.</p>
+<section><div class="line"><h2>Modrinth</h2><strong>Ready</strong></div><p>Find Minecraft Java mods and modpacks for your version without signing in.</p></section>
+<section><div class="line"><h2>CurseForge</h2><strong id="state">Checking…</strong></div>
+<p>You can always browse the official site and choose a file from Downloads. With an approved key, Harbor can search and download files when authors allow it.</p>
+<p><a href="https://support.curseforge.com/support/solutions/articles/9000208346" target="_blank" rel="noopener noreferrer">Apply for developer access ↗</a></p>
+<form id="settings" hidden autocomplete="off">
+<label for="key">CurseForge developer key</label><input id="key" type="password" maxlength="512" autocomplete="off" spellcheck="false" required>
+<div class="line"><button type="submit" id="save">Save on this PC</button><button type="button" id="remove" hidden>Remove key</button></div>
+<p>Stored as plain text in a file private to your Linux account. The host and Pack Helper on this PC can use it. Reopen Pack Helper after changes. Your invites, exports and friends’ apps never receive it.</p>
+</form>
+<p id="feedback" role="status"></p><p id="error" role="alert"></p></section>
+<section><div class="line"><h2>Steam Workshop</h2><strong>Ready</strong></div>
+<p>In Project Zomboid server setup, paste a public Workshop item or collection. Review the Mod IDs and map folders before you add them. No API key needed.</p></section>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+let busy=false;
+async function settings(body){
+ if(busy)return;
+ busy=el('save').disabled=el('remove').disabled=true;
+ el('error').textContent=el('feedback').textContent='';
+ try{
+  const response=await fetch('/api/integrations',{mode:'same-origin',redirect:'error',cache:'no-store',...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
+  const result=await response.json();
+  if(!response.ok)throw Error(result.error||'Open the owner dashboard again.');
+  const status=result.curseforge;
+  el('state').textContent=({off:'Browser mode',saved:'Key saved',environment:'Configured at launch',unavailable:'Check file permissions'})[status]||'Unavailable';
+  el('settings').hidden=status==='environment';
+  el('remove').hidden=status!=='saved'&&status!=='unavailable';
+  el('save').textContent=status==='saved'?'Replace saved key':'Save on this PC';
+  el('feedback').textContent=body?(status==='saved'?'Saved. Search CurseForge in My mods to try it.':'Key removed. You can still choose files from Downloads.'):'';
+ }catch(e){el('error').textContent=e.message}
+ finally{busy=el('save').disabled=el('remove').disabled=false}
+}
+el('settings').onsubmit=event=>{
+ event.preventDefault();
+ if(!el('remove').hidden&&!confirm('Replace the saved key for this Linux account?'))return;
+ const key=el('key').value;
+ el('key').value='';
+ settings({action:'save',key,confirm:true});
+};
+el('remove').onclick=()=>{if(confirm('Remove the saved key for this Linux account?'))settings({action:'remove',confirm:true})};
+settings();
+</script>
+</html>

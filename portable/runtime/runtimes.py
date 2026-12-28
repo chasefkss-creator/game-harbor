@@ -1,0 +1,382 @@
+"""Prepare a private, content-addressed Fabric profile for owner review.
+
+No extraction of pack overrides, execution, EULA changes or access to live
+servers. Only Harbor's approved-session path calls stage() to make a copy.
+"""
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import tempfile
+import threading
+import time
+from urllib.parse import unquote
+import zipfile
+
+if __package__:
+    from . import catalog, prism, server_options
+else:
+    import catalog
+    import prism
+    import server_options
+
+MC = re.compile(r"(?:1\.20\.[56]|1\.21(?:\.[1-9][0-9]?)?|26\.[1-9][0-9]?(?:\.[1-9][0-9]?)?)")
+LOADER = re.compile(r"0\.[0-9]{1,3}\.[0-9]{1,3}")
+REVISION = re.compile("[a-f0-9]{64}")
+CDN_JAR = re.compile(r"https://cdn[.]modrinth[.]com(/data/[a-zA-Z0-9]{8}/versions/[a-zA-Z0-9]{8}/[^/?#\\\s]+[.]jar)")
+MAX_MODS = 500
+MAX_JAR = 256 * 1024**2
+MAX_TOTAL = 1536 * 1024**2
+JOBS = {}
+LOCK = threading.Lock()
+
+# Fabric's server endpoint injects install.properties. Pin all other members
+# to Maven net.fabricmc:fabric-installer:2.0.1:server, archive SHA-256
+# 3f7b2e123f870cb909cc948df338f8e5d2afb3865f335949d0b52444aa17716d.
+INSTALLER = "bf3803b5b9c3d2b9ce9858d30702d758bcb8d6d57b0eed0290e0dbe447491a77"
+
+
+def _launcher(game, loader):
+    if not MC.fullmatch(game) or not LOADER.fullmatch(loader):
+        raise ValueError("Unsupported Fabric server version.")
+    try:
+        raw = catalog._read("meta.fabricmc.net",
+                            f"/v2/versions/loader/{game}/{loader}/2.0.1/server/jar", 1024**2)
+    except ValueError:
+        raise ValueError("Fabric could not supply this server launcher. Try another version.") from None
+    expected = f"fabric-loader-version={loader}\ngame-version={game}".encode()
+    digest = hashlib.sha256()
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        names = archive.namelist()
+        if (len(names) != len(set(names)) or sum(z.file_size for z in archive.infolist()) > 4*1024**2
+                or archive.read("install.properties") != expected):
+            raise ValueError("The Fabric launcher version could not be verified.")
+        for name in sorted(names):
+            if name != "install.properties":
+                digest.update(name.encode() + b"\0" + hashlib.sha256(archive.read(name)).digest())
+    if digest.hexdigest() != INSTALLER:
+        raise ValueError("The Fabric launcher failed the installer integrity check.")
+    return raw
+
+
+def _plan(meta):
+    index = meta["index"]
+    deps = index["dependencies"]
+    game, loader = deps.get("minecraft"), deps.get("fabric-loader")
+    if (not isinstance(game, str) or not MC.fullmatch(game) or game not in meta["minecraft"]
+            or not isinstance(loader, str) or not LOADER.fullmatch(loader) or "fabric" not in meta["loaders"]
+            or any(k in deps for k in ("forge","neoforge","quilt-loader"))):
+        raise ValueError("Choose a Fabric modpack for Minecraft 1.20.5–1.21.x or 26.x.")
+    if meta.get("clientOnly") is True:
+        return game, loader, {}
+    if meta.get("environment") in ("client_only", "singleplayer_only", "client_only_server_optional"):
+        raise ValueError("This version is for clients. Choose a pack that supports dedicated servers.")
+    mods, total = {}, 0
+    for entry in index["files"]:
+        # Without an env field Modrinth files are required on both sides.
+        side = entry["env"].get("server") if "env" in entry else "required"
+        if side != "required" or not re.fullmatch(r"mods/[^/\\:]+[.]jar", entry["path"]):
+            continue
+        url = next((m[1] for u in entry["downloads"] if (m := CDN_JAR.fullmatch(u))), None)
+        if not url or not url.isascii() or any(c in unquote(url.split("/")[-1]) for c in "/\\%\x00"):
+            raise ValueError("A required server mod lacks a direct Modrinth CDN download.")
+        size, digest = entry["fileSize"], entry["hashes"]["sha512"].lower()
+        if (type(size) is not int or not 0 < size <= MAX_JAR or not re.fullmatch("[0-9a-f]{128}", digest)
+                or digest in mods):
+            raise ValueError("A required mod is duplicated, oversized or missing its SHA-512 checksum.")
+        total += size
+        mods[digest] = (url, size)
+        if total > MAX_TOTAL or len(mods) > MAX_MODS:
+            raise ValueError("The server exceeds the limit of 500 mods or 1.5 GiB.")
+    if not mods:
+        raise ValueError("This pack has no required server mod JARs on Modrinth.")
+    return game, loader, mods
+
+
+def _download(folder, digest, url, size):
+    # Never use filenames from a modpack as filesystem paths.
+    path = folder / (digest + ".jar")
+    with path.open("x+b") as f:
+        catalog._read(catalog.CDN, url, size, sink=f, timeout=15)
+        f.seek(0)
+        if os.fstat(f.fileno()).st_size != size or hashlib.file_digest(f, "sha512").hexdigest() != digest:
+            raise ValueError("A required server mod failed download verification.")
+        with zipfile.ZipFile(f) as jar:
+            if "fabric.mod.json" not in jar.namelist() or jar.getinfo("fabric.mod.json").file_size > 1024**2:
+                raise ValueError("A required JAR does not have a supported Fabric mod descriptor.")
+            mod = json.loads(jar.read("fabric.mod.json").decode("utf-8-sig"), strict=False)
+    if mod.get("environment") == "client":
+        path.unlink()
+        return False
+    return True
+
+
+def _component_ok(folder, name, digest, size):
+    with os.fdopen(os.open(name, prism.READ_FLAGS, dir_fd=folder), "rb") as source:
+        info = os.fstat(source.fileno())
+        return (prism._regular(info) and info.st_size == size
+                and hashlib.file_digest(source, "sha512").hexdigest() == digest)
+
+
+def _intact(target, encoded, manifest, launcher_size):
+    """Compare against today's verified download, never the cached file list."""
+    try:
+        with prism._directory(target) as folder:
+            if prism._read(folder, "profile.json", 128 * 1024)[0] != encoded:
+                return False
+            if manifest.get("clientOnly"):
+                return True
+            if not _component_ok(folder, "server.jar", manifest["launcher"], launcher_size):
+                return False
+            with prism._directory(target / "mods") as mods:
+                return all(_component_ok(mods, digest + ".jar", digest, size)
+                           for digest, size in manifest["files"].items())
+    except (OSError, ValueError):
+        return False
+
+
+def _publish(root, folder, encoded, manifest, launcher_size):
+    """Replace only the selected cache entry. Running worlds own separate copies."""
+    revision = hashlib.sha256(encoded).hexdigest()
+    profiles = root / "profiles"
+    with prism._directory(profiles) as parent:
+        def move(src, dst):
+            os.rename(src, dst, src_dir_fd=parent, dst_dir_fd=parent)
+
+        try:
+            os.stat(revision, dir_fd=parent, follow_symlinks=False)
+        except FileNotFoundError:
+            move(folder.name, revision)
+            return profile(root, revision)
+        if _intact(profiles / revision, encoded, manifest, launcher_size):
+            return profile(root, revision)
+
+        # Move the old entry itself, including a broken link, without following it.
+        # Keep it outside TemporaryDirectory so even a failed rollback preserves
+        # the original. Hidden names never appear in the prepared-profile list.
+        old = ".damaged-" + revision + "-" + secrets.token_hex(8)
+        move(revision, old)
+        installed = False
+        try:
+            move(folder.name, revision)
+            installed = True
+            return profile(root, revision)
+        except Exception:
+            if installed:
+                move(revision, folder.name)
+            move(old, revision)
+            raise
+
+
+def _prepare(root, project, version, update, expected=None):
+    _, meta = catalog.verified_pack(project, version, match_client=True)
+    game, loader, mods = _plan(meta)
+    if expected and (game, "Fabric " + loader) != expected:
+        raise ValueError("The published pack differs from the installed Minecraft or Fabric version. Pick a release manually.")
+    client_only = meta.get("clientOnly") is True
+    title = (meta["title"] + " · " + meta["number"])[:180]
+    update(title=title, version=game, loader="Fabric " + loader,
+           message="Matching Minecraft…" if client_only else "Verifying the Fabric launcher…")
+    profiles = root / "profiles"
+    with prism._directory(profiles, create=True):
+        pass
+    if shutil.disk_usage(profiles).free < sum(size for _, size in mods.values()) + 512*1024**2:
+        raise ValueError("Free more space on the PC before preparing this pack.")
+    launcher = b"" if client_only else _launcher(game, loader)
+    with tempfile.TemporaryDirectory(dir=profiles, prefix=".prepare-") as tmp:
+        folder = Path(tmp)
+        if not client_only:
+            (folder / "server.jar").write_bytes(launcher)
+            (folder / "mods").mkdir(mode=0o700)
+        files = {}
+        deadline = time.monotonic() + 900
+        for i, (digest, (path, size)) in enumerate(mods.items(), 1):
+            if time.monotonic() > deadline:
+                raise ValueError("Preparation timed out. Check the connection and try again.")
+            update(message=f"Verifying required server mods · {i} of {len(mods)}")
+            if _download(folder / "mods", digest, path, size):
+                files[digest] = size
+        if not files and not client_only:
+            raise ValueError("The pack contains only client mods. Choose a dedicated server pack.")
+        manifest = dict(title=title, version=game, loader="Fabric " + loader, files=files,
+                        project=project, release=version, pack=meta["sha512"],
+                        launcher="" if client_only else hashlib.sha512(launcher).hexdigest())
+        if client_only:
+            manifest["clientOnly"] = True
+        encoded = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+        (folder / "profile.json").write_bytes(encoded)
+        return _publish(root, folder, encoded, manifest, len(launcher))
+
+
+def _load(root, revision):
+    if not isinstance(revision, str) or not REVISION.fullmatch(revision):
+        raise ValueError("Choose a prepared server profile.")
+    directory = root / "profiles" / revision
+    try:
+        with prism._directory(directory) as folder:
+            raw, _ = prism._read(folder, "profile.json", 128*1024)
+        if hashlib.sha256(raw).hexdigest() != revision:
+            raise ValueError()
+        meta = json.loads(raw)
+        files = meta["files"]
+        if meta.get("clientOnly") is True:
+            if files != {} or meta["launcher"] != "":
+                raise ValueError()
+        elif ("clientOnly" in meta or not re.fullmatch("[a-f0-9]{128}", meta["launcher"])
+              or not 0 < len(files) <= MAX_MODS):
+            raise ValueError()
+        if (not MC.fullmatch(meta["version"]) or not re.fullmatch("Fabric " + LOADER.pattern, meta["loader"])
+                or any(not re.fullmatch("[a-f0-9]{128}", key) or type(n) is not int or not 0 < n <= MAX_JAR
+                       for key, n in files.items()) or sum(files.values()) > MAX_TOTAL):
+            raise ValueError()
+        return directory, meta
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        raise ValueError("The server profile is unavailable or changed. Prepare the pack again.") from None
+
+
+def sync_code(meta):
+    """Pin the original public pack for a separate Prism import on each PC."""
+    if not isinstance(meta.get("pack"), str) or not re.fullmatch("[0-9a-f]{128}", meta["pack"]):
+        raise ValueError("The pack receipt is missing. Prepare this release again.")
+    if "custom" in meta:
+        if not isinstance(meta["custom"], str) or not REVISION.fullmatch(meta["custom"]):
+            raise ValueError("Choose a valid custom pack.")
+        return "GH2." + meta["pack"]
+    project, release = (catalog._id(meta.get(k)) for k in ("project", "release"))
+    return ".".join(("GH1", project, release, meta["version"], meta["loader"].removeprefix("Fabric "), meta["pack"]))
+
+
+def profile(root, revision):
+    _, meta = _load(root, revision)
+    count = len(meta["files"])
+    if "custom" in meta:
+        return dict(state="ready", title=meta["title"], version=meta["version"], loader=meta["loader"],
+                    revision=revision, clientOnly=not count, custom=True,
+                    message=f"{count} server mods. Send the attached pack file and code together. "
+                            "The file only contains mod references. Local settings and worlds stay private.")
+    if meta.get("clientOnly"):
+        return dict(state="ready", title=meta["title"], version=meta["version"], loader=meta["loader"],
+                    revision=revision, clientOnly=True,
+                    message=f"Client pack. Players use {meta['loader']}. The server runs plain Minecraft "
+                            f"{meta['version']} with no client mods. You can also join with plain Minecraft.")
+    return dict(state="ready", title=meta["title"], version=meta["version"], loader=meta["loader"],
+                revision=revision, message=f"{count} required server mod{'s' if count!=1 else ''} verified. "
+                "Client and optional mods, overrides, scripts and custom configs are omitted. "
+                "Packs that depend on them may not work. Review before starting.")
+
+
+def _copy(source, dest, name, expected, size):
+    with os.fdopen(os.open(name, prism.READ_FLAGS, dir_fd=source), "rb") as origin:
+        info = os.fstat(origin.fileno())
+        if not prism._regular(info) or info.st_size != size:
+            raise ValueError("A downloaded server component changed.")
+        flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        temporary = "." + secrets.token_hex(12) + ".part"
+        fd = os.open(temporary, flags, 0o600, dir_fd=dest)
+        try:
+            with os.fdopen(fd, "w+b") as target:
+                remaining = size
+                while remaining:
+                    chunk = origin.read(min(remaining, 128*1024))
+                    if not chunk:
+                        raise ValueError("A server download was truncated.")
+                    target.write(chunk)
+                    remaining -= len(chunk)
+                target.seek(0)
+                if hashlib.file_digest(target, "sha512").hexdigest() != expected:
+                    raise ValueError("A staged server component failed verification.")
+            os.link(temporary, name, src_dir_fd=dest, dst_dir_fd=dest, follow_symlinks=False)
+        finally:
+            os.unlink(temporary, dir_fd=dest)
+
+
+def stage(root, revision, directory):
+    """Populate a fresh session directory with only verified bytes. Never launch."""
+    source, meta = _load(root, revision)
+    if meta.get("clientOnly"):
+        if __package__:
+            from . import minecraft_versions
+        else:
+            import minecraft_versions
+        minecraft_versions.install(root, meta["version"])
+        minecraft_versions.stage(root, meta["version"], directory)
+        return
+    try:
+        with prism._directory(directory) as dest, prism._directory(source) as src:
+            os.mkdir("mods", mode=0o700, dir_fd=dest)
+            with prism._directory(source/"mods") as mods, prism._directory(directory/"mods") as out:
+                for digest, size in meta["files"].items():
+                    _copy(mods, out, digest+".jar", digest, size)
+            size = os.stat("server.jar", dir_fd=src, follow_symlinks=False).st_size
+            if size > 1024**2:
+                raise ValueError("The server launcher changed.")
+            _copy(src, dest, "server.jar", meta["launcher"], size)
+    except OSError:
+        raise ValueError("Server profile files are missing or changed. Prepare the pack again.") from None
+
+
+def _worker(root, job, project, version, expected=None):
+    def update(**data):
+        with LOCK:
+            JOBS[job][1].update(data)
+    try:
+        update(**_prepare(root, project, version, update, expected))
+    except ValueError as exc:
+        update(state="failed", message=str(exc) if type(exc) is ValueError else "The pack metadata is invalid.")
+    except Exception:
+        update(state="failed", message="Could not verify the Fabric files. Check the pack and available disk space.")
+
+
+def handle(h, body):
+    root = h.root
+    if body is None:
+        profiles = []
+        try:
+            with prism._directory(root / "profiles") as folder:
+                names = sorted(os.listdir(folder))
+        except FileNotFoundError:
+            names = []
+        except OSError:
+            raise ValueError("Check the server profiles directory.") from None
+        for name in names:
+            if REVISION.fullmatch(name):
+                try:
+                    profiles.append(profile(root, name))
+                except ValueError:
+                    continue
+        return dict(profiles=sorted(profiles, key=lambda p:p["title"].casefold()))
+    if not isinstance(body, dict):
+        raise ValueError("Choose a server operation.")
+    action = body.get("action")
+    if action == "prepare":
+        project, version = catalog._id(body.get("project")), catalog._id(body.get("version"))
+        job = secrets.token_hex(16)
+        with LOCK:
+            if any(state["state"] == "preparing" for _, state in JOBS.values()):
+                raise ValueError("A pack is already being prepared. Check its progress first.")
+            while len(JOBS) >= 60:
+                JOBS.pop(next(iter(JOBS)))
+            JOBS[job] = (root, dict(state="preparing", revision="", title="Modrinth pack",
+                                   version="", loader="", message="Verifying the Modrinth pack…"))
+        threading.Thread(target=_worker, args=(root,job,project,version,body.get("expected")), daemon=True).start()
+        return dict(job=job)
+    if action == "status":
+        job = body.get("job")
+        with LOCK:
+            if not isinstance(job,str) or job not in JOBS or JOBS[job][0] != root:
+                raise ValueError("This job is no longer available. Refresh the prepared profiles.")
+            return JOBS[job][1].copy()
+    if action == "request":
+        rev, world, hours = body.get("revision"), body.get("world"), body.get("hours")
+        if world not in ("new","creative","flat"):
+            raise ValueError("Choose a new world.")
+        settings = server_options.submitted(body)
+        profile(root,rev)
+        from access import OWNER
+        return h.create(OWNER, dict(game="minecraft",modpack="catalog",mod_revision=rev,
+                                      world=world,hours=hours,**settings))
+    raise ValueError("Choose a server operation.")

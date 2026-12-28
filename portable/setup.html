@@ -1,0 +1,587 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Set up Game Harbor</title>
+<style>
+:root {
+  color-scheme: dark;
+  --page: #0d1020;
+  --panel: #161a30;
+  --line: #383d5c;
+  --soft: #c0c6e0;
+  --accent: #c5acff;
+  --mint: #86e3c6;
+  font: 16px/1.5 Inter, system-ui, sans-serif;
+  color: #f8f7ff;
+  background: var(--page);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: radial-gradient(ellipse 78% 60% at 50% 4%, #211f40, transparent);
+}
+header, main { width: min(900px, 92%); margin-inline: auto; }
+header, .brand, .actions, button, .progress, .progress li, .choice, .field, .aside {
+  display: flex;
+  align-items: center;
+}
+header { min-height: 84px; justify-content: space-between; gap: 10px; }
+.brand { font-size: 1.29rem; font-weight: 700; letter-spacing: -.04em; gap: .65rem; }
+.brand span { padding-left: .7rem; border-left: 1px solid #545676; font-size: .94rem;
+  font-weight: 500; letter-spacing: normal; color: var(--soft); }
+#preview { font-size: .85rem; font-weight: 650; color: #ffe0ab; text-align: right; }
+main {
+  border: 1px solid #414569;
+  border-radius: 22px;
+  background: var(--panel);
+  overflow: hidden;
+  box-shadow: 0 22px 70px #06071965;
+}
+body::after { content: ""; display: block; height: 3rem; }
+.hero {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 194px;
+  padding: 26px 38px;
+  background: #222449;
+}
+.art {
+  position: absolute;
+  right: 0; bottom: 0;
+  height: 100%;
+  max-height: 194px;
+  width: auto;
+  z-index: -1;
+  mask-image: linear-gradient(90deg, transparent 10%, black 42%);
+}
+.eyebrow { margin: 0 0 6px; color: #d9c7ff; font-size: .78rem; font-weight: 750;
+  letter-spacing: .11em; text-transform: uppercase; }
+h1, h2, p, dl { margin: 0; }
+h1 { font-size: clamp(1.8rem, 4vw, 2.2rem); letter-spacing: -.043em; line-height: 1.2; }
+h1:focus { outline: none; }
+#intro { max-width: 46%; margin-top: 10px; color: #e3e2fb; }
+.progress {
+  margin: 0; padding: 18px 38px;
+  background: #191d36;
+  color: var(--soft);
+  list-style: none;
+  border-block: 1px solid var(--line);
+  font-size: .92rem;
+  font-weight: 620;
+}
+.progress li { gap: 9px; }
+.progress li + li { flex: 1; }
+.progress li + li::before { content: ""; flex: 1; height: 1px; margin: 0 14px 0 23px; background: #505579; }
+.progress span {
+  width: 29px; height: 29px;
+  display: grid; place-items: center;
+  border-radius: 50%; font-size: .86rem;
+  border: 1px solid #62698c;
+}
+.progress [aria-current] { color: #e2d6ff; }
+.progress [aria-current] span { background: var(--accent); color: #201835; border-color: transparent; }
+.progress .done span { color: var(--mint); background: #18303c; border-color: transparent; }
+form { padding: 28px 38px 26px; }
+h2, label[for=name] { display: block; font-size: 1.2rem; font-weight: 660; letter-spacing: -.025em; }
+.help, .hint, .aside, small, dt, details { color: var(--soft); }
+.help { margin-top: 5px; }
+.hint, small, details, .aside { font-size: .89rem; }
+.hint { margin-top: 8px; }
+.field { margin-top: 16px; position: relative; max-width: 32rem; }
+.field svg { position: absolute; left: 16px; color: #c0b2e9; }
+input, button { font: inherit; }
+#name {
+  background: var(--page); color: inherit;
+  width: 100%; padding: 13px 14px 13px 50px;
+  border: 1px solid #707799; border-radius: 11px;
+  font-weight: 560;
+}
+#name::placeholder { color: #a0a8c5; }
+#name[aria-invalid] { border-color: #ff97a2; }
+.actions { justify-content: space-between; gap: 14px; border-top: 1px solid var(--line); padding-top: 22px; margin-top: 30px; }
+button {
+  justify-content: center;
+  gap: 10px;
+  border: 1px solid #555b80; border-radius: 11px;
+  background: #222844; color: inherit;
+  min-height: 48px; padding: 10px 20px; font-weight: 650; cursor: pointer;
+}
+button:hover { background: #32385d; }
+button.primary { background: var(--accent); color: #1a1333; border-color: transparent; margin-left: auto; }
+button.primary:hover { background: #d5c3ff; }
+button:disabled { cursor: default; opacity: .63; }
+:focus-visible { outline: 3px solid #97e9ff; outline-offset: 4px; }
+svg.icon { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+  width: 1.3em; height: 1.3em; flex: none; }
+.aside { gap: 8px; }
+.aside svg { color: var(--mint); }
+#choices { display: grid; gap: 10px; margin-top: 16px; }
+.choice {
+  padding: 13px 17px; gap: 14px; background: #191e36;
+  border: 1px solid #555c80; border-radius: 12px; cursor: pointer;
+}
+.choice:hover { border-color: #a797da; }
+.choice:has(:checked) { border-color: #ba99ff; background: #262344; }
+.choice input { width: 21px; height: 21px; flex: none; margin: 0; accent-color: var(--accent); }
+.choice span { min-width: 0; overflow-wrap: anywhere; }
+.choice small { display: block; }
+.choice b, dd, code, li, #error, details p { overflow-wrap: anywhere; }
+.network-tools { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-top: 10px; }
+summary, #refresh { cursor: pointer; color: #d6c5ff; font-weight: 600; padding: 10px 0; }
+#refresh { min-height: 44px; background: transparent; border: none; font-size: .9rem; flex: none; }
+summary:hover, #refresh:hover { text-decoration: underline; }
+details p { margin-bottom: 8px; }
+#checks b { color: #f4f4ff; }
+dl { margin: 16px 0; }
+dl div { display: grid; grid-template-columns: 30% 1fr; gap: 10px; border-top: 1px solid var(--line); padding: 9px 0; }
+dd { margin: 0; font-weight: 600; min-width: 0; }
+#error, #existing, #empty {
+  padding: 12px 15px; border-radius: 9px; margin-top: 14px;
+  background: #33273a; color: #ffd5ca;
+}
+#existing { background: #292649; color: #e1d2ff; margin: 0 0 16px; }
+#error:empty { display: none; }
+#finished ol { margin: 14px 0 20px; padding-left: 24px; }
+#finished li { padding: 4px 0 4px 7px; }
+#finished li::marker { color: var(--accent); font-weight: bold; }
+code { user-select: all; color: #eadfff; }
+@media (max-width: 900px) {
+  .art { height: auto; width: 62%; mask-image: linear-gradient(90deg,transparent 24%, black 48%), linear-gradient(0deg,black 77%,transparent); mask-composite: intersect; }
+  .hero, .progress, form { padding-inline: 26px; }
+  h1, #intro { max-width: 54%; }
+}
+@media (max-height: 810px) and (min-width: 651px) {
+  header { min-height: 66px; }
+  .hero { min-height: 166px; padding-block: 16px; }
+  .art { max-width: 56%; height: auto; max-height: 166px; }
+  .progress { padding-block: 12px; }
+  form { padding-block: 19px; }
+  .actions { margin-top: 15px; padding-top: 15px; }
+  .choice { padding-block: 10px; }
+  body::after { height: 1rem; }
+}
+@media (max-width: 650px) {
+  header { min-height: 66px; }
+  .brand { font-size: 1.1rem; gap: 7px; }
+  .brand span { display: none; }
+  #preview { max-width: 42%; font-size: .78rem; }
+  .hero, .progress, form { padding-inline: 19px; }
+  .hero { padding-top: 18px; padding-bottom: 24vw; }
+  .art { width: 83%; mask-image: linear-gradient(90deg,transparent, black 32%), linear-gradient(0deg,black 65%,transparent); }
+  h1, #intro { max-width: none; }
+  #intro { margin-top: 6px; font-size: .94rem; }
+  .progress { padding-block: 12px; gap: 5px; font-size: .82rem; }
+  .progress li { gap: 5px; }
+  .progress li + li::before { margin: 0; }
+  .progress span { width: 23px; height: 23px; font-size: .74rem; }
+  form { padding-block: 21px; }
+  #name { font-size: 1rem; }
+  .actions { flex-wrap: wrap; margin-top: 20px; padding-top: 18px; gap: 10px; }
+  .actions button { flex-grow: 1; padding-inline: 12px; }
+  .aside { width: 100%; justify-content: center; }
+  dl div { display: block; }
+  .network-tools { flex-wrap: wrap; }
+}
+@media (max-width: 420px) {
+  .progress { padding-inline: 10px; }
+  .progress li { flex-direction: column; flex: 1; text-align: center; }
+  .progress li + li::before { display: none; }
+  .progress li:nth-child(2) { flex: 1.65; }
+  .actions button { font-size: .94rem; padding-inline: 10px; gap: 6px; }
+}
+#guide { display: inline-block; margin-top: 12px; color: #dbcaff; font-weight: 600; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg width="35" height="35" viewBox="0 0 36 36" aria-hidden="true">
+      <path fill="#b694ff" d="M1 24 19 1v23zM1 27h34l-5 6H7z"/>
+      <path fill="#865aff" d="M21 8v16h14zM19 1 11 24h8z"/>
+    </svg>
+    Game Harbor <span>Setup</span>
+  </div>
+  <p hidden id="preview">Preview mode · Nothing will be installed</p>
+</header>
+<main>
+  <div class="hero">
+    <svg class="art" viewBox="0 0 550 200" aria-hidden="true">
+      <defs>
+        <linearGradient id="sky" x2="0" y2="1">
+          <stop stop-color="#222449"/><stop offset=".42" stop-color="#4d487e"/>
+          <stop offset=".73" stop-color="#eea2a5"/><stop offset="1" stop-color="#ffc59e"/>
+        </linearGradient>
+        <linearGradient id="sea" x2="0" y2="1">
+          <stop stop-color="#67659e"/><stop offset="1" stop-color="#202744"/>
+        </linearGradient>
+        <radialGradient id="halo">
+          <stop stop-color="#fff9cb" stop-opacity=".82"/><stop offset="1" stop-color="#f2a9aa" stop-opacity="0"/>
+        </radialGradient>
+        <linearGradient id="beam">
+          <stop stop-color="#fff1c9" stop-opacity="0"/><stop offset="1" stop-color="#fff1c9" stop-opacity=".6"/>
+        </linearGradient>
+        <path id="pine" d="M-2 0v-7h-12l8-13h-5l8-15h-4l7-18 8 18H4l7 15H7l7 13H2v7z"/>
+        <path id="star" d="M0-5 1-1 5 0 1 1 0 5-1 1-5 0-1-1z"/>
+      </defs>
+      <path fill="url(#sky)" d="M0 0h550v151H0z"/>
+      <g fill="#fff7de">
+        <use href="#star" x="208" y="43"/><use href="#star" x="398" y="23"/><use href="#star" x="508" y="48"/>
+        <circle cx="274" cy="21" r="1"/><circle cx="421" cy="40" r="1"/>
+        <circle cx="484" cy="19" r="1.1"/><circle cx="157" cy="24" r="1.1"/>
+        <circle cx="303" cy="47" r="1.3"/><circle cx="532" cy="27" r="1.1"/>
+        <circle cx="355" cy="14" r="1.2"/><circle cx="246" cy="63" r=".9"/>
+      </g>
+      <circle cx="343" cy="68" r="81" fill="url(#halo)"/>
+      <circle cx="343" cy="68" r="23" fill="#ffe9bc"/>
+      <path d="M174 77h68l13-6h40l10 5h45l-20 4H223zM354 90h46l8-4h23l15 6h-80z" fill="#ffe1d3" opacity=".3"/>
+      <path fill="#72618d" d="M0 128 149 89l55 19 57-23 53 28 47-10 32 13 90-37 67 22v50H0z"/>
+      <path fill="#494779" d="M0 126 159 84l62 30 50-13 59 28 64-18 19 8 89-29 48 25v36H0z"/>
+      <path fill="#333862" d="M0 93 129 114l72-3 112 34h51l81-32 38 4 67-10v44H0z"/>
+      <path fill="url(#sea)" d="M0 141h550v59H0z"/>
+      <g fill="none" stroke-linecap="round" stroke-width="2">
+        <path stroke="#ffa8a7" d="M316 145h62m-52 5h32m-43 5h33m-21 6h38m-19 6h13m-36 7h22m-6 8h10"/>
+        <path stroke="#ffdda9" d="M331 145h21m-11 10h14m-21 12h6"/>
+        <path stroke="#8985ba" d="M190 158h27m49-12h19m-84 33h54m24-12h21m-50 20h24m99-29h29m-114 19h16"/>
+      </g>
+      <path d="M226 166h59l-10 7h-39zM229 163l30-48v48zM263 163v-39l20 39z" fill="#171d3b"/>
+      <path d="M260 115v48h-7z" fill="#a49dd2"/>
+      <path d="M458 51 206 35v81l252-60z" fill="url(#beam)"/>
+      <circle cx="461" cy="53" r="41" fill="url(#halo)"/>
+      <g fill="#1c2241">
+        <use href="#pine" x="428" y="133"/><use href="#pine" transform="translate(401 139) scale(.72)"/>
+        <use href="#pine" transform="translate(503 131) scale(1.29)"/><use href="#pine" transform="translate(530 126) scale(1.59)"/>
+        <path d="M353 164 385 144l32-6 15-13 54-7 64-6v88H353z"/>
+      </g>
+      <path fill="#ffe4cb" d="M452 63h19l9 73h-38z"/>
+      <path fill="#ef7976" d="m448 91 25-13 2 14-29 14zm-4 29 33-16 2 15-37 16z"/>
+      <path fill="#4d395b" opacity=".42" d="M463 63h8l9 73h-14z"/>
+      <path fill="#29253f" d="M447 60h29v6h-29zM451 47h21v13h-21zM448 47l13-11 14 11zm12-16h2v8h-2zm-5 91h8v14h-8z"/>
+      <path fill="#ffecb3" d="M452 48h8v12h-8zm11 0h7v12h-7z"/>
+      <g fill="#10172e">
+        <use href="#pine" transform="translate(489 147) scale(.77)"/>
+        <use href="#pine" transform="translate(518 154) scale(1.08)"/>
+        <use href="#pine" transform="translate(547 160) scale(1.6)"/>
+        <path d="M291 200 380 176l23-19 25-5 13-16 34-6 30 4 45-9v75z"/>
+      </g>
+    </svg>
+    <p class="eyebrow" id="step">Game Harbor setup</p>
+    <h1 id="title" tabindex="-1">Checking this PC…</h1>
+    <p id="intro"></p>
+  </div>
+  <ol class="progress" aria-label="Setup progress" hidden>
+    <li><span aria-hidden="true">1</span>Your PC</li>
+    <li><span aria-hidden="true">2</span>Home network</li>
+    <li><span aria-hidden="true">3</span>Review</li>
+  </ol>
+  <form novalidate autocomplete="off">
+    <noscript>Enable JavaScript in this browser and reopen setup.</noscript>
+    <section id="computer" hidden>
+      <p id="existing" hidden>Game Harbor is already installed for this account.</p>
+      <label for="name">What should friends call this PC?</label>
+      <p class="help" id="explain">This is the name friends see in Game Harbor. Your login and computer name stay the same.</p>
+      <div class="field">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/>
+        </svg>
+        <input id="name" placeholder="Living Room PC" spellcheck="false" required aria-describedby="explain format error">
+      </div>
+      <p class="hint" id="format">Use 1–32 letters (A–Z), numbers, spaces, underscores or dashes. Start with a letter or number.</p>
+    </section>
+    <section id="network" hidden>
+      <h2 id="pick">Which connection do you trust?</h2>
+      <p class="help" id="trust">Choose your home Wi-Fi or Ethernet. Avoid public Wi-Fi and shared networks you don’t control.</p>
+      <div id="choices" role="radiogroup" aria-labelledby="pick" aria-describedby="trust"></div>
+      <p id="empty" hidden>No private connection found. Connect to your home Wi-Fi or plug in an Ethernet cable, then select Refresh.</p>
+      <div class="network-tools">
+        <details>
+          <summary>Connection details</summary>
+          <div id="subnets"></div>
+          <div id="checks"></div>
+        </details>
+        <button id="refresh" type="button">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/>
+          </svg>
+          Refresh
+        </button>
+      </div>
+    </section>
+    <section id="review" hidden>
+      <h2>Installation summary</h2>
+      <dl>
+        <div><dt>PC name</dt><dd id="chosenName"></dd></div>
+        <div><dt>Home network</dt><dd id="chosenNetwork"></dd></div>
+        <div><dt>Install folder</dt><dd id="folder"></dd></div>
+      </dl>
+      <p class="help">Setup leaves your router and firewall alone. It won’t turn on internet sharing or start Game Harbor automatically.</p>
+    </section>
+    <section id="finished" hidden>
+      <h2>Invite your first friend</h2>
+      <ol>
+        <li id="openApp">Open <strong>Game Harbor</strong> from your applications menu.</li>
+        <li id="openLauncher" hidden>Run the installed launcher at <code id="launcher"></code>.</li>
+        <li>Choose <strong>Invite a friend</strong>.</li>
+        <li>Send the private invite directly to your friend. They can open it in a browser on the same home network, including on Windows or a phone.</li>
+      </ol>
+      <details id="fallback">
+        <summary>Can’t find Game Harbor in the menu?</summary>
+        <p>Run the launcher at <code id="alternate"></code>.</p>
+      </details>
+      <a id="guide" href="/help" target="_blank" rel="noopener noreferrer">Help friends connect to a game ↗</a>
+      <p class="hint" id="close">You can close this setup tab.</p>
+    </section>
+    <div id="error" role="alert"></div>
+    <p id="status" role="status"></p>
+    <div class="actions" hidden>
+      <div id="privacy" class="aside">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 8 3v7q0 6-8 10-8-4-8-10V5zM8 11l3 3 5-5"/></svg>
+        Only for your account
+      </div>
+      <button id="back" type="button" hidden>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m10 5-7 7 7 7M3 12h17"/></svg>
+        Back
+      </button>
+      <button id="next" type="submit" class="primary">
+        <span>Next</span>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5 7 7-7 7M21 12H4"/></svg>
+      </button>
+      <button id="install" type="submit" class="primary" hidden>Install Game Harbor</button>
+    </div>
+  </form>
+</main>
+<script>
+(() => {
+  'use strict';
+  const preview = location.protocol === 'file:';
+  const token = location.hash.slice(1);
+  if (token) history.replaceState(null, '', location.pathname + location.search);
+  const $ = selector => document.querySelector(selector);
+  const steps = ['computer', 'network', 'review', 'finished'];
+  const copy = [
+    ['Welcome to Game Harbor', 'Host game servers on this Linux PC and invite friends to play on your home network.'],
+    ['Choose a home network', 'Friends will join from a browser on the same network.'],
+    ['Ready to install?', 'Game Harbor installs for your account only. You don’t need administrator access.'],
+    ['Game Harbor is installed', 'Open Game Harbor when you’re ready to host a game.']
+  ];
+  let step = -1;
+  let busy = false;
+  let configuration;
+  const selected = () => configuration?.networks.find(n => n.id === $('#choices input:checked')?.value);
+  const valid = name => /^[A-Za-z0-9][A-Za-z0-9 _-]{0,31}$/.test(name);
+
+  async function request(payload) {
+    if (preview) {
+      if (payload.action === 'install') {
+        return {installed: true, shortcut: true, launcher: '~/.local/bin/game-harbor'};
+      }
+      return {
+        name: 'Living Room PC', installed: false, location: '~/.local/share/game-harbor',
+        networks: [
+          {id: 'wired', label: 'Ethernet', address: '192.168.1.20', subnet: '192.168.1.0/24', recommended: true},
+          {id: 'wireless', label: 'Wi-Fi', address: '192.168.2.12', subnet: '192.168.2.0/24', recommended: false}
+        ],
+        checks: [{label: 'Host system', ok: true, detail: 'Linux with systemd'}]
+      };
+    }
+
+    if (!token || location.protocol !== 'http:' || location.hostname !== '127.0.0.1') {
+      throw new Error('Open the setup launcher again to start a new session.');
+    }
+    let response;
+    try {
+      response = await fetch('/api/setup', {
+        method: 'POST', headers: {'Content-Type': 'application/json', 'X-Harbor-Setup': token},
+        body: JSON.stringify(payload), redirect: 'error', mode: 'same-origin', credentials: 'omit'
+      });
+    } catch {
+      throw new Error('Lost contact with setup. If you closed the launcher, open it again.');
+    }
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !result) throw new Error(result?.error || 'Setup could not finish this step. Try again.');
+    return result;
+  }
+
+  function controls() {
+    $('.actions').hidden = step === 3 || (step < 0 && (busy || !token));
+    $('#privacy').hidden = step !== 0;
+    $('#back').hidden = step < 1;
+    $('#back').disabled = $('#refresh').disabled = $('#install').disabled = busy;
+    $('#next').hidden = step >= 2;
+    $('#next').type = step >= 2 ? 'button' : 'submit';
+    $('#next').disabled = busy || (step === 1 && !selected());
+    $('#next span').textContent = step < 0 ? 'Try again' : step === 1 ? 'Review' : 'Next';
+    $('#install').hidden = step !== 2;
+    $('#install').type = step === 2 ? 'submit' : 'button';
+    $('#install').textContent = busy ? 'Working…' : preview ? 'Preview installation' :
+      configuration?.installed ? 'Update Game Harbor' : 'Install Game Harbor';
+  }
+
+  function show(index) {
+    step = index;
+    $('#error').textContent = $('#status').textContent = '';
+    steps.forEach((id, i) => { $('#' + id).hidden = i !== step; });
+    const updating = configuration.installed;
+    const [title, intro] = copy[step];
+    const heading = step === 2 && updating ? 'Ready to update?' :
+      step === 3 && preview ? 'Preview complete' :
+      step === 3 && updating ? 'Game Harbor is updated' : title;
+
+    $('#title').textContent = heading;
+    document.title = heading + ' · Game Harbor setup';
+    $('#intro').textContent = step === 3 && preview ? 'Nothing was installed. Here’s what to do after a real installation.' : intro;
+    $('#step').textContent = step === 3 ? 'Setup complete' : 'Step ' + (step + 1) + ' of 3';
+    $('.progress').hidden = step === 3;
+    document.querySelectorAll('.progress li').forEach((item, i) => {
+      item.classList.toggle('done', i < step);
+      item.firstElementChild.textContent = i < step ? '✓' : String(i + 1);
+      if (i === step) item.setAttribute('aria-current', 'step');
+      else item.removeAttribute('aria-current');
+    });
+
+    if (step === 2) {
+      const network = selected();
+      $('#chosenName').textContent = $('#name').value.trim();
+      $('#chosenNetwork').textContent = network.label + ' · ' + network.address;
+      $('#folder').textContent = configuration.location;
+    }
+    controls();
+    $('#title').focus({preventScroll: true});
+    window.scrollTo(0, 0);
+  }
+
+  function describe(parent, label, text) {
+    const line = document.createElement('p');
+    const bold = document.createElement('b');
+    bold.textContent = label;
+    line.append(bold, ' · ' + text);
+    parent.append(line);
+  }
+
+  function renderNetworks(previous) {
+    const {networks, checks} = configuration;
+    $('#empty').hidden = networks.length > 0;
+    $('#choices').replaceChildren();
+    $('#subnets').replaceChildren();
+    $('#checks').replaceChildren();
+    for (const network of networks) {
+      const label = document.createElement('label');
+      label.className = 'choice';
+      const radio = document.createElement('input');
+      radio.type = 'radio';
+      radio.name = 'network';
+      radio.value = network.id;
+      radio.checked = networks.length === 1 || network.id === previous;
+      const text = document.createElement('span');
+      const title = document.createElement('b');
+      title.textContent = network.label;
+      const info = document.createElement('small');
+      info.textContent = network.address + (networks.length > 1 && network.recommended ? ' · Recommended' : '');
+      text.append(title, info);
+      label.append(radio, text);
+      $('#choices').append(label);
+      describe($('#subnets'), network.label, 'Subnet ' + network.subnet);
+    }
+    for (const check of checks) {
+      describe($('#checks'), check.label, (check.ok ? '' : 'Needs attention. ') + check.detail);
+    }
+  }
+
+  async function inspect() {
+    if (busy) return;
+    busy = true;
+    controls();
+    $('#error').textContent = '';
+    $('#status').textContent = step === 1 ? 'Checking connections…' : '';
+    try {
+      const result = await request({action: 'inspect'});
+      const previous = selected()?.id;
+      configuration = result;
+      renderNetworks(previous);
+      $('#existing').hidden = !result.installed;
+      if (step < 0) {
+        $('#name').value = result.name;
+        show(0);
+      } else {
+        const count = result.networks.length;
+        $('#status').textContent = count === 1 ? 'One connection selected.' :
+          count ? count + ' connections found.' : 'No private connections found.';
+      }
+    } catch (error) {
+      $('#status').textContent = '';
+      if (step < 0) $('#title').textContent = 'Can’t connect to setup';
+      $('#error').textContent = error.message;
+    } finally {
+      busy = false;
+      controls();
+    }
+  }
+
+  async function install() {
+    busy = true;
+    controls();
+    $('#error').textContent = '';
+    $('#status').textContent = 'Setting up Game Harbor…';
+    try {
+      const result = await request({action: 'install', name: $('#name').value.trim(), network: selected().id});
+      if (!result.installed) throw new Error('Installation did not finish. Try again.');
+      $('#openApp').hidden = $('#fallback').hidden = !result.shortcut;
+      if (!preview && result.guide) {
+        $('#guide').href = URL.createObjectURL(new Blob([result.guide], {type:'text/html;charset=utf-8'}));
+      }
+      $('#openLauncher').hidden = result.shortcut;
+      $('#launcher').textContent = $('#alternate').textContent = result.launcher;
+      show(3);
+    } catch (error) {
+      $('#status').textContent = '';
+      $('#error').textContent = error.message;
+    } finally {
+      busy = false;
+      controls();
+    }
+  }
+
+  $('#name').addEventListener('input', () => {
+    $('#name').removeAttribute('aria-invalid');
+    $('#error').textContent = '';
+  });
+  $('#back').addEventListener('click', () => show(step - 1));
+  $('#refresh').addEventListener('click', inspect);
+  $('#choices').addEventListener('change', controls);
+  $('form').addEventListener('submit', event => {
+    event.preventDefault();
+    if (busy || (event.submitter && event.submitter.hidden)) return;
+    if (step < 0) return inspect();
+    if (step === 0) {
+      const name = $('#name').value.trim();
+      if (!valid(name)) {
+        $('#name').setAttribute('aria-invalid', 'true');
+        $('#error').textContent = !name ? 'Give this PC a name before continuing.' :
+          name.length > 32 ? 'Shorten the name to 32 characters or fewer.' :
+          'Start with a letter or number. Use A–Z, 0–9, spaces, underscores or dashes.';
+        $('#name').focus();
+        return;
+      }
+      $('#name').value = name;
+      show(1);
+    } else if (step === 1 && selected()) {
+      show(2);
+    } else if (step === 2 && selected() && valid($('#name').value.trim())) {
+      install();
+    }
+  });
+
+  $('#preview').hidden = !preview;
+  if (preview) $('#guide').href = 'runtime/connection.html';
+  inspect();
+})();
+</script>
+</body>
+</html>

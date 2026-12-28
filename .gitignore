@@ -1,0 +1,11 @@
+/.ai/
+/dist/
+/docs/curseforge-application.md
+__pycache__/
+*.pyc
+*.key
+*.mrpack
+*.jar
+*.exe
+.env
+.env.*

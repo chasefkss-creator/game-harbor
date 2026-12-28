@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Minecraft modpacks · Game Harbor</title>
+<style>
+:root{color-scheme:dark;font:16px/1.48 Inter,system-ui,sans-serif;background:#0d1020;color:#f8f7ff;--lavender:#c8adff;--soft:#c1c7e1;--mint:#8de7ca}
+*{box-sizing:border-box}
+[hidden],:is(#error,#status,#copied):empty{display:none!important}
+body{margin:0;min-height:100vh;padding-bottom:3rem;background:radial-gradient(ellipse at top,#242046,transparent 74%)}
+header,main{width:min(860px,93%);margin:auto}
+header,.brand,.row,.choice{display:flex;align-items:center;gap:12px}
+header{min-height:80px;justify-content:space-between}
+.brand{font-size:1.23rem;font-weight:700;letter-spacing:-.04em;gap:8px}
+main{background:#161a30;border:1px solid #434569;border-radius:22px;overflow:hidden;box-shadow:0 22px 70px #06071965}
+.hero{position:relative;background:#262050;isolation:isolate;padding:28px 34px}
+canvas{position:absolute;right:0;bottom:0;height:100%;width:54%;object-fit:cover;object-position:74% 66%;z-index:-1;mask-image:linear-gradient(90deg,transparent,#000 51%)}
+h1,h2,p,dl,dd{margin:0}
+h1,h2{line-height:1.2;letter-spacing:-.035em}
+h1{font-size:clamp(1.72rem,4vw,2.15rem);margin:.4rem 0 .6rem}
+h2{font-size:1.27rem}
+.hero p{max-width:52%;color:#ebe7ff}
+.eyebrow{color:var(--mint);text-transform:uppercase;font-weight:740;font-size:.78rem;letter-spacing:.1em}
+.content{padding:25px 34px;overflow-wrap:anywhere}
+a,.back{color:#dbc4ff;font-weight:600;text-underline-offset:3px}
+a:hover,.back:hover{color:white}
+:focus-visible{outline:3px solid #a2ecff;outline-offset:3px}
+button,input,select,textarea{font:inherit;color:inherit;border-radius:11px;padding:11px 14px;border:1px solid #5b6082;background:#101326;min-width:0;min-height:46px}
+button,.btn{cursor:pointer;font-weight:650;border-radius:11px;border:1px solid #635b88;background:#2a2a50}
+button:disabled,select:disabled,input:disabled{cursor:default;opacity:.64}
+button:enabled:hover,.btn:hover{filter:brightness(1.14);border-color:#ad91eb}
+button.primary{color:#1c1039;background:var(--lavender);border-color:transparent}
+.back{padding:0;min-height:36px;margin:-6px 0 16px;background:none;border:none}
+.row{flex-wrap:wrap;gap:10px}
+.btn{padding:11px 14px;text-align:center;color:#f1eaff;text-decoration:none}
+label,.choice b{font-weight:650}
+label{display:block;margin-bottom:8px}
+input{flex:1}
+input::placeholder{color:#adb4d2}
+select,progress,textarea{display:block;width:100%}
+select{white-space:nowrap;text-overflow:ellipsis;padding-right:22px}
+progress{margin:18px 0 4px;accent-color:var(--mint)}
+.note,.choice small,dt{color:var(--soft);font-size:.93rem}
+#search p,#published,#copied,.choice small{display:block;margin-top:6px}
+#saved,#results:not(:empty),#launch{border-top:1px solid #393e5c;margin-top:22px;padding-top:20px}
+.choice{width:100%;padding:14px 16px;margin-top:11px;gap:15px;background:#1e233e;border-color:#444965;text-align:left}
+.choice>span{flex:1;min-width:0}
+.choice img{width:52px;height:52px;object-fit:cover;border-radius:12px}
+.choice small{font-weight:450;margin-top:2px}
+.choice::after{content:"›";color:var(--lavender);font-size:1.5rem}
+#releasePanel h2,#profile h2,#working h2{margin-bottom:14px}
+#releasePanel .review{margin:16px 0}
+#published{color:#dcd3f6}
+#profile h2{margin-top:5px}
+dl{display:flex;gap:25px;flex-wrap:wrap;margin:14px 0;background:#172d3b;border:1px solid #365362;border-radius:13px;padding:13px 16px}
+dd{font-weight:680;color:var(--mint);font-size:1.15rem}
+#copy{margin-top:14px}
+#manual{margin:10px 0}
+#launch p{margin-bottom:14px}
+#status,#error{margin-top:15px}
+#status,#copied{color:var(--mint)}
+#error{padding:12px 15px;background:#3a293e;color:#ffddc4;border-radius:11px}
+@media(max-width:660px){
+  header{min-height:64px;font-size:.91rem}.brand{font-size:1.1rem}
+  .content,.hero{padding:18px}
+  .hero{padding-bottom:25vw}
+  canvas{width:85%;height:30vw;mask-image:linear-gradient(0deg,black 64%,transparent),linear-gradient(90deg,transparent,black 32%);mask-composite:intersect}
+  .hero p{max-width:none;font-size:.94rem}
+  #launch .row{display:grid;align-items:stretch}
+  dl{gap:12px 22px}.choice{padding:12px;gap:10px}.choice img{width:40px;height:40px}
+  #copy,#prepare{width:100%}
+}
+</style>
+<script src="/art.js"></script>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true">
+      <path fill="#b694ff" d="M1 24 19 1v23zM1 27h34l-5 6H7z"/>
+      <path fill="#865aff" d="M21 8v16h14zM19 1 11 24h8z"/>
+    </svg>Game Harbor
+  </div>
+  <a href="/harbor">Dashboard</a>
+</header>
+<main>
+  <div class="hero">
+    <canvas id="scene" aria-hidden="true"></canvas>
+    <span class="eyebrow">Minecraft Java</span>
+    <h1>Minecraft modpacks</h1>
+    <p>Pick a pack and a release. Harbor finds the right Minecraft version and Fabric loader for you.</p>
+  </div>
+  <div class="content" id="content">
+    <noscript>Enable JavaScript to search for modpacks.</noscript>
+    <button id="back" class="back" hidden>← Back to packs</button>
+    <section id="browse">
+      <div class="row">
+        <a class="btn" href="/workshop">Manage &amp; share my mods →</a>
+        <button id="installed">Find installed packs</button>
+      </div>
+      <p class="note" style="margin:10px 0 22px">Use My mods for your custom setup. Find installed packs reads local Prism profiles to match the original published releases.</p>
+      <form id="search">
+        <label for="query">Find a pack on Modrinth</label>
+        <div class="row">
+          <input id="query" type="search" maxlength="120" placeholder="Enter a pack name" spellcheck="false" autocomplete="off">
+          <button class="primary" id="find">Search</button>
+        </div>
+        <p class="note">Leave the name blank to browse popular Fabric packs. Client-only packs get a matching plain Minecraft server.</p>
+      </form>
+      <div id="results"></div>
+      <section id="saved" hidden>
+        <h2>Ready on this PC</h2>
+        <div id="profiles"></div>
+      </section>
+    </section>
+    <section id="releasePanel" hidden>
+      <h2 id="packName"></h2>
+      <label for="release">Pack release</label>
+      <select id="release"></select>
+      <p id="published" class="note"></p>
+      <p class="review note">Harbor will download the pack, check its files and match the server to the versions inside. Only prepare packs you trust.</p>
+      <button id="prepare" class="primary">Prepare pack</button>
+    </section>
+    <section id="working" hidden>
+      <h2>Preparing your pack</h2>
+      <p id="preparing"></p>
+      <progress aria-label="Checking pack files"></progress>
+    </section>
+    <section id="profile" hidden>
+      <span class="eyebrow">Server profile ready</span>
+      <h2 id="title"></h2>
+      <dl>
+        <div><dt>Minecraft Java</dt><dd id="minecraft"></dd></div>
+        <div><dt>Mod loader</dt><dd id="loader"></dd></div>
+      </dl>
+      <p id="limitations" class="note"></p>
+      <p id="how" class="note" style="margin:12px 0"></p>
+      <a id="attachment" hidden download>Download the custom pack to attach</a>
+      <button id="copy">Copy pack details for friends</button>
+      <p role="status" id="copied"></p>
+      <textarea id="manual" aria-label="Pack details to share" rows="4" readonly hidden></textarea>
+      <div id="launch">
+        <p class="note">Only run packs you trust. First time here? <a href="/minecraft">Set up Minecraft and review the EULA</a>.</p>
+        <div class="row">
+          <button id="start" class="primary">Start a new home world</button>
+          <a id="online" class="btn">Play online with this pack →</a>
+        </div>
+      </div>
+      <p id="started" hidden><a href="/harbor">Check the world on the dashboard →</a></p>
+    </section>
+    <p id="status" role="status"></p>
+    <p id="error" role="alert"></p>
+  </div>
+</main>
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  if (typeof landscape === 'function') landscape($('scene'), 0);
+  let busy = false, versions = [], current, profiles = [];
+  function show(page) {
+    for (const name of ['browse','releasePanel','working','profile']) $(name).hidden = name !== page;
+    $('back').hidden = page === 'browse' || page === 'working';
+    $('status').textContent = $('error').textContent = '';
+    if (page !== 'browse') $('content').scrollIntoView({block:'nearest'});
+  }
+  function lock(value) {
+    busy = value;
+    $('online').inert = value;
+    document.querySelectorAll('button, input, select').forEach(el => el.disabled = value);
+  }
+  async function api(body) {
+    const response = await fetch('/api/packs', body ? {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)
+    } : {});
+    const result = await response.json();
+    if (!response.ok) throw Error(result.error || 'Open the host dashboard and try again.');
+    return result;
+  }
+  async function run(message, action) {
+    if (busy) return;
+    lock(true);
+    $('error').textContent = '';
+    $('status').textContent = message;
+    try { await action(); }
+    catch (err) {
+      if (!$('working').hidden) show(versions.length ? 'releasePanel' : 'browse');
+      $('status').textContent = '';
+      $('error').textContent = err.message || 'Could not reach Game Harbor. Reload this page.';
+      $('error').scrollIntoView({block:'nearest'});
+    } finally {
+      lock(false);
+      if (!$('releasePanel').hidden) $('release').focus();
+    }
+  }
+  function choice(list, title, hint, action, icon) {
+    const item = document.createElement('button');
+    item.className = 'choice';
+    if (/^data:image\/(?:webp|png|jpeg);base64,/.test(icon)) {
+      const img = document.createElement('img');
+      img.alt = '';
+      img.src = icon;
+      item.append(img);
+    }
+    const body = document.createElement('span');
+    for (const [tag, value] of [['b', title],['small', hint]]) {
+      const text = document.createElement(tag);
+      text.textContent = value;
+      text.dir = 'auto';
+      body.append(text);
+    }
+    item.append(body);
+    item.onclick = action;
+    list.append(item);
+  }
+  function saved() {
+    $('profiles').replaceChildren();
+    $('saved').hidden = !profiles.length;
+    for (const profile of profiles) {
+      choice($('profiles'), profile.title, 'Minecraft ' + profile.version + ' · ' + profile.loader,
+        () => ready(profile));
+    }
+  }
+  function ready(profile) {
+    current = profile;
+    show('profile');
+    $('title').textContent = profile.title;
+    $('minecraft').textContent = profile.version;
+    $('loader').textContent = profile.loader;
+    $('limitations').textContent = profile.message;
+    $('how').textContent = 'On each PC, open Game Harbor Pack Helper, paste the message and review the import.' +
+      (profile.missing?.length ? ' You will need separate copies of ' + profile.missing.join(', ') + '.' : '');
+    $('attachment').hidden = !profile.custom;
+    if (profile.custom) $('attachment').href = profile.url;
+    $('online').href = '/harbor#play-now=' + profile.revision;
+    $('copied').textContent = $('manual').value = '';
+    $('manual').hidden = $('started').hidden = true;
+    $('launch').hidden = false;
+  }
+  $('copy').onclick = async () => {
+    const profile = current;
+    const {version,loader,project,release} = profile;
+    const link = [project,release].every(id => /^[A-Za-z0-9]{8}$/.test(id)) ?
+      '\nhttps://modrinth.com/modpack/' + project + '/version/' + release : '';
+    const hint = 'Minecraft Java ' + version + ' · ' + loader + link +
+      (profile.syncCode ? '\nPaste this message into Game Harbor Pack Helper' +
+        (profile.custom ? ' and select the attached .mrpack' : '') + '. Review before importing.\n' + profile.syncCode : '');
+    try {
+      await navigator.clipboard.writeText(hint);
+      if (current !== profile) return;
+      $('manual').hidden = true;
+      $('copied').textContent = profile.custom ? 'Copied. Attach the pack file and send the address too.' : 'Copied. Send the server address separately.';
+    } catch {
+      if (current !== profile) return;
+      $('copied').textContent = 'Copy this text to share with friends.';
+      $('manual').hidden = false;
+      $('manual').value = hint;
+      $('manual').select();
+    }
+  };
+  $('back').onclick = () => { show('browse'); $('query').focus(); };
+  $('installed').onclick = () => run('Checking Prism profiles…', async () => {
+    $('results').replaceChildren();
+    const {instances} = await api({action:'installed'});
+    const heading = document.createElement('h2');
+    heading.textContent = instances.length ? 'Installed Fabric packs' : 'No managed Modrinth packs found. Try a search.';
+    $('results').append(heading);
+    for (const entry of instances) choice($('results'), entry.title, 'Minecraft ' + entry.version + ' · ' + entry.loader, () => {
+      versions = [{installedId:entry.id, minecraft:[entry.version]}];
+      $('packName').textContent = entry.title;
+      $('release').replaceChildren(new Option('Published version · ' + entry.release + ' · ' + entry.loader, entry.release));
+      $('release').onchange();
+      show('releasePanel');
+    });
+    $('status').textContent = '';
+  });
+  $('search').onsubmit = event => {
+    event.preventDefault();
+    run('Searching Modrinth…', async () => {
+      $('results').replaceChildren();
+      const {results} = await api({action:'search',query:$('query').value.trim()});
+      const heading = document.createElement('h2');
+      heading.textContent = results.length ? 'Choose a pack' : 'No matching packs. Try another name.';
+      $('results').append(heading);
+      for (const pack of results) choice($('results'), pack.title, 'By ' + pack.author,
+        () => choose(pack), pack.icon);
+      $('status').textContent = '';
+    });
+  };
+  function choose(pack) {
+    run('Finding releases…', async () => {
+      const result = await api({action:'versions',project:pack.project});
+      versions = result.versions;
+      if (!versions.length) throw Error('No supported Fabric server releases. Choose another pack.');
+      $('packName').textContent = pack.title;
+      $('release').replaceChildren(...versions.map(v => new Option(
+        [v.number, v.type, v.published.slice(0,10), v.name].filter(Boolean).join(' · '), v.version)));
+      $('release').selectedIndex = Math.max(0, versions.findIndex(v => v.type === 'release'));
+      $('release').onchange();
+      show('releasePanel');
+    });
+  }
+  $('release').onchange = () => {
+    const entry = versions[$('release').selectedIndex];
+    $('published').textContent = entry.installedId ?
+      'Original pack for Minecraft ' + entry.minecraft[0] + '. Your extra or disabled mods are excluded. Use My mods to include your changes.' :
+      'Listed on Modrinth for Minecraft ' + entry.minecraft.join(', ') + '.';
+  };
+  async function poll(job) {
+    $('preparing').textContent = 'Checking the release…';
+    show('working');
+    while (true) {
+      const state = await api({action:'status',job});
+      if (state.state === 'ready') {
+        profiles = [state, ...profiles.filter(p => p.revision !== state.revision)];
+        saved();
+        ready(state);
+        return;
+      }
+      if (state.state !== 'preparing') throw Error(state.message || 'Could not prepare this pack.');
+      $('preparing').textContent = state.title;
+      if ($('status').textContent !== state.message) $('status').textContent = state.message;
+      await new Promise(resolve => setTimeout(resolve, 1200));
+    }
+  }
+  $('prepare').onclick = () => run('Starting download…', async () => {
+    const {project,version,installedId} = versions[$('release').selectedIndex];
+    const {job} = await api(installedId ? {action:'prepare_installed',id:installedId} : {action:'prepare',project,version});
+    await poll(job);
+  });
+  $('start').onclick = () => run('Requesting a new home world…', async () => {
+    const result = await api({action:'start',revision:current.revision});
+    if (result.status === 'failed') throw Error(result.message || 'Could not start this world.');
+    $('status').textContent = result.message || 'Check the dashboard for progress.';
+    $('launch').hidden = true;
+    $('started').hidden = false;
+  });
+  run('Checking saved packs…', async () => {
+    const result = await api();
+    profiles = result.profiles;
+    saved();
+    $('status').textContent = '';
+    if (result.job) await poll(result.job);
+  });
+})();
+</script>
+</body>
+</html>

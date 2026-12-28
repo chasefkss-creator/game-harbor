@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Bedrock invite · Game Harbor</title>
+<style>
+:root { color-scheme: dark; background: #0d1020; color: #f7f7ff;
+  font: 16px/1.48 Inter, system-ui, sans-serif; --soft: #c3c9e3; --mint: #86e3c6; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { width: min(940px,94%); margin: 0 auto 36px; }
+header, .brand { display: flex; align-items: center; gap: 10px; }
+header { justify-content: space-between; padding: 20px 2px; }
+.brand { font-size: 1.18rem; font-weight: 730; letter-spacing: -.04em; }
+a { color: #dac7ff; text-underline-offset: .2em; }
+main { background: #161a30; border: 1px solid #40496d; border-radius: 21px; overflow: hidden; }
+.hero { background: #1d2142; padding: 25px 28px; position: relative; isolation: isolate; }
+.hero p { max-width: 60%; color: #d2d8f2; }
+.hero svg { width: 38%; position: absolute; right: 0; bottom: 0; z-index: -1; }
+h1,h2,p { margin: 0; }
+h1 { font-size: clamp(1.65rem,4vw,2.25rem); letter-spacing: -.047em; margin: 2px 0 4px; }
+h2, legend { font-size: 1.08rem; font-weight: 670; letter-spacing: -.015em; }
+small { color: var(--soft); line-height: 1.4; display: block; }
+.tag { font-size: .76rem; letter-spacing: .11em; color: var(--mint); font-weight: 700; text-transform: uppercase; }
+details { border-block: 1px solid #3d4364; }
+summary, button { cursor: pointer; }
+summary { color: #d9caff; font-weight: 650; padding: 14px 28px; }
+ol { margin: 0 28px 18px; padding-left: 20px; color: #dce0f8; font-size: .96rem; }
+li { padding-left: 6px; margin-bottom: 9px; }
+li::marker { color: var(--mint); font-weight: 660; }
+code { font-size: .95em; color: #b1f4e4; overflow-wrap: anywhere; }
+.columns { display: grid; grid-template-columns: 1.12fr 1fr; gap: 26px; padding: 24px 28px; }
+section, aside, label { min-width: 0; }
+fieldset { min-width: 0; border: none; margin: 0; padding: 0; }
+legend { padding: 0; margin-bottom: 10px; }
+.choice { display: flex; border-radius: 13px; padding: 4px; border: 1px solid #434e70; background: #0f1226; }
+.choice label { text-align: center; flex: 1; position: relative; }
+.choice input { width: 1px; height: 1px; position: absolute; opacity: 0; }
+.choice span { display: block; padding: 10px 6px; border-radius: 9px; cursor: pointer; }
+.choice input:checked + span { background: #38315f; color: #e9deff; box-shadow: inset 0 0 0 1px #9882d6; }
+:focus-visible, .choice input:focus-visible + span { outline: 3px solid #91e6ff; outline-offset: 3px; }
+#help { font-size: .93rem; color: var(--soft); margin: 13px 0 18px; }
+.fields { display: grid; gap: 12px; grid-template-columns: minmax(0,1fr) 6.4rem; margin-bottom: 10px; }
+label { display: block; font-weight: 630; font-size: .94rem; }
+.fields input,textarea { background: #0d1020; border: 1px solid #606789; border-radius: 10px; width: 100%;
+  color: inherit; font: inherit; font-weight: 480; padding: 11px; margin: 6px 0 0; font-size: 1rem; }
+input[aria-invalid=true] { border-color: #ffb0a7; }
+#issue { margin-top: 8px; color: #ffc8bb; font-size: .93rem; }
+aside { border: 1px solid #475277; border-radius: 15px; background: #1c223f; padding: 17px 18px; }
+#message { margin: 9px 0 15px; font-size: .93rem; white-space: pre-wrap; overflow-wrap: anywhere; color: #dce2fa; }
+button { width: 100%; background: #c5acff; font: inherit; color: #1c1533; border: none;
+  border-radius: 11px; font-weight: 690; padding: 12px 8px; }
+button:enabled:hover { background: #d7c4ff; }
+button:disabled { opacity: .56; cursor: default; }
+#status { margin-top: 9px; font-size: .86rem; color: var(--mint); }
+footer { padding: 0 28px 20px; }
+footer small + small { margin-top: 6px; }
+@media(max-width:760px) {
+  .columns { grid-template-columns: 1fr; gap: 17px; padding: 17px; }
+  .hero { padding: 19px 17px; }
+  .hero p { max-width: none; }
+  .hero svg { display: none; }
+  summary { padding: 13px 17px; }
+  ol { margin-inline: 17px; }
+  footer { padding-inline: 17px; }
+  .brand { font-size: 1.04rem; gap: 6px; }
+  .fields { grid-template-columns: minmax(0,1fr) 5.7rem; gap: 9px; }
+  header { padding: 14px 0; }
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><svg width="32" height="32" viewBox="0 0 36 36" aria-hidden="true">
+    <path fill="#b694ff" d="M1 24 19 1v23zM1 27h34l-5 6H7z"/><path fill="#865aff" d="M21 8v16h14zM19 1 11 24h8z"/>
+  </svg> Game Harbor</div>
+  <a href="/harbor">Dashboard</a>
+</header>
+<main>
+  <div class="hero">
+    <svg viewBox="0 0 330 163" aria-hidden="true">
+      <defs>
+        <linearGradient id="sunset" x2="0" y2="1">
+          <stop stop-color="#1d2142"/><stop offset=".43" stop-color="#675994"/><stop offset=".76" stop-color="#ffc090"/>
+        </linearGradient>
+        <linearGradient id="fade"><stop stop-color="#1d2142"/><stop offset=".65" stop-color="#1d2142" stop-opacity="0"/></linearGradient>
+      </defs>
+      <path fill="url(#sunset)" d="M0 0h330v163H0z"/>
+      <path fill="#ffe8bd" d="M174 41h36v36h-36zM240 21h3v3h-3zM129 55h3v3h-3zM94 33h3v3h-3z"/>
+      <path fill="#454070" d="M0 82h74V70h30v12h25v12h34v18h82V84h50v-8h35v87H0z"/>
+      <path fill="#343964" d="M0 112h330v51H0z"/>
+      <path fill="#ba87ac" d="M151 118h80v3h-80zM145 126h60v3h-60zM175 135h40v3h-40zM164 142h30v3h-30z"/>
+      <path fill="#20233e" d="M0 89h106v20h21v14h22v16h-42v24H0zM220 163v-23h21v-21h18V96h28V79h43v84z"/>
+      <path fill="#80cfb7" d="M0 89h106v5H0zM106 109h21v5h-21zM127 123h22v4h-22zM220 140h21v4h-21zM241 119h18v5h-18zM259 96h28v6h-28zM287 79h43v6h-43z"/>
+      <path fill="#191d37" d="M297 79V56h8v23zM78 89V66h7v23z"/>
+      <path fill="#326064" d="M280 57V33h9v-9h26v9h9v24zM62 67V44h9v-7h24v7h8v23z"/>
+      <path fill="url(#fade)" d="M0 0h330v163H0z"/>
+    </svg>
+    <span class="tag">Invite a friend</span>
+    <h1>Minecraft Bedrock</h1>
+    <p>Make an invite for an existing Bedrock server. You run the server separately. Harbor only prepares the message.</p>
+  </div>
+  <details id="setup">
+    <summary>How to set up a private Bedrock server</summary>
+    <ol>
+      <li>Get the <a href="https://www.minecraft.net/en-us/download/server/bedrock" target="_blank" rel="noopener noreferrer">official Bedrock Dedicated Server ↗</a> for Windows or Ubuntu. Review the terms and extract the ZIP into an empty folder. Java worlds and mods won’t work as-is.</li>
+      <li>With the server stopped, set <code>online-mode=true</code> and <code>allow-list=true</code> in <code>server.properties</code>. Start it using the included instructions.</li>
+      <li>In the server console, enter <code>allowlist add "Gamer Tag"</code> for each player, including yourself. Replace the example with the exact Xbox gamertag. Keep quotes around names with spaces. <a href="https://learn.microsoft.com/en-us/minecraft/creator/documents/bedrockserver/getting-started?view=minecraft-bedrock-stable#allowlistjson" target="_blank" rel="noopener noreferrer">Allowlist help ↗</a></li>
+      <li>Test at home on another device with the same Bedrock version. For friends elsewhere, use an existing connection that supports <a href="https://learn.microsoft.com/en-us/minecraft/creator/documents/update1.26.50" target="_blank" rel="noopener noreferrer">NetherNet ↗</a>. It uses TCP to connect and UDP for gameplay. A UDP-only relay won’t do both.</li>
+    </ol>
+  </details>
+  <div class="columns">
+    <section>
+      <fieldset>
+        <legend>Where is your friend?</legend>
+        <div class="choice">
+          <label><input type="radio" name="where" value="home" checked><span>At home</span></label>
+          <label><input type="radio" name="where" value="away"><span>Elsewhere</span></label>
+        </div>
+      </fieldset>
+      <p id="help"></p>
+      <div class="fields">
+        <label>Server address<input id="address" spellcheck="false" autocapitalize="off" autocomplete="off" aria-describedby="help issue"></label>
+        <label>Port<input id="port" inputmode="numeric" autocomplete="off" aria-describedby="issue"></label>
+      </div>
+      <small>Enter the address and port separately. Harbor doesn’t save or test them.</small>
+      <p id="issue" role="alert"></p>
+    </section>
+    <aside>
+      <h2>Your Discord message</h2>
+      <div id="message"></div>
+      <button type="button" id="copy" disabled>Copy invite</button>
+      <textarea aria-label="Copy the invitation manually" readonly rows="8" hidden id="manual"></textarea>
+      <p id="status" role="status"></p>
+    </aside>
+  </div>
+  <footer>
+    <small>For Bedrock on Windows and phones. Some consoles don’t offer Add Server. <a href="https://help.minecraft.net/hc/en-us/articles/4410316619533-How-do-I-join-a-friend-s-Minecraft-Bedrock-Edition-world-online" target="_blank" rel="noopener noreferrer">Joining help ↗</a></small>
+    <small>Unofficial guide. Not approved by or associated with Mojang or Microsoft.</small>
+  </footer>
+</main>
+<script>
+(() => {
+  'use strict';
+  const localIp = '__HOME_ADDRESS__';
+  const byId = id => document.getElementById(id);
+  const address = byId('address'), port = byId('port'), copy = byId('copy');
+  const message = byId('message'), status = byId('status'), manual = byId('manual');
+  let home, revision = 0;
+  function validAddress(value) {
+    if (/^[0-9.]+$/.test(value)) {
+      const parts = value.split('.');
+      if (parts.length !== 4 || parts.some(s => !/^(0|[1-9]\d{0,2})$/.test(s) || Number(s) > 255)) return false;
+      const [a,b,c] = parts.map(Number);
+      const lan = a === 10 || a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168;
+      if (home) return lan;
+      return !lan && a > 0 && a < 224 && a !== 127 && !(a === 100 && b >= 64 && b < 128) &&
+        !(a === 169 && b === 254) && !(a === 198 && [18,19].includes(b)) &&
+        !['192.0.0','192.0.2','198.51.100','203.0.113'].includes([a,b,c].join('.'));
+    }
+    return !home && value.length <= 253 && !/\.(local|lan|home|internal|localhost|arpa)$/i.test(value) &&
+      /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(value);
+  }
+  function refresh() {
+    revision++;
+    status.textContent = 'Share only with trusted friends in a private message.';
+    manual.hidden = true;
+    manual.value = '';
+    copy.disabled = true;
+    const host = address.value.trim(), number = port.value.trim();
+    const badHost = host && !validAddress(host);
+    const badPort = number && (!/^[1-9]\d{0,4}$/.test(number) || Number(number) > 65535 ||
+      number === '8798');
+    address.setAttribute('aria-invalid', String(!!badHost));
+    port.setAttribute('aria-invalid', String(!!badPort));
+    byId('issue').textContent = badHost ? (home ? 'Enter the server PC’s private IPv4 address without the port.' :
+      'Use a public game hostname or public IPv4. Leave out web links and port numbers.') :
+      badPort ? 'Use your Bedrock game port from 1 to 65535. Keep the Harbor dashboard port private.' : '';
+    if (!host || !number || badHost || badPort) {
+      message.textContent = 'Enter a game address and port to preview your invitation.';
+      return;
+    }
+    message.textContent = [
+      'Join me in Minecraft Bedrock!' + (home ? ' Use our home network.' : ''),
+      'On Windows or mobile, sign in and choose Play → Servers → Add Server.',
+      'Server name: Game Night',
+      'Server address: ' + host,
+      'Port: ' + number,
+      'Choose Add and play. Send me your Xbox gamertag privately if you need access.'
+    ].join('\n');
+    copy.disabled = false;
+  }
+  function choose() {
+    home = document.querySelector('input[name=where]:checked').value === 'home';
+    byId('help').textContent = home ?
+      'Check the IP of the PC running Bedrock. If it’s this PC, use the suggested address. Match the server port, usually 19132.' :
+      'Use your working public Bedrock address and port. Check that your connection supports NetherNet with TCP and UDP.';
+    address.placeholder = home ? 'Local IPv4' : 'play.example.org';
+    address.value = home && location.protocol === 'http:' && validAddress(localIp) ? localIp : '';
+    port.placeholder = home ? '19132' : 'Port';
+    port.value = home ? '19132' : '';
+    refresh();
+  }
+  for (const radio of document.querySelectorAll('input[name=where]')) radio.onchange = choose;
+  address.oninput = port.oninput = refresh;
+  copy.onclick = async () => {
+    refresh();
+    if (copy.disabled) return;
+    const current = revision;
+    try {
+      await navigator.clipboard.writeText(message.textContent);
+      if (current === revision) status.textContent = 'Copied. Paste into a private Discord message.';
+    } catch {
+      if (current !== revision) return;
+      manual.value = message.textContent;
+      manual.hidden = false;
+      manual.focus();
+      manual.select();
+      status.textContent = 'Choose Copy on the selected message.';
+    }
+  };
+  choose();
+})();
+</script>
+</body>
+</html>
