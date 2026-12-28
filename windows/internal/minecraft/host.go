@@ -75,8 +75,11 @@ func (h *Host) Start(options Launch) error {
 	if err != nil || !address.Is4() || !address.IsPrivate() || options.Port < 1024 || options.Port > 65535 {
 		return errors.New("Choose a home network and a Minecraft port between 1024 and 65535.")
 	}
-	if len(options.Players) < 1 || len(options.Players) > 8 {
-		return errors.New("Enter 1 to 8 Minecraft Java player names.")
+	if !options.World.Anyone && (len(options.Players) < 1 || len(options.Players) > 12) {
+		return errors.New("Enter 1 to 12 Minecraft Java player names.")
+	}
+	if options.World.Anyone {
+		options.Players = nil
 	}
 	for _, name := range options.Players {
 		if !playerName.MatchString(name) {
@@ -102,6 +105,40 @@ func (h *Host) Start(options Launch) error {
 	return nil
 }
 
+// Approve grants this session only. A new launch rebuilds the list from world settings.
+func (h *Host) Approve(root string, w World, player string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.current == nil || h.status.State != "running" {
+		return errors.New("Start Minecraft first.")
+	}
+	if w.Anyone {
+		return nil
+	}
+	if !playerName.MatchString(player) {
+		return errors.New("Ask your friend to set their Minecraft Java name first.")
+	}
+	if whitelistContains(w.directory(root), []string{player}) {
+		return nil
+	}
+	if _, err := io.WriteString(h.current.stdin, "whitelist add "+player+"\n"); err != nil {
+		return err
+	}
+	run := h.current
+	h.mu.Unlock()
+	for attempts := 0; attempts < 25; attempts++ {
+		time.Sleep(100 * time.Millisecond)
+		if whitelistContains(w.directory(root), []string{player}) {
+			h.mu.Lock()
+			if h.current == run && h.status.State == "running" {
+				return nil
+			}
+			return errors.New("Minecraft stopped before the invite was ready.")
+		}
+	}
+	h.mu.Lock()
+	return errors.New("Minecraft hasn’t confirmed the name yet. Check the Java name and try again.")
+}
 func (h *Host) Save() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -118,10 +155,12 @@ func (h *Host) Save() error {
 func (h *Host) Stop() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.current == nil {
+	return h.stopLocked(h.current)
+}
+func (h *Host) stopLocked(run *session) error {
+	if run == nil || h.current != run {
 		return nil
 	}
-	run := h.current
 	if run.stopping {
 		return nil
 	}
@@ -198,11 +237,12 @@ func (h *Host) runServer(ctx context.Context, run *session, opts Launch) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	endpoint := net.JoinHostPort(opts.Address, strconv.Itoa(opts.Port))
-	if err := h.checkPort(netip.MustParseAddr(opts.Address), opts.Port); err != nil {
-		return errors.New("Minecraft can’t use that address and port. Check your connection or choose another port.")
+	port, err := preflight.GamePort(netip.MustParseAddr(opts.Address), opts.Port, h.checkPort)
+	if err != nil {
+		return err
 	}
-
+	opts.Port = port
+	endpoint := net.JoinHostPort(opts.Address, strconv.Itoa(port))
 	if err := configure(dir, opts); err != nil {
 		return err
 	}
@@ -210,11 +250,12 @@ func (h *Host) runServer(ctx context.Context, run *session, opts Launch) error {
 	if opts.World.Pack.Loader != "" {
 		jar = "fabric.jar"
 	}
-	command := h.command(opts.Java, "-Xms512M", "-Xmx2G", "-jar", jar, "nogui")
+	settings := opts.World.Settings(opts.DataDirectory)
+	command := h.command(opts.Java, "-Xms512M", fmt.Sprintf("-Xmx%dG", settings.RAM-1), "-jar", jar, "nogui")
 	command.Dir = dir
 	isolateConsole(command)
 	lines := &serverOutput{ready: func() {
-		go h.verifyPlayers(ctx, run, dir, endpoint, opts.Players)
+		go h.verifyPlayers(ctx, run, dir, endpoint, opts.Players, settings, opts.World.Pack.Game)
 	}}
 	command.Stdout = lines
 	command.Stderr = lines
@@ -250,9 +291,33 @@ func (h *Host) runServer(ctx context.Context, run *session, opts Launch) error {
 	return nil
 }
 
-func (h *Host) verifyPlayers(ctx context.Context, run *session, dir, endpoint string, names []string) {
+func (h *Host) verifyPlayers(ctx context.Context, run *session, dir, endpoint string, names []string, settings Options, version string) {
 	h.mu.Lock()
 	if h.current != run || run.stopping {
+		h.mu.Unlock()
+		return
+	}
+	if settings.Hours > 0 {
+		go func() {
+			timer := time.NewTimer(time.Duration(settings.Hours) * time.Hour)
+			defer timer.Stop()
+			select {
+			case <-run.done:
+				return
+			case <-timer.C:
+				h.mu.Lock()
+				defer h.mu.Unlock()
+				h.stopLocked(run)
+			}
+		}()
+	}
+	if _, err := io.WriteString(run.stdin, settings.commands(version)); err != nil {
+		h.status = Status{State: "needs-attention", Message: "Unable to apply game settings. Save and stop Minecraft."}
+		h.mu.Unlock()
+		return
+	}
+	if len(names) == 0 {
+		h.status = runningStatus(h.status.Version, endpoint)
 		h.mu.Unlock()
 		return
 	}
@@ -289,10 +354,14 @@ check:
 		return
 	}
 	if ok {
-		h.status = Status{Version: h.status.Version, State: "running", Message: "Ready to join from Minecraft Java.", Address: endpoint}
+		h.status = runningStatus(h.status.Version, endpoint)
 	} else {
 		h.status = Status{Version: h.status.Version, State: "needs-attention", Message: "Minecraft started, but some player names couldn’t be approved. Save and stop, then check the Minecraft Java names and your connection."}
 	}
+}
+
+func runningStatus(version, endpoint string) Status {
+	return Status{Version: version, State: "running", Message: "Share this address with players on your home network.", Address: endpoint}
 }
 
 func whitelistContains(path string, names []string) bool {
@@ -330,13 +399,34 @@ func whitelistContains(path string, names []string) bool {
 func configure(dir string, options Launch) error {
 	// Each start uses the names the host just approved. Java resolves them
 	// through its normal online-mode whitelist command once it is ready.
-	if err := writeText(dir, "whitelist.json", "[]\n"); err != nil {
-		return errors.New("Couldn’t reset the Minecraft player list.")
+	if !options.World.Anyone {
+		if err := writeText(dir, "whitelist.json", "[]\n"); err != nil {
+			return errors.New("Could not reset the Minecraft player list.")
+		}
 	}
 	if err := writeText(dir, "eula.txt", "eula=true\n"); err != nil {
 		return errors.New("Couldn’t save EULA acceptance.")
 	}
-	properties := fmt.Sprintf("server-ip=%s\nserver-port=%d\nmotd=%s\nlevel-name=world\nonline-mode=true\nenforce-whitelist=true\nwhite-list=true\nenable-rcon=false\nenable-query=false\n", options.Address, options.Port, options.Name)
+	properties := fmt.Sprintf("server-ip=%s\nserver-port=%d\nmotd=%s\nlevel-name=world\nonline-mode=true\nenforce-whitelist=%t\nwhite-list=%t\nenable-rcon=false\nenable-query=false\n", options.Address, options.Port, options.Name, !options.World.Anyone, !options.World.Anyone)
+	// Retain gameplay preferences. Append managed keys last so they take precedence.
+	properties += options.World.Settings(options.DataDirectory).properties()
+	path := filepath.Join(dir, "server.properties")
+	if info, err := os.Lstat(path); err == nil {
+		if !info.Mode().IsRegular() || info.Size() > 1<<20 {
+			return errors.New("Check the server.properties file before starting.")
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		managed := regexp.MustCompile("(?m)^[[:blank:]]*(server-ip|server-port|motd|level-name|online-mode|enforce-whitelist|white-list|enable-rcon|enable-query|gamemode|difficulty|level-type|level-seed|max-players|view-distance|simulation-distance|pvp|spawn-monsters|enable-command-block|spawn-protection|enforce-secure-profile)[[:blank:]]*=[^\\n]*\\n?")
+		extra := strings.TrimRight(managed.ReplaceAllString(string(raw), ""), "\r\n")
+		if extra != "" {
+			properties = extra + "\n\n" + properties
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
 	if err := writeText(dir, "server.properties", properties); err != nil {
 		return errors.New("Couldn’t save the Minecraft server configuration.")
 	}

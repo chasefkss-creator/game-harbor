@@ -16,6 +16,10 @@ func TestPortCheck(t *testing.T) {
 	if CheckPort(ip, port) == nil {
 		t.Error("did not detect busy port")
 	}
+	alternative, err := GamePort(ip, port, CheckPort)
+	if err != nil || alternative == port || CheckPort(ip, alternative) != nil {
+		t.Fatalf("busy local port %d, alternative %d, error %v", port, alternative, err)
+	}
 	l.Close()
 	if err := CheckPort(ip, port); err != nil {
 		t.Fatal(err)

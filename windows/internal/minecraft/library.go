@@ -20,6 +20,8 @@ type World struct {
 	ID, Name string
 	Pack     Pack
 	Players  []string
+	Anyone   bool
+	Options  *Options
 }
 type Pack struct {
 	Name, Game, Loader string
@@ -65,6 +67,11 @@ func (w World) validate() error {
 	} else if !idPattern.MatchString(w.ID) {
 		return errors.New("Invalid world identifier.")
 	}
+	if w.Options != nil {
+		if err := w.Options.Validate(); err != nil {
+			return err
+		}
+	}
 	return w.Pack.validate()
 }
 
@@ -84,18 +91,21 @@ func Players(raw string) ([]string, error) {
 			seen[strings.ToLower(n)] = true
 		}
 	}
-	if len(result) == 0 || len(result) > 8 {
-		return nil, errors.New("List your own Minecraft name and up to seven friends.")
+	if len(result) == 0 || len(result) > 12 {
+		return nil, errors.New("Enter 1 to 12 Minecraft Java names.")
 	}
 	return result, nil
 }
 
 func Create(root, name string, p Pack) (World, error) {
+	return CreateConfigured(root, name, p, Defaults())
+}
+func CreateConfigured(root, name string, p Pack, o Options) (World, error) {
 	var id [8]byte
 	if _, err := rand.Read(id[:]); err != nil {
 		return World{}, err
 	}
-	w := World{Name: strings.TrimSpace(name), ID: hex.EncodeToString(id[:]), Pack: p}
+	w := World{Name: strings.TrimSpace(name), ID: hex.EncodeToString(id[:]), Pack: p, Options: &o}
 	if err := w.validate(); err != nil {
 		return World{}, err
 	}

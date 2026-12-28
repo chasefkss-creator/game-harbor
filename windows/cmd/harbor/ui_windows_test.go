@@ -1,0 +1,89 @@
+package main
+
+import (
+	"gameharbor/windows/internal/minecraft"
+	"gameharbor/windows/internal/social"
+	webview "github.com/jchv/go-webview2"
+	"os"
+	"os/exec"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Opt-in as the WebView creates a real window. Only uses temporary data.
+func TestSocialUI(t *testing.T) {
+	if os.Getenv("GH_UI_TEST") != "1" {
+		t.Skip()
+	}
+	// WebView2 may retain files until the native test process exits.
+	if os.Getenv("GH_UI_DATA") == "" {
+		dir := t.TempDir()
+		cmd := exec.Command(os.Args[0], "-test.run=^TestSocialUI$")
+		cmd.Env = append(os.Environ(), "GH_UI_DATA="+dir)
+		output, e := cmd.CombinedOutput()
+		time.Sleep(1200 * time.Millisecond)
+		if e != nil {
+			t.Fatalf("UI failed %s: %v", output, e)
+		}
+		return
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	home := os.Getenv("GH_UI_DATA")
+	svc, e := social.Start(t.TempDir(), "127.0.0.1:0", "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer svc.Close()
+	a := &app{home: home, host: minecraft.New(), packs: []minecraft.Pack{minecraft.Vanilla("")}}
+	a.community.Home = home
+	defer a.community.Close()
+	v := webview.NewWithOptions(webview.WebViewOptions{DataPath: home, WindowOptions: dashboardSize()})
+	if v == nil {
+		t.Fatal("webview")
+	}
+
+	defer v.Destroy()
+	done := make(chan string, 1)
+	if e = v.Bind("harborRequest", func(_ string, r request) (any, error) { return a.handle(r) }); e != nil {
+		t.Fatal(e)
+	}
+	if e = v.Bind("qaResult", func(s string) {
+		select {
+		case done <- s:
+		default:
+		}
+		v.Dispatch(func() { v.Terminate() })
+	}); e != nil {
+		t.Fatal(e)
+	}
+	timeout := time.AfterFunc(18*time.Second, func() {
+		select {
+		case done <- "timeout":
+		default:
+		}
+		v.Dispatch(func() { v.Terminate() })
+	})
+	defer timeout.Stop()
+	html := strings.Replace(dashboard, "<!--COMMUNITY-->", social.Panel, 1)
+	v.SetHtml(html + "<script>window.onerror=m=>qaResult(String(m));</script><script>" + artwork + "\n" + script + "\n" + settingsJS + "\n" + valheimJS + "\n" + dedicatedJS + "\n" + friendsJS + "\n" + social.Script + `
+initializeDashboard();
+(async()=>{
+ const wait=async test=>{for(let n=0;n<80;n++){if(test())return;await new Promise(r=>setTimeout(r,60))}throw Error("UI wait "+el("socialAlert").textContent)};
+ el('people').click();
+ el('registration').value='` + svc.Code + `';el('handle').value='alextest';el('register').click();
+ await wait(()=>el('communityTitle').textContent.includes('alextest'));
+ if(!el('socialSecret').textContent.includes("GH7/"))throw Error("Missing recovery code");
+ el("socialTabs").lastChild.click();el("mcName").value="HarborTest";el('savePerson').click();
+ await wait(()=>el("socialStatus").textContent==="Profile saved.");
+ el("getDevice").click();await wait(()=>el("socialSecret").textContent.includes("GH7/"));
+ qaResult("ok");
+})().catch(e=>qaResult(String(e)));
+</script></body></html>`)
+	v.Run()
+	if result := <-done; result != "ok" {
+		t.Fatal(result)
+	}
+}

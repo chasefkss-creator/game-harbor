@@ -1,0 +1,29 @@
+[Unit]
+Description=Game Harbor private community and relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=game-harbor
+StateDirectoryMode=0700
+Environment=HOME=/var/lib/game-harbor
+EnvironmentFile=/etc/game-harbor-community.conf
+ExecStart=/usr/local/bin/harbor-community -data /var/lib/game-harbor -listen 0.0.0.0:18879 -advertise ${PUBLIC_ENDPOINT} -code-file /var/lib/game-harbor/join-code
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGINT
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

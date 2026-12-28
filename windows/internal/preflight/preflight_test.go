@@ -67,3 +67,30 @@ func TestNetworkSetup(t *testing.T) {
 		}
 	}
 }
+
+func TestSetupPicksAndRemembersFreePort(t *testing.T) {
+	n, _ := homeNetwork("Ethernet", "192.168.1.125/24")
+	s := Settings{Network: n, Port: 25565}
+	dir := t.TempDir()
+	validate := func(Network) error { return nil }
+	check := func(ip netip.Addr, port int) error {
+		if ip != n.Address {
+			t.Fatalf("checked a different adapter: %v", ip)
+		}
+		if port == 25565 {
+			return ErrBusy
+		}
+		return nil
+	}
+	if err := s.save(dir, true, validate, check); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := Load(dir)
+	if err != nil || saved.Port != 25566 || saved.Network != n || saved.Forward {
+		t.Fatalf("unexpected settings: %+v, %v", saved, err)
+	}
+	port, err := GamePort(n.Address, saved.Port, func(netip.Addr, int) error { return nil })
+	if err != nil || port != saved.Port {
+		t.Fatalf("saved address changed unnecessarily: %d, %v", port, err)
+	}
+}

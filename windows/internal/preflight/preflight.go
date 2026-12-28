@@ -53,6 +53,10 @@ func JavaVersion(ctx context.Context, needed int) (string, int) {
 			}
 		}
 	}
+	if appdata := os.Getenv("APPDATA"); filepath.IsAbs(appdata) {
+		bundled, _ := filepath.Glob(filepath.Join(appdata, "PrismLauncher", "java", "*", "bin", "java.exe"))
+		candidates = append(candidates, bundled...)
+	}
 	for _, path := range candidates {
 		if ctx.Err() != nil {
 			break

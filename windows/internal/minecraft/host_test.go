@@ -54,13 +54,16 @@ func TestMinecraftFixture(t *testing.T) {
 	}
 	fmt.Println("[01:02:03] [Server thread/INFO]: Done (1.057s)! For help, type \"help\"")
 	scanner := bufio.NewScanner(os.Stdin)
+	var received strings.Builder
 	for scanner.Scan() {
+		received.WriteString(scanner.Text() + "\n")
 		switch scanner.Text() {
 		case "whitelist add Alex":
 			_ = os.WriteFile("whitelist.json", []byte(`[{"name":"Alex","uuid":"01234567-1234-1234-1234-123456789abc"}]`), 0600)
 		case "save-all flush":
 			_ = os.WriteFile("saved-fixture", []byte("flush requested"), 0600)
 		case "stop":
+			_ = os.WriteFile("commands", []byte(received.String()), 0600)
 			_ = os.WriteFile("stopped-fixture", []byte("stop requested"), 0600)
 			os.Exit(0)
 		}
@@ -84,11 +87,32 @@ func eventually(t *testing.T, condition func() bool) {
 }
 
 func TestProcessLifecycleAndWhitelist(t *testing.T) {
+	for _, want := range []int{25565, 25567} {
+		t.Run(fmt.Sprintf("port-%d", want), func(t *testing.T) {
+			checkLifecycle(t, want, false)
+		})
+	}
+}
+
+func TestAnyoneCanJoinAfterServerIsReady(t *testing.T) {
+	checkLifecycle(t, 25565, true)
+}
+
+func checkLifecycle(t *testing.T, want int, anyone bool) {
+	t.Helper()
 	dir := t.TempDir()
 	h := New()
 	h.prepare = func(context.Context, string, Pack) error { return nil }
-	h.checkPort = func(netip.Addr, int) error { return nil }
-	h.command = func(_ string, _ ...string) *exec.Cmd {
+	h.checkPort = func(_ netip.Addr, port int) error {
+		if port < want {
+			return fmt.Errorf("port %d in use", port)
+		}
+		return nil
+	}
+	h.command = func(_ string, args ...string) *exec.Cmd {
+		if args[1] != "-Xmx5G" {
+			t.Errorf("RAM: %v", args)
+		}
 		command := exec.Command(os.Args[0], "-test.run=^TestMinecraftFixture$")
 		command.Env = append(os.Environ(), "GH_MINECRAFT_FIXTURE=1")
 		return command
@@ -102,6 +126,18 @@ func TestProcessLifecycleAndWhitelist(t *testing.T) {
 		}
 	})
 	opts := launchOptions(dir)
+	opts.World.Anyone = anyone
+	opts.World.ID = "0123456789abcdef"
+	opts.World.Pack = Vanilla("26.3")
+	custom := Defaults()
+	custom.PVP = false
+	custom.RAM = 6
+	custom.Difficulty = "hard"
+	custom.Players = 10
+	opts.World.Options = &custom
+	if anyone {
+		opts.Players = nil
+	}
 	if err := h.Start(opts); err != nil {
 		t.Fatal(err)
 	}
@@ -109,13 +145,31 @@ func TestProcessLifecycleAndWhitelist(t *testing.T) {
 		t.Fatal("allowed a second server")
 	}
 	eventually(t, func() bool { return h.Status().State == "running" })
-	if h.Status().Address != "192.168.50.12:25565" {
+	if h.Status().Address != fmt.Sprintf("192.168.50.12:%d", want) {
 		t.Fatal(h.Status())
 	}
 	if err := h.Save(); err != nil {
 		t.Fatal(err)
 	}
-	world := filepath.Join(dir, "minecraft-"+Version)
+	world := opts.World.directory(dir)
+	properties, err := os.ReadFile(filepath.Join(world, "server.properties"))
+	if err != nil || !strings.Contains(string(properties), fmt.Sprintf("server-port=%d\n", want)) {
+		t.Fatalf("configured server port differs from join address: %v, %s", err, properties)
+	}
+	for _, setting := range []string{
+		"online-mode=true\n", "difficulty=hard\n", "max-players=10\n", "pvp=false\n",
+		fmt.Sprintf("white-list=%t\n", !anyone),
+		fmt.Sprintf("enforce-whitelist=%t\n", !anyone),
+	} {
+		if !strings.Contains(string(properties), setting) {
+			t.Fatalf("missing %q in server.properties", setting)
+		}
+	}
+	if anyone {
+		if _, err := os.Stat(filepath.Join(world, "whitelist.json")); !os.IsNotExist(err) {
+			t.Fatalf("unexpected whitelist setup: %v", err)
+		}
+	}
 	eventually(t, func() bool { _, err := os.Stat(filepath.Join(world, "saved-fixture")); return err == nil })
 	if err := h.Stop(); err != nil {
 		t.Fatal(err)
@@ -127,6 +181,9 @@ func TestProcessLifecycleAndWhitelist(t *testing.T) {
 	}
 	if h.Status().State != "stopped" || h.Status().Address != "" {
 		t.Fatal(h.Status())
+	}
+	if data, e := os.ReadFile(filepath.Join(world, "commands")); e != nil || !strings.Contains(string(data), "gamerule minecraft:pvp false\n") {
+		t.Fatalf("commands: %s %v", data, e)
 	}
 	if _, err := os.Stat(filepath.Join(world, "stopped-fixture")); err != nil {
 		t.Fatal(err)

@@ -1,0 +1,292 @@
+package social
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/binary"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"io"
+	"math/big"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+type credentials struct {
+	Cert, Key []byte
+	Register  string
+}
+
+func keys(root string) (credentials, error) {
+	var k credentials
+	file := filepath.Join(root, "service-key.json")
+	b, e := os.ReadFile(file)
+	if e == nil {
+		e = json.Unmarshal(b, &k)
+		return k, e
+	}
+	if !os.IsNotExist(e) {
+		return k, e
+	}
+	priv, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if e != nil {
+		return k, e
+	}
+	cert := &x509.Certificate{SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: "Game Harbor"}, NotBefore: time.Now().Add(-24 * time.Hour), NotAfter: time.Now().AddDate(5, 0, 0), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, DNSNames: []string{"community.gameharbor.internal"}}
+	der, e := x509.CreateCertificate(rand.Reader, cert, cert, &priv.PublicKey, priv)
+	if e != nil {
+		return k, e
+	}
+	raw, e := x509.MarshalECPrivateKey(priv)
+	if e != nil {
+		return k, e
+	}
+	k = credentials{pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: raw}), secret()}
+	return k, save(file, k)
+}
+
+type Service struct {
+	Code     string
+	hub      *Hub
+	listener net.Listener
+	cancel   context.CancelFunc
+	done     chan struct{}
+	wg       sync.WaitGroup
+}
+
+func Start(root, bind, advertise string) (*Service, error) {
+	if e := os.MkdirAll(root, 0700); e != nil {
+		return nil, e
+	}
+	raw, e := net.Listen("tcp4", bind)
+	if e != nil {
+		return nil, e
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			raw.Close()
+		}
+	}()
+	k, e := keys(root)
+	if e != nil {
+		return nil, e
+	}
+	cert, e := tls.X509KeyPair(k.Cert, k.Key)
+	if e != nil {
+		return nil, e
+	}
+	hub, e := openHub(root, k.Register)
+	if e != nil {
+		return nil, e
+	}
+	if advertise == "" {
+		advertise = raw.Addr().String()
+	}
+	code := strings.Join([]string{"GH7", advertise, hash(string(cert.Certificate[0])), k.Register}, "/")
+	if _, e = parse(code); e != nil {
+		return nil, e
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &Service{code, hub, tls.NewListener(raw, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13}), cancel, make(chan struct{}), sync.WaitGroup{}}
+	ok = true
+	go s.serve(ctx)
+	return s, nil
+}
+func (s *Service) rotate(root string) error {
+	k, e := keys(root)
+	if e != nil {
+		return e
+	}
+	k.Register = secret()
+	if e = save(filepath.Join(root, "service-key.json"), k); e != nil {
+		return e
+	}
+	s.hub.mu.Lock()
+	defer s.hub.mu.Unlock()
+	s.hub.registration = k.Register
+	parts := strings.Split(s.Code, "/")
+	parts[3] = k.Register
+	s.Code = strings.Join(parts, "/")
+	return nil
+}
+func (s *Service) Close() {
+	s.cancel()
+	s.listener.Close()
+	<-s.done
+	s.wg.Wait()
+}
+func (s *Service) serve(ctx context.Context) {
+	defer close(s.done)
+	slots := make(chan bool, 96)
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		tick := time.NewTicker(5 * time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				s.hub.mu.Lock()
+				s.hub.prune(time.Now().Unix())
+				s.hub.mu.Unlock()
+			}
+		}
+	}()
+	for {
+		c, e := s.listener.Accept()
+		if e != nil {
+			return
+		}
+		select {
+		case slots <- true:
+		default:
+			c.Close()
+			continue
+		}
+		s.wg.Add(1)
+		go func() { defer s.wg.Done(); defer func() { <-slots }(); defer c.Close(); s.handle(ctx, c) }()
+	}
+}
+func frame(c net.Conn, v any) error {
+	data, e := json.Marshal(v)
+	if e != nil {
+		return e
+	}
+	if e = binary.Write(c, binary.BigEndian, uint32(len(data))); e != nil {
+		return e
+	}
+	_, e = c.Write(data)
+	return e
+}
+func read(c net.Conn, v any, limit uint32) error {
+	var n uint32
+	if e := binary.Read(c, binary.BigEndian, &n); e != nil {
+		return e
+	}
+	if n > limit {
+		return denied
+	}
+	data := make([]byte, n)
+	if _, e := io.ReadFull(c, data); e != nil {
+		return e
+	}
+	return json.Unmarshal(data, v)
+}
+
+type packet struct {
+	Token   string
+	Request Request
+}
+
+func (s *Service) handle(ctx context.Context, c net.Conn) {
+	c.SetDeadline(time.Now().Add(8 * time.Second))
+	var p packet
+	if read(c, &p, 8192) != nil {
+		return
+	}
+	if p.Request.Op == "stream" {
+		h := s.hub
+		h.mu.Lock()
+		k := hash(p.Token)
+		d, ok := h.db.Devices[k]
+		i := h.db.Invites[p.Request.ID]
+		now := time.Now().Unix()
+		if !ok || i == nil || !i.Room.Relay || !i.Accepted || i.Until <= now || d.Expires <= now || !h.online(i.Source, now) || d.ID != i.Source && d.ID != i.Recipient {
+			h.mu.Unlock()
+			return
+		}
+		host := d.ID == i.Source
+		ch := h.streams[i.ID]
+		if ch == nil {
+			ch = make(chan struct{})
+			h.streams[i.ID] = ch
+		}
+		h.mu.Unlock()
+		if frame(c, true) != nil {
+			return
+		}
+		c.SetDeadline(time.Time{})
+		run, cancel := context.WithCancel(ctx)
+		defer cancel()
+		go func() {
+			select {
+			case <-ch:
+				cancel()
+			case <-run.Done():
+			}
+		}()
+		h.relay.Pair(run, p.Request.ID, host, c)
+		return
+	}
+	v, e := s.hub.apply(p.Token, p.Request)
+	if e != nil {
+		var pe *os.PathError
+		if errors.As(e, &pe) {
+			v.Error = "Unable to save community data."
+		} else {
+			v.Error = e.Error()
+		}
+	}
+	frame(c, v)
+}
+
+type login struct{ Address, Pin, Token string }
+
+func parse(code string) (login, error) {
+	parts := strings.Split(strings.TrimSpace(code), "/")
+	if len(parts) != 4 || parts[0] != "GH7" || len(parts[2]) != 64 || len(parts[3]) < 20 || len(code) > 512 {
+		return login{}, errors.New("Paste the complete Game Harbor code.")
+	}
+	addr, e := netip.ParseAddrPort(parts[1])
+	if e != nil || !addr.Addr().Is4() || !addr.Addr().IsGlobalUnicast() && !addr.Addr().IsLoopback() || addr.Port() < 1024 {
+		return login{}, errors.New("Invalid community address.")
+	}
+	return login{parts[1], parts[2], parts[3]}, nil
+}
+func (l login) dial(ctx context.Context) (net.Conn, error) {
+	// Self-hosted endpoints authenticate against the exact certificate in the private code.
+	config := &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true, VerifyConnection: func(cs tls.ConnectionState) error {
+		if len(cs.PeerCertificates) == 0 || hash(string(cs.PeerCertificates[0].Raw)) != l.Pin {
+			return errors.New("Wrong Game Harbor host.")
+		}
+		roots := x509.NewCertPool()
+		roots.AddCert(cs.PeerCertificates[0])
+		_, e := cs.PeerCertificates[0].Verify(x509.VerifyOptions{Roots: roots, DNSName: "community.gameharbor.internal"})
+		return e
+	}}
+	d := tls.Dialer{Config: config, NetDialer: &net.Dialer{Timeout: 4 * time.Second}}
+	return d.DialContext(ctx, "tcp4", l.Address)
+}
+func (l login) call(q Request) (View, error) {
+	c, e := l.dial(context.Background())
+	if e != nil {
+		return View{}, errors.New("Cannot reach this community. Check the host and connection.")
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(6 * time.Second))
+	var v View
+	if e = frame(c, packet{l.Token, q}); e == nil {
+		e = read(c, &v, 16<<20)
+	}
+	if e != nil {
+		return View{}, errors.New("Community connection interrupted.")
+	}
+	if v.Error != "" {
+		return View{}, errors.New(v.Error)
+	}
+	return v, nil
+}

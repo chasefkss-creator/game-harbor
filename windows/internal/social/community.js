@@ -1,0 +1,142 @@
+function startCommunity(rpc){
+ const $=id=>document.getElementById(id);
+ let state={},page='friends',thread='',busy=false,prior,first=true,dirty=false;
+ const node=(tag,text='',cls='')=>{const e=document.createElement(tag);e.textContent=text;e.className=cls;return e};
+ const button=(text,fn,primary)=>{const b=node('button',text,primary?'go':'');b.type='button';b.onclick=fn;return b};
+ const card=(parent,label)=>{const c=node('div','','card');c.append(node('strong',label));parent.append(c);return c};
+ const row=parent=>{const r=node('div','','bar');parent.append(r);return r};
+ const on=(id,f)=>$(id).onclick=f;
+ const note=t=>$('socialStatus').textContent=t;
+ const name=p=>p.Avatar+' '+p.Name;
+ const value=id=>$(id).value.trim();
+ const hideCode=()=>$('socialSecret').replaceChildren();
+ function showSecret(label,code){
+   hideCode();const c=card($('socialSecret'),label);c.append(node('p',code));
+   row(c).append(copy('Copy code',code),button('Hide',hideCode));
+   c.scrollIntoView({block:'nearest'});
+   setTimeout(()=>{if(c.isConnected)c.remove()},90000);
+ }
+ function copy(label,text){
+   return button(label,()=>{const a=node('textarea');a.value=text;document.body.append(a);a.select();
+    try{note(document.execCommand('copy')?'Copied.':'Select the text to copy it.')}finally{a.remove()}});
+ }
+ function navigate(next){page=next;render()}
+ function action(label,Op,Target,ID){return button(label,()=>run(Op,{Target,ID}))}
+ function render(){
+  const s=state,me=s.Me?.Name,alerts=s.Alerts||0;
+  $('welcome').hidden=!!me;$('signedIn').hidden=!me;
+  $('communityTitle').textContent=me?name(s.Me):'Friends & chat';
+  $('people').textContent='Friends & chat'+(alerts?' ('+alerts+')':'');
+  if(!me)return;
+  const invites=(s.Invites||[]).filter(i=>i.To===me&&!i.Accepted).length;
+  $('socialTabs').replaceChildren(...[['friends','Friends',s.Incoming?.length],['messages','Chat',s.Unread],['invites','Invitations',invites],['profile','Profile']].map(([id,label,n])=>{
+   const b=button(label+(n?' · '+n:''),()=>navigate(id));b.setAttribute('aria-pressed',page===id);
+   $(id+'Page').hidden=page!==id;return b;
+  }));
+  const list=$('socialFriends');list.replaceChildren();
+  if(s.Hosted)list.append(button('Share community code',()=>run('code')),button('Replace code',()=>confirm('Invalidate the old registration code? Signed-in users keep access.')&&run('rotate')));
+  for(const n of s.Incoming||[])row(card(list,n+' wants to be friends')).append(action('Accept','accept',n),action('Decline','remove',n),action('Block','block',n));
+  for(const n of s.Outgoing||[])row(card(list,'Waiting for '+n)).append(action('Cancel request','remove',n));
+  if(!s.Friends?.length)list.append(node('p','Ask a friend to join the same community, then add their username.'));
+  for(const friend of s.Friends||[]){
+    const n=friend.Name,c=card(list,name(friend)+(friend.Online?' · Online':''));
+    if(friend.Minecraft)c.append(node('p','Minecraft · '+friend.Minecraft));
+    row(c).append(button('Chat',()=>run('chat',{Target:n}),true),action(s.Muted?.includes(n)?'Unmute':'Mute','mute',n),
+     button('Remove',()=>confirm('Remove '+n+'? You will leave shared group chats.')&&run('remove',{Target:n})),
+     button('Block',()=>confirm('Block '+n+' and leave shared chats?')&&run('block',{Target:n})));
+    for(const room of s.Rooms||[]){
+     const invite=Relay=>{
+       const msg=room.Game==='Minecraft'?'Invite '+n+' to Minecraft '+room.Version+'? On a restricted world this approves '+(friend.Minecraft||'their Java name')+' for this session. Verify the name before continuing.':'Send '+n+' the join details for '+room.Game+'?';
+       if(confirm(msg))run('invite',{Target:n,Room:{Session:room.Session,Relay},Minecraft:friend.Minecraft},'Invitation sent.');
+     };
+     const bar=row(c);
+     bar.append(button('Invite to '+room.Game,()=>invite(false)));
+     if(room.Game!=='Valheim')bar.append(button('Invite via relay',()=>invite(true)));
+    }
+  }
+  if(!s.Rooms?.length)list.append(node('p','Start a server to invite friends here.'));
+  else list.append(node('p','Use a direct invite on the same home network. The relay requires a community reachable from both networks. Valheim crossplay uses a join code.'));
+  const chats=s.Threads||[];
+  const title=t=>t.Title||t.Members.filter(n=>n!==me).join(', ')||'Archived chat';
+  const current=chats.find(t=>t.ID===thread);
+  $('threads').replaceChildren(...chats.map(t=>button(title(t)+(t.Unread[me]?' ('+t.Unread[me]+')':''),()=>{
+   if(thread!==t.ID)$('chatText').value='';
+   thread=t.ID;run('read',{ID:thread});
+  },thread===t.ID)));
+  $('chatTitle').textContent=current?title(current)+' · '+current.Members.join(', '):'Select a conversation or choose Chat beside a friend.';
+  $('composer').hidden=!current;
+  const log=$('timeline');
+  if(log.dataset.last!==JSON.stringify(current||{})){
+   log.dataset.last=JSON.stringify(current||{});log.replaceChildren();
+   for(const m of current?.Messages||[]){const p=node('p');p.append(node('b',m.From+'  ·  '+new Date(m.At*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})+'   '),m.Text);log.append(p)}
+   log.scrollTop=log.scrollHeight;
+  }
+  const inbox=$('liveInvites');inbox.replaceChildren();
+  if(!s.Invites?.length)inbox.append(node('p','No game invitations yet. Invitations expire after 15 minutes or when the session ends.'));
+  for(const i of s.Invites||[]){
+   const mine=i.From===me,r=i.Room,c=card(inbox,[r.Game,r.Version,r.Pack].filter(Boolean).join(' · '));
+   c.append(node('p',(mine?'To '+i.To:'From '+i.From)+(i.Accepted?' · Accepted':' · Expires '+new Date(i.Until*1000).toLocaleTimeString())+(r.Relay?' · Game relay':'')));
+   const bar=row(c);
+   if(!mine&&!i.Accepted)bar.append(button('Accept invite',()=>run('join',{ID:i.ID}),true));
+   if(!mine&&i.Accepted){
+    if(r.Address){
+     c.append(node('p',(r.Game==='Minecraft'?'Minecraft Java → Multiplayer → Direct Connection · ':'Join details · ')+r.Address));
+     bar.append(copy('Copy join details',r.Address));
+    }else c.append(node('p','Use the device that accepted this invite and keep Game Harbor open.'));
+   }
+   bar.append(button('Chat',()=>run('chat',{Target:mine?i.To:i.From})),button(i.Accepted?'Close invitation':mine?'Cancel':'Decline',()=>run('close',{ID:i.ID})));
+  }
+  if(!dirty){$('avatar').value=s.Me.Avatar;$('mcName').value=s.Me.Minecraft;$('visible').checked=s.Visible}
+  const devices=$('deviceList');devices.replaceChildren();
+  for(const d of s.Devices||[]){const b=row(devices);b.append(node('span',d.Label));if(!d.Label.endsWith('(this device)'))b.append(action('Sign out device','unlink','',d.ID))}
+  $('privacy').replaceChildren();
+  for(const n of s.Blocked||[])row(card($('privacy'),n)).append(action('Unblock','unblock',n));
+ }
+ let queued,wait=0;
+ async function run(Op,args={},message=''){
+  if(busy){if(Op!=='poll')queued=()=>run(Op,args,message);return}
+  if(Op==='poll'&&Date.now()<wait)return;
+  busy=true;
+  try{
+   if(Op!=='poll'){hideCode();note('')}
+   const s=await rpc({Op,...args});
+   $('socialAlert').textContent='';wait=0;
+   if(s.Code){
+    if(Op==='host'&&page==='friends'&&!state.Me?.Name){$('registration').value=s.Code;note('Community started. Choose a username below.')}
+    else showSecret('Share only with people you trust',s.Code);
+    return
+   }
+   if(s.Secret)showSecret(Op==='device'?'Use once on your other device within 10 minutes':'Save privately. This replaces the old recovery code.',s.Secret);
+   if(s.Current){page='messages';thread=s.Current;$('chatText').value=''}
+   if(Op==='profile')dirty=false;
+   if(['register','link','recover','logout','forget'].includes(Op)){
+    $('registration').value=$('signCode').value=$('chatText').value='';dirty=false;thread='';page='friends';
+    if(!s.Me?.Name){$('timeline').replaceChildren();$('timeline').removeAttribute('data-last')}
+   }
+   if(Op==='say')$('chatText').value='';
+   if(message)note(message);
+   if(!first&&s.Alerts>prior){note('New activity in Friends & chat.');document.title='('+s.Alerts+') Game Harbor'}
+   if(!s.Alerts)document.title='Game Harbor';
+   first=false;prior=s.Alerts;
+   const changed=JSON.stringify(state)!==JSON.stringify(s);
+   state=s;if(changed||Op!=='poll')render();
+  }catch(e){$('socialAlert').textContent=String(e);if(Op==='poll')wait=Date.now()+12000}
+  finally{busy=false;if(queued){const next=queued;queued=null;next()}}
+ }
+ for(const icon of ['⚓','🌊','🌙','🦊','🐙','🐳','🌲','🚀'])$('avatar').add(new Option(icon,icon));
+ for(const id of ['avatar','mcName','visible'])$(id).oninput=()=>dirty=true;
+ on('hostCommunity',()=>run('host'));
+ on('rejoin',()=>run('move',{Key:value('newEndpoint')}));on('restartHost',()=>run('host'));
+ on('register',()=>run('register',{Name:value('handle'),Key:value('registration')},'Account created. Save the recovery code above.'));
+ on('linkDevice',()=>run('link',{Key:value('signCode'),Text:value('newEndpoint')}));
+ on('recoverAccount',()=>confirm('Sign out all devices and use this recovery code?')&&run('recover',{Key:value('signCode'),Text:value('newEndpoint')},'Recovered. Save the new recovery code above.'));
+ on('savePerson',()=>run('profile',{Minecraft:value('mcName'),Avatar:value('avatar'),Visible:$('visible').checked},'Profile saved.'));
+ on('getDevice',()=>run('device'));on('getBackup',()=>run('backup'));
+ on('signOut',()=>confirm('Do you have a recovery code or another signed-in device? Sign out here?')&&run('logout'));
+ on('forgetLogin',()=>confirm('Clear this local login? This will not revoke it on the host. You will need another device or your recovery code.')&&run('forget'));
+ on('sendRequest',()=>run('request',{Target:value('lookup')}));
+ on('makeGroup',()=>run('chat',{Target:value('groupMembers'),Text:value('groupName')}));
+ on('sendMessage',()=>run('say',{ID:thread,Text:value('chatText')}));
+ $('chatText').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)$('sendMessage').click()};
+ run('poll');setInterval(()=>run('poll'),4500);
+}

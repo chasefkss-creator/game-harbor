@@ -1,0 +1,55 @@
+<style>
+#social{font:15px/1.45 "Segoe UI",sans-serif;color:#f4f4ff;padding:6px;margin-bottom:20px}
+#social *{box-sizing:border-box}#social h2,#social h3{margin:6px 0 12px;color:#f9f8ff}
+#social p{color:#c2c8e1;margin:8px 0 12px}#social button,#social input:not([type=checkbox]),#social select{font:inherit;border-radius:11px;min-height:40px;border:1px solid #50587f;padding:8px 13px;color:#f2f1ff;background:#242946;width:auto;max-width:100%}
+#social button{cursor:pointer;background:#363d64;font-weight:600}
+#social button:hover{border-color:#c8b6ff}
+#social .go,#social button[aria-pressed=true]{color:#151330;background:#b9a2ff}
+#social .bar,#social nav{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0}
+#social .card{margin:9px 0;padding:14px 16px;border:1px solid #414967;background:#101630;border-radius:14px;overflow-wrap:anywhere}
+#social .card>strong{display:block;font-size:16px}#social .chatlog{max-height:240px;overflow:auto;word-break:break-word}
+#social .chatlog p{margin:6px 0}#social .chatlog b,#socialStatus{color:#9aecd0}
+#social .wide{flex:1;min-width:145px}#social summary{cursor:pointer;padding:10px 0}
+#social [hidden]{display:none!important}#social label{display:block;margin:10px 0}
+#socialSecret{overflow-wrap:anywhere;user-select:text}#socialAlert{color:#ffc598}
+</style>
+<div id="social">
+<h2 id="communityTitle">Friends &amp; chat</h2>
+<div id="socialStatus" role="status"></div><div id="socialAlert" role="alert"></div>
+<div id="socialSecret"></div>
+<div id="welcome">
+<p>Use one community for your friends and devices. The computer hosting it needs to stay online.</p>
+<div class="card"><strong>Create your account</strong>
+<p>Have a community code? Paste it below. If you’re the first person here, start a community on this PC. This opens a private service on your home network while Game Harbor is running.</p>
+<button id="hostCommunity">Start a home community</button>
+<div class="bar"><input id="registration" class="wide" type="password" placeholder="Community code" aria-label="Community code"><input id="handle" placeholder="Username" aria-label="Username" maxlength="24"><button id="register" class="go">Create account</button></div>
+<p>Only join a host you trust. The host stores accounts, messages and connection details. Anyone with the community code can register.</p></div>
+<div class="card"><strong>Already have an account?</strong><p>On a signed-in device open Profile → Link a device, or use your saved recovery code.</p>
+<div class="bar"><input id="signCode" class="wide" type="password" placeholder="Device or recovery code" aria-label="Device or recovery code"><button id="linkDevice">Link device</button><button id="recoverAccount">Recover account</button></div></div>
+</div>
+<div id="signedIn" hidden>
+<nav id="socialTabs"></nav>
+<section id="friendsPage">
+<div class="bar"><input id="lookup" placeholder="Exact username" aria-label="Exact username" maxlength="24"><button id="sendRequest" class="go">Add friend</button></div>
+<div id="socialFriends"></div></section>
+<section id="messagesPage" hidden>
+<details><summary>New group chat</summary><div class="bar"><input id="groupName" placeholder="Group name" maxlength="40"><input class="wide" id="groupMembers" placeholder="Friends, separated by commas"><button id="makeGroup">Create group</button></div><p>Everyone in the group must be friends with each other.</p></details>
+<div id="threads" class="bar"></div>
+<div class="card"><strong id="chatTitle"></strong><div id="timeline" class="chatlog"></div>
+<div id="composer" class="bar"><input class="wide" id="chatText" maxlength="500" placeholder="Write a message" aria-label="Message"><button id="sendMessage" class="go">Send</button></div>
+<p>Game Harbor keeps the latest 200 messages per chat on the community host.</p></div></section>
+<section id="invitesPage" hidden><div id="liveInvites"></div></section>
+<section id="profilePage" hidden>
+<div class="card"><strong>My profile</strong>
+<div class="bar"><select id="avatar" aria-label="Avatar"></select><input id="mcName" placeholder="Minecraft Java name" maxlength="16" aria-label="Minecraft name"><button id="savePerson" class="go">Save profile</button></div>
+<label><input type="checkbox" id="visible"> Show friends when I’m online</label>
+<p>Friends can see your avatar and Minecraft name. Minecraft still checks your game login.</p></div>
+<div class="card"><strong>Devices &amp; recovery</strong><div id="deviceList"></div>
+<div class="bar"><button id="getDevice">Link a device</button><button id="getBackup">New recovery code</button><button id="signOut">Sign out</button></div>
+<p>Save your recovery code privately before signing out. Recovery signs out every other device.</p></div>
+<div id="privacy"></div>
+</section></div>
+<details><summary>Connection help</summary><p>If the host changed addresses, paste a new community code from the same host here. Then reconnect or use the recovery box above.</p>
+<div class="bar"><input type="password" id="newEndpoint" class="wide" aria-label="Updated community code" placeholder="Updated community code"><button id="rejoin">Reconnect</button><button id="restartHost">Restart my home community</button></div>
+<button id="forgetLogin">Clear login from this PC</button></details>
+</div>

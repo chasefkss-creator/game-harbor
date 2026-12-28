@@ -1,0 +1,585 @@
+// Package social is the private, invitation-only Game Harbor community service.
+package social
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+)
+
+type Request struct {
+	Op, Key, Name, Avatar, Minecraft, Target, Text, ID, Device string
+	Visible                                                    bool
+	Room                                                       Room
+	Active                                                     []string
+}
+type Room struct {
+	Game, Session, Version, Pack, Address string
+	Relay                                 bool
+}
+type Person struct {
+	Name, Avatar, Minecraft string
+	Online                  bool
+}
+type device struct {
+	Owner, Label, ID string
+	Expires          int64
+}
+type account struct {
+	Person
+	Visible                 bool
+	Recovery, Link, Pending string
+	Until                   int64
+	Relations               map[string]string
+	Muted                   map[string]bool
+}
+type Message struct {
+	From, Text string
+	At         int64
+}
+type Thread struct {
+	ID, Title string
+	Members   []string
+	Messages  []Message
+	Unread    map[string]int
+}
+type Invite struct {
+	ID, From, To, Source, Recipient string
+	Room                            Room
+	Until                           int64
+	Accepted                        bool
+}
+type database struct {
+	Users   map[string]*account
+	Devices map[string]device
+	Threads map[string]*Thread
+	Invites map[string]*Invite
+}
+type Hub struct {
+	mu                 sync.Mutex
+	db                 database
+	file, registration string
+	last               map[string]int64
+	rate               map[string][]int64
+	registrations      []int64
+	relay              Relay
+	streams            map[string]chan struct{}
+}
+type View struct {
+	Me                                 Person
+	Visible                            bool
+	Friends                            []Person
+	Incoming, Outgoing, Blocked, Muted []string
+	Devices                            []device
+	Current                            string
+	Threads                            []Thread
+	Invites                            []Invite
+	Unread, Alerts                     int
+	Secret, Token, Error               string
+}
+
+func secret() string       { return rand.Text() }
+func hash(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
+func save(file string, data any) error {
+	b, e := json.Marshal(data)
+	if e != nil {
+		return e
+	}
+	f, e := os.CreateTemp(filepath.Dir(file), ".harbor-*")
+	if e != nil {
+		return e
+	}
+	defer os.Remove(f.Name())
+	_, e = f.Write(b)
+	if e == nil {
+		e = f.Sync()
+	}
+	ce := f.Close()
+	if e != nil {
+		return e
+	}
+	if ce != nil {
+		return ce
+	}
+	return os.Rename(f.Name(), file)
+}
+func openHub(root, key string) (*Hub, error) {
+	h := &Hub{streams: map[string]chan struct{}{}, file: filepath.Join(root, "community.json"), registration: key, last: map[string]int64{}, rate: map[string][]int64{}}
+	h.db = database{map[string]*account{}, map[string]device{}, map[string]*Thread{}, map[string]*Invite{}}
+	b, e := os.ReadFile(h.file)
+	if !os.IsNotExist(e) {
+		if e != nil {
+			return nil, e
+		}
+		if e = json.Unmarshal(b, &h.db); e != nil {
+			return nil, e
+		}
+	}
+	// A restart ends live game handshakes, but not accounts or chats.
+	h.db.Invites = map[string]*Invite{}
+	return h, nil
+}
+func valid(s string, n int) bool {
+	return strings.TrimSpace(s) != "" && len([]rune(s)) <= n && strings.IndexFunc(s, func(r rune) bool { return !unicode.IsPrint(r) }) < 0
+}
+
+var username = regexp.MustCompile("^[a-zA-Z0-9_]{3,24}$")
+var mc = regexp.MustCompile("^[a-zA-Z0-9_]{3,16}$")
+var icons = []string{"⚓", "🌊", "🌙", "🦊", "🐙", "🐳", "🌲", "🚀"}
+var denied = errors.New("That action is unavailable. Refresh and try again.")
+var expired = errors.New("Sign in again using a device link or recovery code.")
+
+func (h *Hub) removeInvite(id string) {
+	delete(h.db.Invites, id)
+	if ch := h.streams[id]; ch != nil {
+		close(ch)
+		delete(h.streams, id)
+	}
+	h.relay.CloseInvite(id)
+}
+func (h *Hub) drop(key string) {
+	d := h.db.Devices[key]
+	delete(h.db.Devices, key)
+	delete(h.last, key)
+	for id, i := range h.db.Invites {
+		if i.Source == d.ID || i.Recipient == d.ID {
+			h.removeInvite(id)
+		}
+	}
+}
+func (h *Hub) prune(now int64) bool {
+	dirty := false
+	for k, d := range h.db.Devices {
+		if d.Expires <= now {
+			h.drop(k)
+			dirty = true
+		}
+	}
+	for id, i := range h.db.Invites {
+		if i.Until <= now || !h.online(i.Source, now) {
+			h.removeInvite(id)
+			dirty = true
+		}
+	}
+	return dirty
+}
+func (h *Hub) online(id string, now int64) bool {
+	for k, d := range h.db.Devices {
+		if d.ID == id && h.last[k] > now-35 {
+			return true
+		}
+	}
+	return false
+}
+func (h *Hub) apply(token string, q Request) (View, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := time.Now().Unix()
+	dirty := h.prune(now)
+	key := hash(token)
+	var before []byte
+	if q.Op != "poll" && q.Op != "heartbeat" || dirty {
+		before, _ = json.Marshal(h.db)
+	}
+	v := View{}
+	var e error
+	if q.Op == "register" || q.Op == "link" || q.Op == "recover" {
+		v.Token, e = h.signin(q, now)
+		key = hash(v.Token)
+		dirty = true
+	} else if d, ok := h.db.Devices[key]; !ok {
+		return View{}, expired
+	} else {
+		if user := h.db.Users[d.Owner]; user.Pending == key {
+			if before == nil {
+				before, _ = json.Marshal(h.db)
+			}
+			dirty = true
+			user.Pending = ""
+			user.Recovery = ""
+			user.Link = ""
+			for k, old := range h.db.Devices {
+				if old.Owner == d.Owner && k != key {
+					h.drop(k)
+				}
+			}
+			v.Secret = secret()
+			user.Recovery = hash(v.Secret)
+		}
+		if d.Expires < now+150*86400 {
+			if before == nil {
+				before, _ = json.Marshal(h.db)
+			}
+			dirty = true
+			d.Expires = now + 180*86400
+			h.db.Devices[key] = d
+		}
+		if q.Op == "heartbeat" && !dirty {
+			h.last[key] = now
+			return v, nil
+		}
+		if q.Op == "poll" || q.Op == "heartbeat" {
+			for id, i := range h.db.Invites {
+				if q.Op == "poll" && i.Source == d.ID && !slices.Contains(q.Active, i.Room.Session) {
+					if before == nil {
+						before, _ = json.Marshal(h.db)
+					}
+					h.removeInvite(id)
+					dirty = true
+				}
+			}
+		} else {
+			dirty = true
+			stamp := h.rate[d.Owner]
+			if len(stamp) >= 15 && stamp[0] > now-10 {
+				return View{}, errors.New("Please wait a moment before trying again.")
+			}
+			h.rate[d.Owner] = append(stamp[max(0, len(stamp)-14):], now)
+			e = h.change(d, key, q, &v, now)
+		}
+	}
+	if q.Op == "register" && e == nil {
+		v.Secret = secret()
+		h.db.Users[h.db.Devices[key].Owner].Recovery = hash(v.Secret)
+	}
+	if dirty {
+		if e == nil {
+			e = save(h.file, h.db)
+		}
+		if e != nil {
+			h.db = database{}
+			_ = json.Unmarshal(before, &h.db)
+			return View{}, e
+		}
+	}
+	if _, ok := h.db.Devices[key]; ok && q.Op != "recover" {
+		h.last[key] = now
+		h.view(key, &v, now)
+	}
+	return v, nil
+}
+func (h *Hub) signin(q Request, now int64) (string, error) {
+	name := strings.ToLower(q.Name)
+	if !username.MatchString(name) || !valid(q.Device, 60) {
+		return "", errors.New("Use 3–24 letters, digits or underscores for your username.")
+	}
+	u := h.db.Users[name]
+	switch q.Op {
+	case "register":
+		if q.Key != h.registration || h.registration == "" {
+			return "", denied
+		}
+		if len(h.registrations) >= 10 && h.registrations[0] > now-60 {
+			return "", errors.New("Wait a minute before creating another account.")
+		}
+		h.registrations = append(h.registrations[max(0, len(h.registrations)-9):], now)
+		if u != nil {
+			return "", errors.New("That username is already taken here.")
+		}
+		if len(h.db.Users) >= 250 {
+			return "", errors.New("This community is full.")
+		}
+		u = &account{Person: Person{Name: name, Avatar: icons[0]}, Relations: map[string]string{}, Muted: map[string]bool{}}
+		h.db.Users[name] = u
+	case "link":
+		if u == nil || u.Link != hash(q.Key) || u.Until <= now {
+			return "", denied
+		}
+		u.Link = ""
+	case "recover":
+		if u == nil || u.Recovery != hash(q.Key) {
+			return "", denied
+		}
+		if u.Pending != "" {
+			h.drop(u.Pending)
+		}
+	}
+	count := 0
+	for _, d := range h.db.Devices {
+		if d.Owner == name {
+			count++
+		}
+	}
+	if count >= 10 && q.Op != "recover" {
+		return "", errors.New("Remove an old device first.")
+	}
+	t := secret()
+	if q.Op == "recover" {
+		u.Pending = hash(t)
+	}
+	h.db.Devices[hash(t)] = device{name, q.Device, secret(), now + 180*86400}
+	return t, nil
+}
+func (h *Hub) change(d device, key string, q Request, v *View, now int64) error {
+	me := d.Owner
+	u := h.db.Users[me]
+	name := strings.ToLower(strings.TrimSpace(q.Target))
+	other := h.db.Users[name]
+	friends := other != nil && u.Relations[name] == "friend" && other.Relations[me] == "friend"
+	switch q.Op {
+	case "logout":
+		h.drop(key)
+	case "unlink":
+		for k, a := range h.db.Devices {
+			if a.ID == q.ID && a.Owner == me && k != key {
+				h.drop(k)
+				return nil
+			}
+		}
+		return denied
+	case "device":
+		v.Secret = secret()
+		u.Link = hash(v.Secret)
+		u.Until = now + 600
+	case "backup":
+		if u.Pending != "" {
+			h.drop(u.Pending)
+			u.Pending = ""
+		}
+		v.Secret = secret()
+		u.Recovery = hash(v.Secret)
+	case "profile":
+		if !slices.Contains(icons, q.Avatar) || q.Minecraft != "" && !mc.MatchString(q.Minecraft) {
+			return errors.New("Check the avatar and Minecraft Java name.")
+		}
+		u.Avatar = q.Avatar
+		u.Minecraft = q.Minecraft
+		u.Visible = q.Visible
+	case "request", "accept", "remove", "block", "unblock", "mute":
+		if other == nil || name == me {
+			return errors.New("Check your friend’s exact username.")
+		}
+		switch q.Op {
+		case "request":
+			if u.Relations[name] != "" || other.Relations[me] != "" {
+				return denied
+			}
+			u.Relations[name] = "sent"
+			other.Relations[me] = "incoming"
+		case "accept":
+			if u.Relations[name] != "incoming" || other.Relations[me] != "sent" {
+				return denied
+			}
+			u.Relations[name] = "friend"
+			other.Relations[me] = "friend"
+		case "unblock":
+			if u.Relations[name] != "blocked" {
+				return denied
+			}
+			delete(u.Relations, name)
+		case "mute":
+			if !friends {
+				return denied
+			}
+			u.Muted[name] = !u.Muted[name]
+		default:
+			if u.Relations[name] == "blocked" {
+				return denied
+			}
+			delete(u.Relations, name)
+			if other.Relations[me] != "blocked" {
+				delete(other.Relations, me)
+			}
+			if q.Op == "block" {
+				u.Relations[name] = "blocked"
+			}
+			for id, i := range h.db.Invites {
+				if i.From == me && i.To == name || i.From == name && i.To == me {
+					h.removeInvite(id)
+				}
+			}
+			for _, t := range h.db.Threads {
+				if slices.Contains(t.Members, me) && slices.Contains(t.Members, name) && len(t.Members) > 2 {
+					t.Members = slices.DeleteFunc(t.Members, func(s string) bool { return s == me })
+					delete(t.Unread, me)
+				}
+			}
+		}
+	case "chat":
+		members := []string{me}
+		for _, n := range strings.Split(name, ",") {
+			n = strings.TrimSpace(n)
+			if u.Relations[n] != "friend" || slices.Contains(members, n) {
+				return errors.New("Choose different friends.")
+			}
+			members = append(members, n)
+		}
+		if len(members) == 2 {
+			q.Text = ""
+		}
+		if len(members) > 12 || len(members) > 2 && !valid(q.Text, 40) {
+			return errors.New("Name your group and select up to 11 friends.")
+		}
+		for _, a := range members {
+			for _, b := range members {
+				if a != b && h.db.Users[a].Relations[b] != "friend" {
+					return errors.New("All group members must be friends.")
+				}
+			}
+		}
+		sort.Strings(members)
+		for _, t := range h.db.Threads {
+			if slices.Equal(t.Members, members) && (t.Title == "") == (q.Text == "") {
+				v.Current = t.ID
+				return nil
+			}
+		}
+		if len(h.db.Threads) >= 1000 {
+			return denied
+		}
+		id := secret()
+		v.Current = id
+		h.db.Threads[id] = &Thread{ID: id, Title: q.Text, Members: members, Unread: map[string]int{}}
+	case "say", "read":
+		t := h.db.Threads[q.ID]
+		if t == nil || !slices.Contains(t.Members, me) {
+			return denied
+		}
+		for _, m := range t.Members {
+			if m != me && u.Relations[m] != "friend" {
+				return denied
+			}
+		}
+		if q.Op == "say" {
+			if !valid(q.Text, 500) {
+				return errors.New("Use a message of 1–500 characters.")
+			}
+			t.Messages = append(t.Messages[max(0, len(t.Messages)-199):], Message{me, q.Text, now})
+			for _, m := range t.Members {
+				if m != me && !h.db.Users[m].Muted[me] {
+					t.Unread[m]++
+				}
+			}
+		}
+		t.Unread[me] = 0
+	case "invite":
+		r := q.Room
+		if !friends || !valid(r.Session, 64) || !valid(r.Address, 100) || len(r.Pack) > 120 || len(r.Version) > 24 || !slices.Contains([]string{"Minecraft", "Valheim", "Palworld", "Project Zomboid"}, r.Game) || r.Relay && r.Game != "Minecraft" && !udpGame(r.Game) {
+			return denied
+		}
+		for _, i := range h.db.Invites {
+			if i.From == me && i.To == name && i.Room.Game == r.Game {
+				return errors.New("Close your existing invite first.")
+			}
+		}
+		if r.Game == "Minecraft" && q.Minecraft != other.Minecraft {
+			return errors.New("Your friend’s Minecraft name changed. Refresh before inviting.")
+		}
+		if r.Relay {
+			r.Address = ""
+		}
+		id := secret()
+		h.db.Invites[id] = &Invite{ID: id, From: me, To: name, Source: d.ID, Room: r, Until: now + 900}
+	case "join", "close":
+		i := h.db.Invites[q.ID]
+		if i == nil || i.To != me && i.From != me {
+			return denied
+		}
+		if q.Op == "close" {
+			h.removeInvite(i.ID)
+			return nil
+		}
+		if i.To != me || i.Accepted {
+			return denied
+		}
+		i.Accepted = true
+		i.Recipient = d.ID
+		i.Until = now + 86400
+	default:
+		return denied
+	}
+	return nil
+}
+func (h *Hub) view(key string, v *View, now int64) {
+	d := h.db.Devices[key]
+	me := d.Owner
+	u := h.db.Users[me]
+	v.Me = u.Person
+	v.Visible = u.Visible
+	for k, a := range h.db.Devices {
+		if a.Owner == me {
+			if k == key {
+				a.Label += " (this device)"
+			}
+			v.Devices = append(v.Devices, a)
+		}
+	}
+	for name, rel := range u.Relations {
+		switch rel {
+		case "incoming":
+			v.Incoming = append(v.Incoming, name)
+			v.Alerts++
+		case "sent":
+			v.Outgoing = append(v.Outgoing, name)
+		case "blocked":
+			v.Blocked = append(v.Blocked, name)
+		case "friend":
+			p := h.db.Users[name].Person
+			if h.db.Users[name].Visible {
+				for _, a := range h.db.Devices {
+					if a.Owner == name && h.online(a.ID, now) {
+						p.Online = true
+						break
+					}
+				}
+			}
+			v.Friends = append(v.Friends, p)
+			if u.Muted[name] {
+				v.Muted = append(v.Muted, name)
+			}
+		}
+	}
+	for _, t := range h.db.Threads {
+		if !slices.Contains(t.Members, me) {
+			continue
+		}
+		show := true
+		for _, m := range t.Members {
+			if m != me && u.Relations[m] != "friend" {
+				show = false
+			}
+		}
+		if !show {
+			continue
+		}
+		copyT := *t
+		copyT.Unread = map[string]int{me: t.Unread[me]}
+		copyT.Messages = slices.Clone(t.Messages)
+		v.Unread += t.Unread[me]
+		v.Threads = append(v.Threads, copyT)
+	}
+	for _, i := range h.db.Invites {
+		if i.To != me && i.From != me {
+			continue
+		}
+		c := *i
+		if i.To == me && !i.Accepted {
+			c.Room.Address = ""
+			if !u.Muted[i.From] {
+				v.Alerts++
+			}
+		}
+		if c.Source != d.ID {
+			c.Source = ""
+		}
+		if c.Recipient != d.ID {
+			c.Recipient = ""
+		}
+		v.Invites = append(v.Invites, c)
+	}
+	sort.Slice(v.Threads, func(i, j int) bool { return v.Threads[i].ID < v.Threads[j].ID })
+	sort.Slice(v.Friends, func(i, j int) bool { return v.Friends[i].Name < v.Friends[j].Name })
+	v.Alerts += v.Unread
+}

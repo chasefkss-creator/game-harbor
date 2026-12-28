@@ -1,0 +1,356 @@
+package social
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+type Client struct {
+	mu      sync.Mutex
+	Home    string
+	IP      string
+	server  *Service
+	streams map[string]*bridge
+	beat    context.CancelFunc
+}
+type Screen struct {
+	View
+	Rooms  []Room
+	Hosted bool
+	Code   string
+}
+
+func (c *Client) Close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.stop()
+	if c.server != nil {
+		c.server.Close()
+		c.server = nil
+	}
+}
+func (c *Client) stop() {
+	if c.beat != nil {
+		c.beat()
+		c.beat = nil
+	}
+	for id, b := range c.streams {
+		b.close()
+		delete(c.streams, id)
+	}
+}
+func (c *Client) Handle(q Request, rooms []Room) (Screen, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var result Screen
+	file := filepath.Join(c.Home, "community-login.json")
+	var l login
+	data, e := os.ReadFile(file)
+	if e == nil {
+		if json.Unmarshal(data, &l) != nil {
+			return result, errors.New("Unable to read the community login.")
+		}
+	} else if !os.IsNotExist(e) {
+		return result, e
+	}
+	if q.Op == "forget" {
+		c.stop()
+		if e = os.Remove(file); e != nil && !os.IsNotExist(e) {
+			return result, e
+		}
+		return result, nil
+	}
+	if q.Op == "move" {
+		next, err := parse(q.Key)
+		if err != nil || next.Pin != l.Pin || l.Token == "" {
+			return result, errors.New("Use a current code for the same community.")
+		}
+		l.Address = next.Address
+		if _, err = l.call(Request{Op: "heartbeat"}); err != nil {
+			return result, err
+		}
+		c.stop()
+		if err = save(file, l); err != nil {
+			return result, err
+		}
+		q.Op = "poll"
+	}
+	if c.server == nil && (q.Op == "host" || l.Token != "" && strings.HasPrefix(l.Address, c.IP+":") && exists(filepath.Join(c.Home, "community", "service-key.json"))) {
+		if c.IP == "" {
+			return result, errors.New("Choose your home network first.")
+		}
+		addr := net.JoinHostPort(c.IP, "18879")
+		c.server, e = Start(filepath.Join(c.Home, "community"), addr, "")
+		if e != nil {
+			return result, errors.New("Cannot start this community. Check your network or close the other Game Harbor window.")
+		}
+	}
+	result.Hosted = c.server != nil
+	result.Rooms = rooms
+	if q.Op == "host" || q.Op == "code" || q.Op == "rotate" {
+		if c.server == nil {
+			return result, denied
+		}
+		if q.Op == "rotate" {
+			if err := c.server.rotate(filepath.Join(c.Home, "community")); err != nil {
+				return result, err
+			}
+		}
+		if l.Token != "" && q.Op == "host" && strings.Split(c.server.Code, "/")[2] == l.Pin {
+			l.Address = strings.Split(c.server.Code, "/")[1]
+			c.stop()
+			if e = save(file, l); e != nil {
+				return result, e
+			}
+		}
+		result.Code = c.server.Code
+		return result, nil
+	}
+
+	if q.Op == "heartbeat" || q.Op == "stream" {
+		return result, denied
+	}
+	if q.Op == "register" || q.Op == "link" || q.Op == "recover" {
+		if l.Token != "" {
+			return result, errors.New("Sign out first.")
+		}
+		code := strings.TrimSpace(q.Key)
+		if q.Op != "register" {
+			parts := strings.Split(code, "/")
+			if len(parts) != 5 {
+				return result, errors.New("Use the full device or recovery code.")
+			}
+			q.Name = parts[4]
+			code = strings.Join(parts[:4], "/")
+		}
+		l, e = parse(code)
+		if e != nil {
+			return result, e
+		}
+		if q.Text != "" && q.Op != "register" {
+			next, err := parse(q.Text)
+			if err != nil || next.Pin != l.Pin {
+				return result, denied
+			}
+			l.Address = next.Address
+		}
+		q.Key = l.Token
+		l.Token = ""
+		q.Device, _ = os.Hostname()
+		if !valid(q.Device, 60) {
+			q.Device = "Game Harbor"
+		}
+	} else if l.Token == "" {
+		if q.Op == "poll" {
+			return result, nil
+		}
+		return result, expired
+	}
+	q.Active = nil
+	for _, r := range rooms {
+		q.Active = append(q.Active, r.Session)
+	}
+	if q.Op == "invite" {
+		found := false
+		for _, r := range rooms {
+			if q.Room.Session == r.Session {
+				r.Relay = q.Room.Relay && (r.Game == "Minecraft" || udpGame(r.Game))
+				q.Room = r
+				found = true
+				break
+			}
+		}
+		if !found {
+			return result, errors.New("Start this game before inviting a friend.")
+		}
+	}
+	v, e := l.call(q)
+	if e != nil {
+		return result, e
+	}
+	if v.Token != "" {
+		l.Token = v.Token
+		v.Token = ""
+		if e = save(file, l); e != nil {
+			return result, e
+		}
+		if q.Op == "recover" {
+			v, e = l.call(Request{Op: "poll"})
+			if e != nil {
+				return result, e
+			}
+		}
+	}
+	if q.Op == "logout" {
+		c.stop()
+		if e = os.Remove(file); e != nil {
+			return result, e
+		}
+	}
+	if v.Secret != "" {
+		v.Secret = strings.Join([]string{"GH7", l.Address, l.Pin, v.Secret, v.Me.Name}, "/")
+	}
+	if c.beat == nil && v.Me.Name != "" {
+		ctx, cancel := context.WithCancel(context.Background())
+		c.beat = cancel
+		go func() {
+			tick := time.NewTicker(12 * time.Second)
+			defer tick.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-tick.C:
+					l.call(Request{Op: "heartbeat"})
+				}
+			}
+		}()
+	}
+	result.View = v
+	result.Rooms = rooms
+	c.syncBridges(l, &result)
+	return result, nil
+}
+func exists(file string) bool { _, e := os.Stat(file); return e == nil }
+
+type bridge struct {
+	cancel   context.CancelFunc
+	listener net.Listener
+	ports    []*gamePort
+}
+
+func (b *bridge) close() {
+	b.cancel()
+	for _, p := range b.ports {
+		p.sock.Close()
+	}
+	if b.listener != nil {
+		b.listener.Close()
+	}
+}
+func (c *Client) syncBridges(l login, s *Screen) {
+	if c.streams == nil {
+		c.streams = map[string]*bridge{}
+	}
+	keep := map[string]bool{}
+	for n, i := range s.Invites {
+		if !i.Accepted || !i.Room.Relay || i.Room.Game != "Minecraft" && !udpGame(i.Room.Game) || i.Source == "" && i.Recipient == "" {
+			continue
+		}
+		// Only dial the address of the locally launched Java process, never one from the service.
+		dest := ""
+		if i.Source != "" {
+			for _, r := range s.Rooms {
+				if r.Session == i.Room.Session && r.Game == i.Room.Game {
+					dest = r.Address
+				}
+			}
+			if dest == "" {
+				continue
+			}
+		}
+		keep[i.ID] = true
+		if c.streams[i.ID] == nil {
+			ctx, cancel := context.WithCancel(context.Background())
+			b := &bridge{cancel: cancel}
+			if udpGame(i.Room.Game) {
+				if e := b.openPorts(i.Room.Game, dest); e != nil {
+					b.close()
+					s.Invites[n].Room.Address = "Game port busy. Close the other game and retry."
+					continue
+				}
+			} else if dest == "" {
+				ln, e := net.Listen("tcp4", "127.0.0.1:0")
+				if e != nil {
+					cancel()
+					continue
+				}
+				b.listener = ln
+			}
+			c.streams[i.ID] = b
+			if len(b.ports) > 0 {
+				go b.forwardUDP(ctx, l, i.ID, dest == "")
+			} else {
+				go b.run(ctx, l, i.ID, dest)
+			}
+		}
+		if b := c.streams[i.ID]; len(b.ports) > 0 && dest == "" {
+			s.Invites[n].Room.Address = b.ports[0].sock.LocalAddr().String()
+		}
+		if ln := c.streams[i.ID].listener; ln != nil {
+			s.Invites[n].Room.Address = ln.Addr().String()
+		}
+	}
+	for id, b := range c.streams {
+		if !keep[id] {
+			b.close()
+			delete(c.streams, id)
+		}
+	}
+}
+func (b *bridge) run(ctx context.Context, l login, id, dest string) {
+	for ctx.Err() == nil {
+		var local net.Conn
+		var e error
+		if b.listener != nil {
+			local, e = b.listener.Accept()
+			if e != nil {
+				return
+			}
+		}
+		connectGame(ctx, l, id, dest, local)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+func connectGame(ctx context.Context, l login, id, dest string, local net.Conn) {
+	if local != nil {
+		defer local.Close()
+	}
+	remote, e := l.dial(ctx)
+	if e != nil {
+		return
+	}
+	defer remote.Close()
+	stop := context.AfterFunc(ctx, func() { remote.Close() })
+	defer stop()
+	remote.SetDeadline(time.Now().Add(35 * time.Second))
+	var ok bool
+	if frame(remote, packet{l.Token, Request{Op: "stream", ID: id}}) != nil || read(remote, &ok, 20) != nil || !ok {
+		return
+	}
+	if local == nil {
+		var first [1]byte
+		if _, e = io.ReadFull(remote, first[:]); e != nil {
+			return
+		}
+		d := net.Dialer{Timeout: 3 * time.Second}
+		local, e = d.DialContext(ctx, "tcp4", dest)
+		if e != nil {
+			return
+		}
+		defer local.Close()
+		if _, e = local.Write(first[:]); e != nil {
+			return
+		}
+	}
+	remote.SetDeadline(time.Time{})
+	done := make(chan struct{}, 2)
+	go func() { io.Copy(local, remote); done <- struct{}{} }()
+	go func() { io.Copy(remote, local); done <- struct{}{} }()
+	select {
+	case <-ctx.Done():
+	case <-done:
+	}
+}

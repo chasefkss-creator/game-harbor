@@ -47,8 +47,11 @@ func TestInstallAndReinstall(t *testing.T) {
 	if err := os.WriteFile(exe, []byte("broken"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := deploy(home, start, body); err == nil {
-		t.Fatal("accepted corrupt app")
+	if _, err := deploy(home, start, body); err != nil {
+		t.Fatal(err)
+	}
+	if repaired, err := os.ReadFile(exe); err != nil || !bytes.Equal(repaired, body) {
+		t.Fatal("repair did not restore the verified app")
 	}
 	if _, err := deploy(home, start, nil); err == nil {
 		t.Fatal("accepted empty installer")

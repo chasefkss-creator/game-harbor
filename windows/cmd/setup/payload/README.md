@@ -1,1 +1,1 @@
-The build script stages Game Harbor.exe in this folder for embedding and removes it when the installer is complete. No downloaded files or private configuration belong here.
+The build script stages the application and the Microsoft Edge WebView2 Evergreen Bootstrapper here for embedding. Download the Evergreen Bootstrapper from https://developer.microsoft.com/microsoft-edge/webview2/ and verify its Microsoft signature. Pass its absolute path with the WEBVIEW2_BOOTSTRAPPER environment variable. Keep local data, credentials and the bootstrapper out of Git.

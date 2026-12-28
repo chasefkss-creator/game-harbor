@@ -95,7 +95,16 @@ func deploy(home, start string, payload []byte) (string, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}
-	if _, err := os.Lstat(target); errors.Is(err, os.ErrNotExist) {
+	info, err := os.Lstat(target)
+	repair := errors.Is(err, os.ErrNotExist)
+	if err == nil && info.Mode().IsRegular() {
+		actual, readErr := checksum(target)
+		if readErr != nil {
+			return "", readErr
+		}
+		repair = actual != digest
+	}
+	if repair {
 		temp, err := os.CreateTemp(dir, ".install-*.exe")
 		if err != nil {
 			return "", err
@@ -122,7 +131,7 @@ func deploy(home, start string, payload []byte) (string, error) {
 	} else if err != nil {
 		return "", err
 	}
-	info, err := os.Lstat(target)
+	info, err = os.Lstat(target)
 	if err != nil || !info.Mode().IsRegular() {
 		return "", errors.New("The app file is unavailable.")
 	}

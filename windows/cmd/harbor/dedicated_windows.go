@@ -1,0 +1,890 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"gameharbor/windows/internal/preflight"
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
+	"io"
+	"io/fs"
+	"math"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+type DedicatedGame string
+
+const (
+	Zomboid  DedicatedGame = "zomboid"
+	Palworld DedicatedGame = "palworld"
+)
+
+var (
+	workshopID = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
+	modName    = regexp.MustCompile(`^[\pL\pN_ .,'()!+&@#\[\]-]{1,100}$`)
+)
+
+func validModName(name string) bool {
+	return name != "." && name != ".." && modName.MatchString(name)
+}
+
+type DedicatedMod struct {
+	Workshop, ID, Map string
+}
+
+type HostRoom struct {
+	ID, Name, Password, Admin, Preset, Network string
+	Game                                       DedicatedGame
+	Hours                                      int
+	Settings                                   map[string]float64
+	Mods                                       []DedicatedMod
+	Resume                                     bool
+}
+
+var adminCode = regexp.MustCompile("^[a-f0-9]{28}$")
+
+// Valid restricts incoming plans to the options the local game adapters handle.
+func (room HostRoom) Valid() bool {
+	if !idRE.MatchString(room.ID) || !serverName.MatchString(room.Name) || strings.TrimSpace(room.Name) != room.Name ||
+		room.Network != "lan" || room.Password != "" || !adminCode.MatchString(room.Admin) ||
+		(room.Hours != 0 && room.Hours != 1 && room.Hours != 2 && room.Hours != 4) ||
+		(room.Preset != "standard" && room.Preset != "relaxed" && room.Preset != "hard") {
+		return false
+	}
+	within := func(key string, min, max float64, whole bool) bool {
+		x, ok := room.Settings[key]
+		return ok && x >= min && x <= max && (!whole || x == math.Trunc(x))
+	}
+	if len(room.Settings) != 4 || !within("players", 1, 32, true) || !within("xp", 0.1, 10, false) {
+		return false
+	}
+	switch room.Game {
+	case Palworld:
+		return len(room.Mods) == 0 && within("resources", 0.1, 5, false) && within("capture", 0.1, 10, false)
+	case Zomboid:
+		if len(room.Mods) > 100 || !within("zombies", 0, 4, false) || !within("day", 1, 24, true) {
+			return false
+		}
+		ids := map[string]string{}
+		for _, mod := range room.Mods {
+			if !workshopID.MatchString(mod.Workshop) || !validModName(mod.ID) || (mod.Map != "" && !validModName(mod.Map)) {
+				return false
+			}
+			if old, ok := ids[mod.ID]; ok && old != mod.Workshop {
+				return false
+			}
+			ids[mod.ID] = mod.Workshop
+		}
+		return true
+	}
+	return false
+}
+
+var errServerTemplate = errors.New("Unexpected server defaults. Verify the dedicated server files in Steam.")
+
+func setting(n float64) string { return strconv.FormatFloat(n, 'f', -1, 64) }
+
+func writeOptions(file string, body string) error {
+	if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+		return err
+	}
+	return os.WriteFile(file, []byte(body), 0600)
+}
+
+func zomboidConfig(engine, world string, room HostRoom) error {
+	name := map[string]string{"standard": "Apocalypse", "relaxed": "Rising", "hard": "Extinction"}[room.Preset]
+	template, err := os.ReadFile(filepath.Join(engine, "media/lua/shared/Sandbox", name+".lua"))
+	if err != nil {
+		return errServerTemplate
+	}
+	doc := strings.TrimPrefix(string(template), "\ufeff")
+	header := regexp.MustCompile(`^\s*return\s*\{`)
+	if !header.MatchString(doc) {
+		return errServerTemplate
+	}
+	doc = header.ReplaceAllString(doc, "SandboxVars = {")
+	day, zombies := room.Settings["day"], room.Settings["zombies"]
+	// Build 42 includes 90 minutes between the one-hour and two-hour entries.
+	day += 2
+	if day > 3 {
+		day++
+	}
+	density := 1
+	for _, threshold := range []float64{2.5, 1.6, 1.2, .65, .15} {
+		if zombies < threshold {
+			density++
+		}
+	}
+	for field, value := range map[string]float64{
+		"DayLength": day, "Global": room.Settings["xp"], "PopulationMultiplier": zombies, "Zombies": float64(density),
+	} {
+		pattern := regexp.MustCompile(`(?m)^([ \t]*` + field + `\s*=\s*)[^,\r\n]+`)
+		if len(pattern.FindAllStringIndex(doc, 2)) != 1 {
+			return errServerTemplate
+		}
+		doc = pattern.ReplaceAllString(doc, "${1}"+setting(value))
+	}
+	doc = regexp.MustCompile(`\bVersion\s*=`).ReplaceAllString(doc, "VERSION =")
+	base := filepath.Join(world, "Server", "harbor")
+	if err := writeOptions(base+"_SandboxVars.lua", doc); err != nil {
+		return err
+	}
+
+	var items, mods, maps []string
+	for _, mod := range room.Mods {
+		if !slices.Contains(items, mod.Workshop) {
+			items = append(items, mod.Workshop)
+		}
+		if !slices.Contains(mods, "\\"+mod.ID) {
+			mods = append(mods, "\\"+mod.ID)
+		}
+		if mod.Map != "" && mod.Map != "Muldraugh, KY" && !slices.Contains(maps, mod.Map) {
+			maps = append(maps, mod.Map)
+		}
+	}
+	options := map[string]string{
+		"PublicName": room.Name, "Password": room.Password, "Public": "false", "UPnP": "false", "PVP": "false",
+		"DefaultPort": "16261", "UDPPort": "16262", "PauseEmpty": "true", "SaveWorldEveryMinutes": "5",
+		"MaxPlayers": setting(room.Settings["players"]), "RCONPassword": "",
+		"WorkshopItems": strings.Join(items, ";"), "Mods": strings.Join(mods, ";"), "Map": strings.Join(append(maps, "Muldraugh, KY"), ";"),
+	}
+	// Keep generated player and reset IDs when restarting a copy of a save.
+	var out strings.Builder
+	if room.Resume {
+		original, err := os.ReadFile(base + ".ini")
+		if err != nil {
+			return err
+		}
+		for _, line := range strings.Split(string(original), "\n") {
+			key, _, _ := strings.Cut(line, "=")
+			if _, replace := options[strings.TrimSpace(key)]; !replace {
+				out.WriteString(strings.TrimSuffix(line, "\r") + "\n")
+			}
+		}
+	}
+	for key, value := range options {
+		fmt.Fprintf(&out, "%s=%s\n", key, value)
+	}
+	return writeOptions(base+".ini", out.String())
+}
+
+func palworldConfig(engine, world string, room HostRoom) error {
+	template, err := os.ReadFile(filepath.Join(engine, "DefaultPalWorldSettings.ini"))
+	if err != nil {
+		return errServerTemplate
+	}
+	m := regexp.MustCompile(`(?m)^OptionSettings=\((.*)\)\s*$`).FindSubmatch(template)
+	if m == nil {
+		return errServerTemplate
+	}
+	body := string(m[1])
+	penalty := map[string]string{"standard": "ItemAndEquipment", "relaxed": "None", "hard": "All"}[room.Preset]
+	for key, value := range map[string]string{
+		"ServerName": strconv.Quote(room.Name), "ServerPassword": strconv.Quote(room.Password),
+		"AdminPassword": strconv.Quote(room.Admin), "ServerPlayerMaxNum": setting(room.Settings["players"]),
+		"PublicPort": "8211", "RESTAPIEnabled": "False", "RCONEnabled": "False", "bIsPvP": "False",
+		"bAutoResetGuildNoOnlinePlayers": "False", "DeathPenalty": penalty, "AutoSaveSpan": "30",
+		"ExpRate": setting(room.Settings["xp"]), "PalCaptureRate": setting(room.Settings["capture"]),
+		"CollectionDropRate": setting(room.Settings["resources"]),
+	} {
+		pattern := regexp.MustCompile(`(^|,)\s*` + key + `=("[^"]*"|[^,]*)`)
+		if pattern.MatchString(body) {
+			body = pattern.ReplaceAllString(body, "${1}"+key+"="+value)
+		} else {
+			body += "," + key + "=" + value
+		}
+	}
+	return writeOptions(filepath.Join(world, "Config/WindowsServer/PalWorldSettings.ini"),
+		"[/Script/Pal.PalGameWorldSettings]\nOptionSettings=("+body+")\n")
+}
+
+const (
+	javaServer = "jre64/bin/java.exe"
+	palServer  = "Pal/Binaries/Win64/PalServer-Win64-Shipping-Cmd.exe"
+)
+
+func directPath(path string) bool {
+	resolved, err := filepath.EvalSymlinks(path)
+	return err == nil && strings.EqualFold(resolved, filepath.Clean(path))
+}
+
+func regularFile(path string) bool {
+	f, err := os.Lstat(path)
+	return err == nil && f.Mode().IsRegular() && f.Size() > 0
+}
+
+// Only use fixed locations and the fully installed Steam application state.
+// The manifest does not supply executable names or command-line options.
+func steamServer(apps string, game DedicatedGame) string {
+	var id, folder string
+	var files []string
+	switch game {
+	case Zomboid:
+		id, folder = "380870", "Project Zomboid Dedicated Server"
+		files = []string{javaServer, "java/projectzomboid.jar", "StartServer64.bat", "media/lua/shared/Sandbox/Apocalypse.lua"}
+	case Palworld:
+		id, folder = "2394010", "PalServer"
+		files = []string{palServer, "PalServer.exe", "DefaultPalWorldSettings.ini"}
+	default:
+		return ""
+	}
+	manifest := filepath.Join(apps, "appmanifest_"+id+".acf")
+	if !filepath.IsAbs(apps) || !directPath(manifest) || !regularFile(manifest) {
+		return ""
+	}
+	raw, err := os.ReadFile(manifest)
+	if err != nil {
+		return ""
+	}
+	for key, value := range map[string]string{"appid": id, "installdir": folder, "StateFlags": "4"} {
+		if !regexp.MustCompile(`(?im)^\s*"` + key + `"\s+"` + value + `"\s*$`).Match(raw) {
+			return ""
+		}
+	}
+	path := filepath.Join(apps, "common", folder)
+	for _, name := range files {
+		file := filepath.Join(path, name)
+		if !directPath(file) || !regularFile(file) {
+			return ""
+		}
+	}
+	return path
+}
+
+// Copy into a new directory only. Refuse all links, skip game-owned saves,
+// downloaded Steam content and extra mod loaders in an existing installation.
+type serverFiles struct {
+	fs.FS
+	ctx    context.Context
+	engine bool
+}
+
+func (s serverFiles) ReadDir(path string) ([]fs.DirEntry, error) {
+	if err := s.ctx.Err(); err != nil {
+		return nil, err
+	}
+	all, err := fs.ReadDir(s.FS, path)
+	if err != nil {
+		return nil, err
+	}
+	entries := all[:0]
+	for _, d := range all {
+		name := strings.ToLower(d.Name())
+		if s.engine {
+			if path == "." && (name == "steamapps" || name == "mods" || name == "harbor-world") ||
+				strings.EqualFold(path, "Pal") && name == "saved" || name == "~mods" {
+				continue
+			}
+			switch name {
+			case "ue4ss", "dwmapi.dll", "winhttp.dll", "bepinex", "doorstop_config.ini":
+				return nil, errInvalid
+			}
+		}
+		if !d.IsDir() && !d.Type().IsRegular() {
+			return nil, errInvalid
+		}
+		entries = append(entries, d)
+	}
+	return entries, nil
+}
+
+func copyServerFiles(ctx context.Context, src, dst string, engine bool) error {
+	if !directPath(src) {
+		return errInvalid
+	}
+	root, err := os.OpenRoot(src)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return os.CopyFS(dst, serverFiles{root.FS(), ctx, engine})
+}
+
+func palSave(world string) (time.Time, int64) {
+	files, _ := filepath.Glob(filepath.Join(world, "SaveGames", "*", "*", "Level.sav"))
+	var latest time.Time
+	var size int64
+	for _, path := range files {
+		if info, e := os.Lstat(path); e == nil && info.Mode().IsRegular() && info.Size() > 0 && info.ModTime().After(latest) {
+			latest, size = info.ModTime(), info.Size()
+		}
+	}
+	return latest, size
+}
+
+func completeSave(world string, game DedicatedGame) bool {
+	if game == Palworld {
+		_, size := palSave(world)
+		return size > 0
+	}
+	for _, name := range []string{"Saves/Multiplayer/harbor/WorldDictionary.bin", "Saves/Multiplayer/harbor/players.db", "db/harbor.db"} {
+		if !regularFile(filepath.Join(world, name)) {
+			return false
+		}
+	}
+	ini, err := os.ReadFile(filepath.Join(world, "Server/harbor.ini"))
+	return err == nil && regexp.MustCompile(`(?m)^ResetID=\S+`).Match(ini) &&
+		regexp.MustCompile(`(?m)^ServerPlayerID=\S+`).Match(ini)
+}
+
+// A room can resume only on its original PC with the original administrator.
+// Each completed run gets a new numbered snapshot, never a merge or overwrite.
+func roomSnapshot(local string, room HostRoom) (prior, next string, err error) {
+	if !room.Valid() || !directPath(local) {
+		return "", "", errInvalid
+	}
+	for _, name := range []string{"GameHarborWorlds", string(room.Game)} {
+		local = filepath.Join(local, name)
+		if e := os.Mkdir(local, 0700); (e != nil && !os.IsExist(e)) || !directPath(local) {
+			return "", "", errInvalid
+		}
+	}
+	dir := filepath.Join(local, room.ID)
+	marker := filepath.Join(dir, ".harbor")
+	backups := filepath.Join(dir, "backups")
+	key := fmt.Sprintf("%x", sha256.Sum256([]byte(string(room.Game)+room.ID+room.Admin)))
+	if _, statErr := os.Lstat(dir); os.IsNotExist(statErr) {
+		if os.Mkdir(dir, 0700) != nil || os.WriteFile(marker, []byte(key), 0600) != nil || os.Mkdir(backups, 0700) != nil {
+			return "", "", errors.New("A save folder already exists or cannot be created. No existing world was replaced.")
+		}
+	} else {
+		if !directPath(marker) || !directPath(backups) {
+			return "", "", errInvalid
+		}
+		if data, e := os.ReadFile(marker); e != nil || string(data) != key {
+			return "", "", errInvalid
+		}
+	}
+	entries, e := os.ReadDir(backups)
+	if e != nil {
+		return "", "", e
+	}
+	// Fixed width keeps directory order independent of the Windows clock.
+	// Older snapshots can be moved off this disk without breaking resume.
+	var latest int
+	for _, d := range entries {
+		n, e := strconv.Atoi(d.Name())
+		if e != nil || n <= latest || !d.IsDir() || d.Name() != fmt.Sprintf("%08d", n) {
+			return "", "", errInvalid
+		}
+		latest = n
+		prior = filepath.Join(backups, d.Name())
+	}
+	if (room.Resume && prior == "") || (prior != "" && !directPath(prior)) {
+		return "", "", errInvalid
+	}
+	return prior, filepath.Join(backups, fmt.Sprintf("%08d", latest+1)), nil
+}
+
+var (
+	loadedMod  = regexp.MustCompile(`^LOG\s*:\s*Mod\s+[^>]*> loading (.+)$`)
+	zomboidEnd = regexp.MustCompile(`^LOG\s*:\s*General\s+[^>]*> Shutdown handling finished$`)
+)
+
+// os/exec serializes writes to a shared Stdout/Stderr. Keep one bounded line
+// and never pass raw console text or credentials to the UI or coordinator.
+type serverOutput struct {
+	game    DedicatedGame
+	line    []byte
+	pending map[string]bool
+	started chan error
+	clean   bool
+}
+
+func newServerOutput(room HostRoom) *serverOutput {
+	out := &serverOutput{game: room.Game, pending: map[string]bool{}, started: make(chan error, 1)}
+	for _, mod := range room.Mods {
+		out.pending[mod.ID] = true
+	}
+	return out
+}
+
+func (out *serverOutput) Write(data []byte) (int, error) {
+	for _, b := range data {
+		if b != '\n' && b != '\r' {
+			if len(out.line) < 4096 {
+				out.line = append(out.line, b)
+			}
+			continue
+		}
+		line := strings.TrimSpace(string(out.line))
+		out.line = out.line[:0]
+		if out.game == Zomboid {
+			if zomboidEnd.MatchString(line) {
+				out.clean = true
+			}
+			if m := loadedMod.FindStringSubmatch(line); m != nil {
+				delete(out.pending, m[1])
+			}
+			if !strings.Contains(line, "*** SERVER STARTED ***") {
+				continue
+			}
+		} else if !strings.Contains(line, "Running Palworld dedicated server on") && !strings.Contains(line, "Game Server Started") {
+			continue
+		}
+		var err error
+		if len(out.pending) > 0 {
+			err = errors.New("Zomboid did not load all requested mods. Check the Workshop IDs, dependencies and game version.")
+		}
+		select {
+		case out.started <- err:
+		default:
+		}
+	}
+	return len(data), nil
+}
+
+func prepareServer(ctx context.Context, room HostRoom, installed, engine, prior string) (*exec.Cmd, string, error) {
+	if !room.Valid() || room.Resume != (prior != "") {
+		return nil, "", errInvalid
+	}
+	if err := copyServerFiles(ctx, installed, engine, true); err != nil {
+		return nil, "", errors.New("Could not copy a clean Steam server. Check local disk space and verify the installation.")
+	}
+	world := filepath.Join(engine, "harbor-world")
+	if room.Game == Palworld {
+		world = filepath.Join(engine, "Pal/Saved")
+	}
+	if room.Resume {
+		if copyServerFiles(ctx, prior, world, false) != nil || !completeSave(world, room.Game) {
+			return nil, "", errors.New("The latest save is incomplete or could not be copied. The original was left in place.")
+		}
+	}
+	var cmd *exec.Cmd
+	if room.Game == Zomboid {
+		if err := zomboidConfig(engine, world, room); err != nil {
+			return nil, "", err
+		}
+		cmd = exec.Command(filepath.Join(engine, javaServer), "-Djava.awt.headless=true", "-Dzomboid.steam=1", "-Dzomboid.znetlog=1",
+			"-XX:+UseZGC", "-XX:-OmitStackTraceInFastThrow", "-Xmx8g", "-Djava.library.path=natives/",
+			"-cp", "java/;java/projectzomboid.jar", "zombie.network.GameServer", "-cachedir="+world, "-servername", "harbor")
+	} else {
+		if err := palworldConfig(engine, world, room); err != nil {
+			return nil, "", err
+		}
+		cmd = exec.Command(filepath.Join(engine, palServer), "-port=8211", "-NoMods", "-stdout", "-FullStdOutLogOutput")
+	}
+	cmd.Dir = engine
+	cmd.WaitDelay = 3 * time.Second
+	return cmd, world, nil
+}
+
+// The server owns all game files until Wait completes. Never kill a possibly
+// saving server, even when its first shutdown request was slow or ignored.
+func supervise(ctx context.Context, room HostRoom, world string, stdin io.Writer, out *serverOutput,
+	ended <-chan error, interrupt func() bool, kill func() error, ready func()) error {
+	timeout := time.NewTimer(10 * time.Minute)
+	defer timeout.Stop()
+	var startupErr error
+	running := false
+	if room.Game == Zomboid && !room.Resume {
+		if _, err := io.WriteString(stdin, strings.Repeat(room.Admin+"\n", 2)); err != nil {
+			startupErr = errors.New("Could not initialize the Zomboid administrator.")
+		}
+	}
+	if startupErr == nil {
+		select {
+		case <-ended:
+			return errors.New("Server exited before startup. Verify Steam and the game ports.")
+		case <-ctx.Done():
+			startupErr = errors.New("Server stopped before it was ready.")
+		case <-timeout.C:
+			startupErr = errors.New("Server startup timed out.")
+		case startupErr = <-out.started:
+			if startupErr == nil {
+				running = true
+				ready()
+				select {
+				case <-ctx.Done():
+				case <-ended:
+					return errors.New("The server closed unexpectedly. The session files were retained.")
+				}
+			}
+		}
+	}
+	fresh := true
+	if room.Game == Zomboid {
+		if _, err := io.WriteString(stdin, "save\nquit\n"); err != nil {
+			interrupt()
+		}
+	} else {
+		if running {
+			fresh = false
+			requested := time.Now()
+			var previous time.Time
+			var bytes int64
+			for time.Since(requested) < 65*time.Second {
+				select {
+				case <-ended:
+					return errors.New("Palworld closed while waiting for an autosave.")
+				case <-time.After(time.Second):
+				}
+				stamp, size := palSave(world)
+				if !stamp.Before(requested) && stamp.Equal(previous) && size == bytes {
+					fresh = true
+					break
+				}
+				previous, bytes = stamp, size
+			}
+		}
+		interrupt()
+	}
+	var err error
+	select {
+	case err = <-ended:
+	case <-time.After(90 * time.Second):
+		interrupt()
+		select {
+		case err = <-ended:
+		case <-time.After(30 * time.Second):
+			if e := kill(); e != nil && !errors.Is(e, os.ErrProcessDone) {
+				return errors.New("Server did not exit. Check Task Manager. The session files were retained.")
+			}
+			<-ended
+			return errors.New("The server failed to shut down cleanly. The session files were retained for recovery.")
+		}
+	}
+	if startupErr != nil {
+		return startupErr
+	}
+	var exit *exec.ExitError
+	if room.Game == Palworld && errors.As(err, &exit) && uint32(exit.ExitCode()) == 0xc000013a {
+		err = nil
+	}
+	if err != nil || room.Game == Zomboid && !out.clean || !fresh || !completeSave(world, room.Game) {
+		return errors.New("Could not confirm a clean save. Session files were retained for recovery.")
+	}
+	return nil
+}
+
+func runServer(ctx context.Context, room HostRoom, local, installed string, ready func(), configure func(*exec.Cmd), signal func(int) bool) error {
+	prior, next, err := roomSnapshot(local, room)
+	room.Resume = prior != ""
+	if err != nil {
+		return errors.New("Check this PC’s GameHarborWorlds folder and the original room. No existing save was replaced.")
+	}
+	engine, err := os.MkdirTemp(filepath.Dir(filepath.Dir(next)), "run-")
+	if err != nil {
+		return err
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			os.RemoveAll(engine)
+		}
+	}()
+	cmd, world, err := prepareServer(ctx, room, installed, engine, prior)
+	if err != nil {
+		return err
+	}
+	configure(cmd)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	out := newServerOutput(room)
+	cmd.Stdout, cmd.Stderr = out, out
+	if ctx.Err() != nil {
+		stdin.Close()
+		return ctx.Err()
+	}
+	if err := cmd.Start(); err != nil {
+		return errors.New("Could not launch the dedicated server. Verify its Steam installation.")
+	}
+	cleanup = false
+	ended := make(chan error, 1)
+	go func() { ended <- cmd.Wait() }()
+	if err := supervise(ctx, room, world, stdin, out, ended, func() bool { return signal(cmd.Process.Pid) }, cmd.Process.Kill, ready); err != nil {
+		return err
+	}
+	if !directPath(world) || os.Rename(world, next) != nil {
+		return errors.New("Could not archive the save. Session files were retained for recovery.")
+	}
+	cleanup = true
+	return nil
+}
+
+func fixedDisk(path string) bool {
+	drive := filepath.VolumeName(path)
+	if !filepath.IsAbs(path) || len(drive) != 2 {
+		return false
+	}
+	root, err := windows.UTF16PtrFromString(drive + "\\")
+	return err == nil && windows.GetDriveType(root) == windows.DRIVE_FIXED
+}
+
+func steamApps() string {
+	steam := filepath.Join(os.Getenv("ProgramFiles(x86)"), "Steam")
+	if key, err := registry.OpenKey(registry.CURRENT_USER, `Software\Valve\Steam`, registry.QUERY_VALUE); err == nil {
+		defer key.Close()
+		if path, _, err := key.GetStringValue("SteamPath"); err == nil && path != "" {
+			steam = path
+		}
+	}
+	if !fixedDisk(steam) {
+		return ""
+	}
+	return filepath.Join(steam, "steamapps")
+}
+
+func RunDedicated(ctx context.Context, room HostRoom, ready func()) error {
+	if !room.Valid() || ready == nil {
+		return errInvalid
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	installed := dedicatedInstall(room.Game)
+	if installed == "" {
+		return errors.New("Verify the dedicated server in your Steam library.")
+	}
+	local, err := windows.KnownFolderPath(windows.FOLDERID_LocalAppData, 0)
+	if err != nil || !fixedDisk(local) {
+		return errors.New("Local Windows storage is unavailable.")
+	}
+	name, _ := windows.UTF16PtrFromString(`Local\GameHarbor-` + string(room.Game))
+	lock, err := windows.CreateMutex(nil, false, name)
+	if lock != 0 {
+		defer windows.CloseHandle(lock)
+	}
+	if err != nil {
+		return errors.New("Another Game Harbor server may already be running.")
+	}
+	return runServer(ctx, room, local, installed, ready, func(cmd *exec.Cmd) {
+		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NEW_CONSOLE}
+	}, signalServer)
+}
+
+// Only target the private console created for this child.
+func signalServer(pid int) bool {
+	kernel := windows.NewLazySystemDLL("kernel32.dll")
+	if ok, _, _ := kernel.NewProc("AttachConsole").Call(uintptr(pid)); ok == 0 {
+		return false
+	}
+	defer kernel.NewProc("FreeConsole").Call()
+	if ok, _, _ := kernel.NewProc("SetConsoleCtrlHandler").Call(0, 1); ok == 0 {
+		return false
+	}
+	return windows.GenerateConsoleCtrlEvent(windows.CTRL_C_EVENT, 0) == nil
+}
+
+var idRE = regexp.MustCompile("^[a-f0-9]{32}$")
+var serverName = regexp.MustCompile("^[a-zA-Z0-9 _.-]{1,40}$")
+var errInvalid = errors.New("Check the profile name, settings and mod IDs. Use 1–40 letters, numbers, spaces, dots, underscores or hyphens for the name.")
+
+func dedicatedInstall(game DedicatedGame) string {
+	apps := steamApps()
+	if apps == "" {
+		return ""
+	}
+	if p := steamServer(apps, game); p != "" {
+		return p
+	}
+	data, err := os.ReadFile(filepath.Join(apps, "libraryfolders.vdf"))
+	if err != nil {
+		return ""
+	}
+	for _, match := range regexp.MustCompile("(?im)^\\s*\"path\"\\s+\"([^\"]+)\"").FindAllStringSubmatch(string(data), -1) {
+		lib := filepath.Clean(match[1])
+		if fixedDisk(lib) {
+			if p := steamServer(filepath.Join(lib, "steamapps"), game); p != "" {
+				return p
+			}
+		}
+	}
+	return ""
+}
+
+type dedicatedSession struct {
+	ID, Status, Session, Endpoint string
+	cancel                        context.CancelFunc
+	done                          chan struct{}
+}
+
+var dedicatedMu sync.Mutex
+var dedicatedRuns = map[DedicatedGame]*dedicatedSession{}
+
+func dedicatedBusy() bool {
+	dedicatedMu.Lock()
+	defer dedicatedMu.Unlock()
+	for _, s := range dedicatedRuns {
+		if s.cancel != nil {
+			return true
+		}
+	}
+	return false
+}
+func stopDedicated() {
+	dedicatedMu.Lock()
+	var wait []chan struct{}
+	for _, s := range dedicatedRuns {
+		if s.cancel != nil {
+			s.cancel()
+			wait = append(wait, s.done)
+		}
+	}
+	dedicatedMu.Unlock()
+	for _, c := range wait {
+		<-c
+	}
+}
+
+func handleDedicated(home, action, payload string) (any, error) {
+	dedicatedMu.Lock()
+	defer dedicatedMu.Unlock()
+	var room HostRoom
+	if json.Unmarshal([]byte(payload), &room) != nil || room.Game != Zomboid && room.Game != Palworld {
+		return nil, errInvalid
+	}
+	game := room.Game
+	file := filepath.Join(home, "dedicated-"+string(game)+".json")
+	rooms := []HostRoom{}
+	raw, err := os.ReadFile(file)
+	if err == nil {
+		if json.Unmarshal(raw, &rooms) != nil {
+			return nil, errInvalid
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+	idx := -1
+	for i, r := range rooms {
+		if r.Game != game || !r.Valid() {
+			return nil, errInvalid
+		}
+		if r.ID == room.ID {
+			idx = i
+		}
+	}
+	s := dedicatedRuns[game]
+	if s == nil {
+		s = &dedicatedSession{}
+		dedicatedRuns[game] = s
+	}
+	switch action {
+	case "status":
+	case "save":
+		if s.cancel != nil {
+			return nil, errors.New("Stop the server before editing profiles.")
+		}
+		room.Network = "lan"
+		room.Resume = false
+		room.Name = strings.TrimSpace(room.Name)
+		if room.ID == "" {
+			var secret [30]byte
+			if _, err := rand.Read(secret[:]); err != nil {
+				return nil, err
+			}
+			room.ID = fmt.Sprintf("%x", secret[:16])
+			room.Admin = fmt.Sprintf("%x", secret[16:])
+			rooms = append(rooms, room)
+		} else {
+			if idx < 0 {
+				return nil, errInvalid
+			}
+			room.Admin = rooms[idx].Admin
+			rooms[idx] = room
+		}
+		if !room.Valid() {
+			return nil, errInvalid
+		}
+		for i, r := range rooms {
+			if i != idx && r.ID != room.ID && strings.EqualFold(r.Name, room.Name) {
+				return nil, errors.New("Choose a different profile name.")
+			}
+		}
+		temp, err := os.CreateTemp(home, "dedicated-*.tmp")
+		if err != nil {
+			return nil, err
+		}
+		defer os.Remove(temp.Name())
+		err = json.NewEncoder(temp).Encode(rooms)
+		closeErr := temp.Close()
+		if err != nil {
+			return nil, err
+		}
+		if closeErr != nil {
+			return nil, closeErr
+		}
+		if err = os.Rename(temp.Name(), file); err != nil {
+			return nil, err
+		}
+	case "start":
+		if idx < 0 || s.cancel != nil {
+			return nil, errors.New("Choose a saved profile and stop any active server first.")
+		}
+		room = rooms[idx]
+		conf, e := preflight.Load(home)
+		if e != nil || preflight.ValidateNetwork(conf.Network) != nil {
+			return nil, errors.New("Run network setup again before hosting.")
+		}
+		if dedicatedInstall(game) == "" {
+			return nil, errors.New("Install or update the dedicated server through Steam first.")
+		}
+		ports := []int{8211}
+		if game == Zomboid {
+			ports = []int{16261, 16262}
+		}
+		for _, port := range ports {
+			sock, e := net.ListenUDP("udp4", &net.UDPAddr{Port: port})
+			if e != nil {
+				return nil, fmt.Errorf("UDP port %d is busy. Close the other server first.", port)
+			}
+			sock.Close()
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		s.ID = room.ID
+		s.Session = rand.Text()
+		s.Endpoint = fmt.Sprintf("%s:%d", conf.Network.Address.String(), ports[0])
+		s.cancel = cancel
+		s.done = make(chan struct{})
+		s.Status = "Preparing " + room.Name + " in an isolated folder. This can take several minutes."
+		go func() {
+			defer cancel()
+			err := RunDedicated(ctx, room, func() {
+				dedicatedMu.Lock()
+				defer dedicatedMu.Unlock()
+				if ctx.Err() != nil {
+					return
+				}
+				s.Status = fmt.Sprintf("Running %s · %s:%d", room.Name, conf.Network.Address.String(), ports[0])
+				if room.Hours > 0 {
+					time.AfterFunc(time.Duration(room.Hours)*time.Hour, cancel)
+				}
+			})
+			dedicatedMu.Lock()
+			defer dedicatedMu.Unlock()
+			s.Status = "Stopped. World saved."
+			if err != nil {
+				s.Status = err.Error()
+			}
+			s.cancel = nil
+			close(s.done)
+		}()
+	case "stop":
+		if s.cancel != nil {
+			s.Status = "Stopping and saving…"
+			s.cancel()
+		}
+	default:
+		return nil, errInvalid
+	}
+	for i := range rooms {
+		rooms[i].Admin = ""
+	}
+	return map[string]any{"profiles": rooms, "id": room.ID, "active": s.ID, "status": s.Status, "busy": s.cancel != nil, "installed": dedicatedInstall(game) != ""}, nil
+}

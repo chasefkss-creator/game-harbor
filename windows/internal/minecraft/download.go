@@ -38,7 +38,7 @@ type artifact struct {
 }
 
 var downloader = &http.Client{
-	Timeout: 3 * time.Minute,
+	Timeout: 30 * time.Minute,
 	CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 		return errors.New("unexpected server download redirect")
 	},
@@ -86,7 +86,11 @@ func prepareJar(ctx context.Context, dir string, expected artifact, client *http
 	defer os.Remove(out.Name())
 	hash := expected.hash()
 	n, err := io.Copy(io.MultiWriter(out, hash), io.LimitReader(response.Body, expected.size+1))
-	if err != nil || n != expected.size || hex.EncodeToString(hash.Sum(nil)) != expected.digest {
+	if err != nil || n < expected.size {
+		out.Close()
+		return errors.New("The Mojang download was interrupted. Check your connection and retry.")
+	}
+	if n != expected.size || hex.EncodeToString(hash.Sum(nil)) != expected.digest {
 		out.Close()
 		return errors.New("The server file did not match Mojang’s verified download.")
 	}

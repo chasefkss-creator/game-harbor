@@ -3,7 +3,6 @@ package preflight
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -39,12 +38,6 @@ func Load(dir string) (Settings, error) {
 func ValidPort(p int) bool {
 	return p >= 1024 && p <= 65535 && p != 8798 && p != 8799 && p != 8808 && p != 8818
 }
-func (s Settings) Rule() string {
-	return fmt.Sprintf("TCP    ·    PC   %s    ·    Internal and external port   %d", s.Network.Address, s.Port)
-}
-func (s Settings) Save(dir string, trusted bool) error {
-	return s.save(dir, trusted, ValidateNetwork, CheckPort)
-}
 func (s Settings) save(dir string, trusted bool, validate func(Network) error, check func(netip.Addr, int) error) error {
 	if !trusted {
 		return errors.New("Confirm that you trust this home connection first.")
@@ -55,8 +48,13 @@ func (s Settings) save(dir string, trusted bool, validate func(Network) error, c
 	if validate(s.Network) != nil {
 		return errors.New("Your network changed. Refresh and choose a home connection.")
 	}
-	if err := check(s.Network.Address, s.Port); err != nil {
-		return ErrBusy
+	port, err := GamePort(s.Network.Address, s.Port, check)
+	if err != nil {
+		return err
+	}
+	if port != s.Port {
+		s.Port = port
+		s.Forward = false
 	}
 
 	s.Format = 2
@@ -82,13 +80,22 @@ func (s Settings) save(dir string, trusted bool, validate func(Network) error, c
 	return os.Rename(file.Name(), filepath.Join(dir, "settings.json"))
 }
 
-var ErrBusy = errors.New("That game port is busy. Stop the old server or select another port.")
+var ErrBusy = errors.New("Game Harbor couldn’t find a free Minecraft port. Check your home connection and try again.")
 
-func Suggest(n Network) int {
-	for p := 25565; p < 25575; p++ {
-		if CheckPort(n.Address, p) == nil {
-			return p
+// Try a local bind only. Keep an existing address stable when possible.
+// The game needs the socket itself, so repeat this just before Java starts.
+func GamePort(addr netip.Addr, preferred int, check func(netip.Addr, int) error) (int, error) {
+	if ValidPort(preferred) && check(addr, preferred) == nil {
+		return preferred, nil
+	}
+	for port := 25565; port < 25629; port++ {
+		if port != preferred && check(addr, port) == nil {
+			return port, nil
 		}
 	}
-	return 0
+	return 0, ErrBusy
+}
+
+func (s Settings) SaveConnection(dir string, trusted bool) error {
+	return s.save(dir, trusted, ValidateNetwork, CheckPort)
 }

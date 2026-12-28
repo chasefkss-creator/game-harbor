@@ -1,0 +1,248 @@
+const el = id => document.getElementById(id);
+const call = (Action, fields = {}) => window.harborRequest("SESSION_KEY", {Action, ...fields});
+const games = [
+  ["minecraft","Minecraft",0],
+  ["valheim","Valheim",1],
+  ["zomboid","Project Zomboid"],
+  ["palworld","Palworld"],
+  ["terraria","Terraria",2]
+];
+const guide = {
+  valheim:"Use the Valheim Dedicated Server tool in Steam. Set your world, server name and password in the tool’s start script before hosting.",
+  zomboid:"Install Project Zomboid Dedicated Server. Set up your server in Project Zomboid under Host → Manage Settings. Use the server console for first-run setup.",
+  palworld:"Install Palworld Dedicated Server and choose Play Palworld Dedicated Server in Steam. Configure the world in PalWorldSettings.ini.",
+  terraria:"Open Terraria and choose Multiplayer → Host & Play, then choose your character and world."
+};
+let selected = "minecraft";
+let library;
+let active = false;
+let address = "";
+let pending = false;
+
+function report(error) {
+  el("notice").textContent = String(error);
+  if(error) el("notice").scrollIntoView({block:"nearest"});
+}
+function on(id, action) {
+  el(id).onclick = async () => {
+    if (pending) return;
+    pending = true;
+    report("");
+    el(id).disabled = true;
+    try { await action(); }
+    catch (error) { report(error); }
+    finally {
+      pending = false;
+      el(id).disabled = false;
+      updateButtons();
+    }
+  };
+}
+function selectGame(id) {
+  selected = id;
+  report("");
+  for (const button of document.querySelectorAll(".game")) {
+    const chosen = button.dataset.id === id;
+    button.classList.toggle("active", chosen);
+    button.setAttribute("aria-pressed", chosen);
+  }
+  el("minecraft").hidden = id !== "minecraft";
+  el("tools").hidden = id !== "terraria";
+  for (const game of ["valheim","zomboid","palworld"]) {
+    const panel = el(game+"Panel");
+    panel.hidden = id !== game;
+    if (!panel.hidden && !panel.dataset.ready) {
+      panel.dataset.ready = "true";
+      if (game === "valheim") renderValheim(panel);
+      else renderDedicated(panel,game);
+    }
+  }
+  el("gameTitle").textContent = games.find(game => game[0] === id)[1];
+  el("instructions").textContent = guide[id] || "";
+  el("launch").textContent = id === "terraria" ? "Open Terraria" : "Launch server tool";
+  el("toolStatus").textContent = "";
+}
+for (const [id, title, scene] of games) {
+  const button = document.createElement("button");
+  button.className = "game";
+  button.dataset.id = id;
+  button.innerHTML = (scene === undefined
+    ? '<svg aria-hidden="true" class="gameScene"><use href="#'+id+'Scene"/></svg>'
+    : '<canvas aria-hidden="true"></canvas>') +
+    '<span><strong>'+title+'</strong>'+(id === "minecraft" ? '<small>Java Edition</small>' : '')+
+    '</span><i class="check"><svg><use href="#tick"/></svg></i>';
+  if (scene !== undefined) landscape(button.querySelector("canvas"),scene);
+  button.onclick = () => selectGame(id);
+  document.querySelector(".games").append(button);
+}
+selectGame("minecraft");
+
+function updateButtons() {
+  el("submit").disabled = pending || active || !library || (!!el("world").value && !el("accepted").checked);
+  el("world").disabled = active || pending;
+  el("network").disabled = active || pending;
+  el("import").disabled = active || pending;
+  for (const id of ["copyWorld","saveSettings","profileSave","profileRemove","resetSettings","joinMode","players","serverProfile"]) el(id).disabled = active || pending;
+}
+function selectedWorld() {
+  return library.worlds.find(w => w.ID === el("world").value);
+}
+function describePack() {
+  const pack = selectedWorld()?.Pack || library.packs[el("pack").selectedIndex];
+  if (!pack) return;
+  if (pack.Game) el("version").value = pack.Game;
+  el("version").disabled = !!pack.Game;
+  const release = library.versions.find(v => v.Version === el("version").value);
+  const detail = pack.Loader ? "Fabric " + pack.Loader + " · " + (pack.Mods || []).length + " server mods. Only use trusted mods." :
+    pack.Name === "Vanilla" ? "Use the same Minecraft version on each PC." : "Client pack only. The server runs matching vanilla Minecraft.";
+  el("requirements").textContent = detail + " Requires Java " + release.Java + " or newer.";
+}
+function showWorld() {
+  const world = selectedWorld();
+  el("access").hidden = !world;
+  el("accepted").checked=false;
+  el("nameRow").hidden = !!world;
+  el("import").hidden = !!world;
+  el("pack").disabled = !!world;
+  el("accepted").checked = false;
+  el("joinMode").value = world?.Anyone ? "anyone" : "list";
+  updateJoinMode();
+  el("players").value = (world?.Players || []).join(", ");
+  el("submit").textContent = world ? "Start server" : "Create server";
+  const packs = world ? [world.Pack] : library.packs;
+  el("pack").replaceChildren(...packs.map((p,i) => new Option(p.Name,i)));
+  describePack();
+  showSettings(world);
+  updateButtons();
+}
+function showNetwork(data) {
+  const ip = data.network.Address;
+  el("connection").textContent = ip ? "Home network  ·  " + data.network.Name : "Choose a home network";
+  el("address").textContent = ip ? "Players on your home network can join once the server is running." : "Open Network settings";
+}
+async function load(id) {
+  library = await call("library");
+  library.worlds ||= [];
+  library.profiles ||= [];
+  showNetwork(library);
+  el("version").replaceChildren(...library.versions.map(v => new Option(v.Version,v.Version)));
+  el("world").replaceChildren(new Option("New world",""),...library.worlds.map(w => new Option(w.Name+" · "+w.Pack.Game,w.ID)));
+  el("world").value = id ?? library.worlds[0]?.ID ?? "";
+  showWorld();
+  if (library.warning) report(library.warning);
+}
+function updateJoinMode() {
+  el("playerList").hidden = el("joinMode").value === "anyone";
+}
+el("joinMode").onchange = updateJoinMode;
+el("world").onchange = showWorld;
+el("pack").onchange = describePack;
+el("version").onchange = describePack;
+el("accepted").onchange = updateButtons;
+on("myServers",async () => {
+  selectGame("minecraft");
+  await load();
+  el("world").focus();
+  if (navigator.userActivation.isActive) el("world").showPicker?.();
+});
+on("import",async () => {
+  const pack = await call("import");
+  if (!pack) return;
+  library.packs.push(pack);
+  el("pack").add(new Option(pack.Name,library.packs.length-1));
+  el("pack").selectedIndex = library.packs.length - 1;
+  describePack();
+});
+on("submit",async () => {
+  const world = selectedWorld();
+  if (!world) {
+    const created = await call("create",{Options:readSettings(),Name:el("name").value,Pack:el("pack").selectedIndex,Version:el("version").value});
+    await load(created.ID);
+    el("name").value = "";
+    el("players").focus();
+    return;
+  }
+  const anyone = el("joinMode").value === "anyone";
+  const players = el("players").value;
+  await call("start",{Options:readSettings(),ID:world.ID,Players:players,Accepted:el("accepted").checked,Anyone:anyone});
+  world.Options=readSettings();
+  world.Anyone = anyone;
+  if (!anyone) world.Players = players.split(",").map(name => name.trim());
+  await refresh();
+  window.scrollTo(0,0);
+});
+for (const id of ["install","launch"]) on(id,async () => {
+  await call(id,{ID:selected});
+  el("toolStatus").textContent = "Request sent to Steam. Finish setup and manage this game in its own window.";
+});
+for (const id of ["java","eula","network","save","stop"]) on(id,async () => {await call(id); await refresh();});
+function copyText(value) {
+  const field = document.createElement("textarea");
+  field.value = value;
+  document.body.append(field);
+  field.select();
+  const ok = document.execCommand("copy");
+  field.remove();
+  if (!ok) throw Error("Copy the address shown above.");
+  }
+on("copy",async () => {
+  copyText(address);
+  el("copy").textContent = "Copied";
+  setTimeout(() => el("copy").textContent = "Copy address",1800);
+});
+async function refresh() {
+  const s = await call("status");
+  const wasActive = active;
+  active = !["stopped","failed"].includes(s.state);
+  if(wasActive && !active && library) await load(el("world").value);
+  address = s.address || "";
+  el("nightHeading").textContent = s.state === "stopped" ? "Game night" : "Minecraft · " + s.state[0].toUpperCase() + s.state.slice(1);
+  el("activity").textContent = s.state === "stopped" ? "Choose a game to host on this PC." : [address,s.message].filter(Boolean).join(" · ");
+  el("copy").hidden = !address;
+  inviteButton(el("copy"), "Minecraft Java "+s.version, s.state==="running" ? address : "", "Choose Multiplayer → Direct Connection.");
+  el("save").hidden = s.state !== "running";
+  el("stop").hidden = !active;
+  el("stop").textContent = s.state === "preparing" ? "Cancel start" : "Save and stop";
+  updateButtons();
+}
+window.addEventListener("focus",async () => {
+  if (library) showNetwork(await call("library"));
+});
+function inviteButton(after,game,endpoint,hint="") {
+  let button=after.invite;
+  if (!button) {
+    button=document.createElement("button");
+    button.type="button";
+    button.className="nightButton";
+    button.textContent="Copy invite";
+    after.after(button);
+    after.invite=button;
+  }
+  button.hidden=!endpoint;
+  button.onclick=()=>{
+    const message=[game+" is running.",endpoint.startsWith("Join code") ? endpoint : "Home network address: "+endpoint,hint].filter(Boolean).join("\n");
+    try {copyText(message);button.textContent="Copied";}
+    catch {button.textContent="Copy failed";report(message);}
+    setTimeout(()=>button.textContent="Copy invite",1800);
+  };
+}
+el("people").onclick=()=>{
+  el("paired").hidden=!el("paired").hidden;
+  if (el("paired").hidden) {el("friendLink").value="";el("socialSecret").replaceChildren();}
+  else el("paired").scrollIntoView({block:"nearest"});
+};
+for(const id of ["openFriend","returnFriend"]) on(id,async()=>{
+  const value=el("friendLink").value.trim();
+  el("friendLink").value="";
+  try {
+    if (id==="openFriend" && !value) throw Error("Paste your private Friends link first.");
+    await call("openFriends",{Name:id==="openFriend"?value:""});
+    el("pairNotice").textContent="Continue in your browser. Only the host address is saved here.";
+  } catch(e) {el("pairNotice").textContent=String(e);}
+});
+function initializeDashboard(){
+  startCommunity(payload=>call("community",{Players:JSON.stringify(payload)}));
+  renderFriends(el("access"));
+  load().then(refresh).catch(report);
+  setInterval(() => refresh().catch(report),1500);
+}
