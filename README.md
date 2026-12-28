@@ -1,10 +1,17 @@
 # Game Harbor
 
-Host and join game servers with friends without the technical setup. Game Harbor runs on a Linux PC at home and gives friends one page to join from. The Linux host runs independently with its own data and browser dashboard. An optional Pack Helper prepares Minecraft mods on Windows and Linux.
+Host and join game servers with friends. Game Harbor is a standalone tool for hosting on your own PC. Downloads are public and require no GitHub account.
 
-**[Download the Linux setup wizard](https://github.com/chasefkss-creator/game-harbor/releases/download/v0.4.0-alpha.1/Game-Harbor-0.4.0-alpha.1-linux.zip)** · Extract the ZIP and run `Install Game Harbor.sh`.
+## Download Game Harbor
 
-**Status: early alpha.** Free, non-commercial, no ads. Use a guest invitation or save an optional profile on your host. The host installer is an unsigned Linux preview. Player helpers are available for Linux and Windows.
+| Your PC | Download |
+| --- | --- |
+| **Windows x64** | **[Download Game Harbor for Windows](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.1/Game-Harbor-Host-Preview-windows-x64.exe)** · Minecraft Java hosting preview. [Setup and requirements](https://github.com/chasefkss-creator/game-harbor/releases/tag/windows-host-v0.1.0-preview.1). |
+| **Linux** | **[Download the Linux setup wizard](https://github.com/chasefkss-creator/game-harbor/releases/download/v0.4.0-alpha.1/Game-Harbor-0.4.0-alpha.1-linux.zip)** · Extract the ZIP and run `Install Game Harbor.sh`. |
+
+The Windows x64 preview is unsigned and currently hosts vanilla Minecraft Java 1.21.4 on a home network. Native Windows playtesting is pending. Optional player helpers for Windows and Linux are listed on the [Linux alpha release page](https://github.com/chasefkss-creator/game-harbor/releases/tag/v0.4.0-alpha.1).
+
+## Linux host features
 
 - Minecraft Java (vanilla and Fabric modpacks), Valheim, Project Zomboid and Palworld servers
 - Invitations, approvals and Game Night planning
