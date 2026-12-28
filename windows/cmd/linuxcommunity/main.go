@@ -1,0 +1,297 @@
+// Linux dashboard companion for Friends & chat. The Python host starts it on
+// demand, reports running worlds on stdin, and closes stdin to stop it.
+package main
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"flag"
+	"gameharbor/windows/internal/social"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+// The host reports every two seconds. Without a recent report no world is
+// treated as running.
+const reportLife = 15 * time.Second
+
+type world struct {
+	social.Room
+	Restricted bool
+	Players    []string
+}
+type report struct {
+	IP    string
+	Rooms []world
+}
+type companion struct {
+	reportMu sync.Mutex
+	latest   report
+	seen     time.Time
+
+	callMu sync.Mutex
+	client social.Client
+	closed bool
+}
+
+// follow returns when the host closes the pipe, exits or sends invalid data.
+func (c *companion) follow(source io.Reader) {
+	in := json.NewDecoder(source)
+	for {
+		var next report
+		if in.Decode(&next) != nil {
+			return
+		}
+		c.reportMu.Lock()
+		c.latest, c.seen = next, time.Now()
+		c.reportMu.Unlock()
+	}
+}
+
+func (c *companion) current() report {
+	c.reportMu.Lock()
+	defer c.reportMu.Unlock()
+	if c.seen.IsZero() || time.Since(c.seen) > reportLife {
+		return report{}
+	}
+	return c.latest
+}
+
+// admits checks the player list Minecraft already uses. It never adds a name.
+func (w world) admits(player string) error {
+	if !w.Restricted {
+		return nil
+	}
+	if player == "" {
+		return errors.New("Ask your friend to add their Minecraft Java name to their profile first.")
+	}
+	for _, name := range w.Players {
+		if strings.EqualFold(name, player) {
+			return nil
+		}
+	}
+	return errors.New(player + " is not on this world's approved player list. Add them in Game addresses on the host dashboard, then restart Game Harbor and the world.")
+}
+
+func (c *companion) account(q social.Request) (social.Screen, error) {
+	c.callMu.Lock()
+	defer c.callMu.Unlock()
+	if c.closed {
+		return social.Screen{}, errors.New("Friends & chat is closing.")
+	}
+	now := c.current()
+	c.client.IP = now.IP
+	var rooms []social.Room
+	for _, w := range now.Rooms {
+		if q.Op == "invite" && q.Room.Session == w.Session {
+			if e := w.admits(q.Minecraft); e != nil {
+				return social.Screen{}, e
+			}
+		}
+		rooms = append(rooms, w.Room)
+	}
+	return c.client.Handle(q, rooms)
+}
+
+func (c *companion) close() {
+	c.callMu.Lock()
+	defer c.callMu.Unlock()
+	c.closed = true
+	c.client.Close()
+}
+
+func single(h http.Header, name, want string) bool {
+	values := h.Values(name)
+	return len(values) == 1 && values[0] == want
+}
+
+func (c *companion) handler(authority, key string) http.Handler {
+	origin := "http://" + authority
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		head := w.Header()
+		head.Set("Cache-Control", "no-store")
+		head.Set("X-Content-Type-Options", "nosniff")
+		head.Set("Referrer-Policy", "same-origin")
+		head.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		if r.Host != authority {
+			http.Error(w, "Invalid address", http.StatusForbidden)
+			return
+		}
+		switch r.URL.Path {
+		case "/":
+			if r.Method != http.MethodGet {
+				http.Error(w, "Invalid request", http.StatusMethodNotAllowed)
+				return
+			}
+			// The page holds no secret. The key arrives in the URL fragment,
+			// which browsers never send to a server.
+			nonce := rand.Text()
+			head.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-"+nonce+"'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+			head.Set("Content-Type", "text/html; charset=utf-8")
+			io.WriteString(w, pageTop+social.Panel+pageEnd+`<script nonce="`+nonce+`">`+script()+boot+`</script></body></html>`)
+		case "/account":
+			site := r.Header.Get("Sec-Fetch-Site")
+			if r.Method != http.MethodPost || !single(r.Header, "Origin", origin) ||
+				!single(r.Header, "Content-Type", "application/json") ||
+				site != "" && site != "same-origin" ||
+				len(r.Header.Values("X-Harbor")) != 1 ||
+				subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Harbor")), []byte(key)) != 1 {
+				http.Error(w, "Open Friends & chat from your Game Harbor dashboard.", http.StatusForbidden)
+				return
+			}
+			var q social.Request
+			if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&q) != nil {
+				http.Error(w, "Invalid request.", http.StatusBadRequest)
+				return
+			}
+			screen, e := c.account(q)
+			if e != nil {
+				http.Error(w, e.Error(), http.StatusBadRequest)
+				return
+			}
+			head.Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(screen)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+}
+
+func run() error {
+	data := flag.String("data", "", "Private storage directory")
+	flag.Parse()
+	if *data == "" {
+		return errors.New("Open Friends & chat from the Game Harbor dashboard.")
+	}
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, os.Interrupt, syscall.SIGTERM)
+	if e := os.MkdirAll(*data, 0700); e != nil {
+		return e
+	}
+	ln, e := net.Listen("tcp4", "127.0.0.1:0")
+	if e != nil {
+		return e
+	}
+	defer ln.Close()
+	c := &companion{client: social.Client{Home: *data}}
+	authority := ln.Addr().String()
+	key := rand.Text()
+	srv := &http.Server{
+		Handler:           c.handler(authority, key),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		IdleTimeout:       time.Minute,
+		MaxHeaderBytes:    16 << 10,
+		ErrorLog:          log.New(io.Discard, "", 0),
+	}
+	ended := make(chan struct{})
+	go func() { c.follow(os.Stdin); close(ended) }()
+	failed := make(chan error, 1)
+	go func() { failed <- srv.Serve(ln) }()
+	// Only the parent process reads this pipe.
+	if e = json.NewEncoder(os.Stdout).Encode(map[string]string{"url": "http://" + authority + "/#" + key}); e == nil {
+		select {
+		case <-ended:
+		case <-quit:
+		case e = <-failed:
+		}
+	}
+	// A slow remote call must not keep an orphan running.
+	time.AfterFunc(8*time.Second, func() { os.Exit(1) })
+	srv.Close()
+	c.close()
+	return e
+}
+
+func main() {
+	log.SetFlags(0)
+	log.SetPrefix("Friends & chat: ")
+	if e := run(); e != nil {
+		log.Fatal(e)
+	}
+}
+
+// Windows approves a name when inviting. Linux requires an existing approval,
+// so the shared confirmation must not promise to add one.
+func script() string {
+	return strings.Replace(social.Script,
+		"On a restricted world check access for '+(friend.Minecraft||'their Java name')+'. Windows adds this player to the approved list. Verify the name before continuing.",
+		"If this world has an approved player list, '+(friend.Minecraft||'their Java name')+' must already be on it.", 1)
+}
+
+const pageTop = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Game Harbor</title>
+<style>
+:root{color-scheme:dark;font:16px/1.5 Inter,system-ui,sans-serif;color:#f8f7ff;background:#0d1020}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;min-height:100vh;padding-bottom:3rem;background:radial-gradient(ellipse 78% 60% at 50% 4%,#211f40,transparent)}
+header,main{width:min(900px,92%);margin-inline:auto}
+header{display:flex;align-items:center;min-height:84px;gap:.65rem;font-size:1.29rem;font-weight:700;letter-spacing:-.04em}
+main{border:1px solid #414569;border-radius:22px;background:#161a30;overflow:hidden;box-shadow:0 22px 70px #06071965}
+.hero{position:relative;isolation:isolate;min-height:168px;padding:30px 34px;background:#222449;overflow:hidden}
+.hero svg{position:absolute;right:0;bottom:0;height:100%;z-index:-1;mask-image:linear-gradient(90deg,transparent,black 40%)}
+.hero h1{margin:0;font-size:clamp(1.8rem,4vw,2.2rem);letter-spacing:-.043em}
+.hero p{max-width:48%;margin:8px 0 0;color:#e3e2fb}
+.content{padding:20px 28px}
+#worlds{margin:0 6px 14px;padding:12px 15px;border-radius:12px;background:#18303c;color:#86e3c6;overflow-wrap:anywhere}
+.hint{margin:0 6px;color:#c0c6e0;font-size:.9rem}
+:focus-visible{outline:3px solid #9ae4ff;outline-offset:3px}
+@media(max-width:660px){.hero{padding:20px 16px 90px}.hero p{max-width:none}.content{padding:16px 10px}}
+</style></head><body>
+<header><svg width="35" height="35" viewBox="0 0 36 36" aria-hidden="true"><path fill="#b694ff" d="M1 24 19 1v23zM1 27h34l-5 6H7z"/><path fill="#865aff" d="M21 8v16h14zM19 1 11 24h8z"/></svg>Game Harbor</header>
+<main><div class="hero">
+<svg viewBox="0 0 420 168" aria-hidden="true">
+<defs><linearGradient id="artSky" x2="0" y2="1"><stop stop-color="#222449"/><stop offset=".5" stop-color="#51538e"/><stop offset="1" stop-color="#ffbf92"/></linearGradient>
+<linearGradient id="artBeam"><stop stop-color="#fff1c9" stop-opacity="0"/><stop offset="1" stop-color="#fff1c9" stop-opacity=".6"/></linearGradient></defs>
+<path fill="url(#artSky)" d="M0 0h420v126H0z"/>
+<g fill="#fff7de"><circle cx="150" cy="24" r="1.3"/><circle cx="214" cy="44" r="1"/><circle cx="262" cy="18" r="1.3"/><circle cx="386" cy="30" r="1.2"/></g>
+<path fill="#494779" d="M0 112 90 80l70 26 60-18 70 24 130-30v50H0z"/>
+<path fill="#2b3156" d="M0 122h420v46H0z"/>
+<path fill="url(#artBeam)" d="M326 44 100 22v66l226-38z"/>
+<path fill="#1c2241" d="M232 168l34-28 40-14 50-8 64 4v46z"/>
+<path fill="#ffe4cb" d="M318 54h20l9 70h-38z"/>
+<path fill="#ef7976" d="m315 80 25-12 2 14-29 13zm-4 27 33-14 2 14-37 15z"/>
+<path fill="#29253f" d="M313 51h30v6h-30zM317 38h22v13h-22zM314 38l14-11 14 11z"/>
+<path fill="#ffecb3" d="M318 39h9v11h-9zm11 0h9v11h-9z"/>
+</svg>
+<h1>Friends &amp; chat</h1><p>Message friends and invite them to your running worlds.</p></div>
+<div class="content"><p id="worlds" role="status">Checking for running worlds…</p>
+<button hidden id="people"></button>
+`
+
+const pageEnd = `<p class="hint">Closing this tab leaves you online. Use Stop Friends &amp; chat on the host dashboard, or close Game Harbor, to disconnect.</p></div></main>
+`
+
+const boot = `
+(()=>{
+ const offered=location.hash.slice(1),worlds=document.getElementById('worlds');
+ if(offered){sessionStorage.setItem('harbor',offered);history.replaceState(null,'','/')}
+ const key=sessionStorage.getItem('harbor');
+ if(!key){
+  document.getElementById('social').hidden=true;
+  worlds.textContent='Open Friends & chat from your Game Harbor dashboard.';
+  return;
+ }
+ startCommunity(async q=>{
+  let r;
+  try{r=await fetch('/account',{method:'POST',headers:{'Content-Type':'application/json','X-Harbor':key},body:JSON.stringify(q)})}
+  catch{worlds.textContent='Friends & chat is closed.';throw 'Reopen Friends & chat from your Game Harbor dashboard.'}
+  if(!r.ok)throw (await r.text()).trim();
+  const s=await r.json(),rooms=s.Rooms||[];
+  if(q.Op!=='forget')worlds.textContent=rooms.length?'Running now: '+rooms.map(w=>[w.Game,w.Version,w.Pack,w.Address].filter(Boolean).join(' · ')).join(' | '):'No world is running. Start one on the Game Harbor dashboard to invite friends.';
+  return s;
+ });
+})();
+`

@@ -19,6 +19,7 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -31,7 +32,19 @@ var artwork string
 //go:embed dashboard.js
 var script string
 
+//go:embed nights.js
+var nightsJS string
+
+//go:embed mods.js
+var modsJS string
+
+//go:embed terraria.js
+var terrariaJS string
+var extras = terrariaJS + "\n;" + nightsJS + "\n;" + modsJS + "\n;" + trialsJS + "\n;" + storyJS + "\n;"
+
 type app struct {
+	gate      sync.Mutex
+	night     nightManager
 	home      string
 	window    *desktop.Window
 	host      *minecraft.Host
@@ -84,6 +97,7 @@ func main() {
 	defer view.Destroy()
 	window.Handle = uintptr(view.Window())
 	a := &app{home: home, window: window, host: minecraft.New(), packs: append([]minecraft.Pack{minecraft.Vanilla("")}, minecraft.Presets()...)}
+	defer a.stopTerraria()
 	a.community.Home = home
 	defer a.community.Close()
 	// Only the embedded document knows this per-launch capability.
@@ -107,10 +121,18 @@ func main() {
 		window.Error(err)
 		return
 	}
-	view.SetHtml(strings.Replace(dashboard, "<!--COMMUNITY-->", social.Panel, 1) + "<script>" + artwork + "\n" + strings.ReplaceAll(script, "SESSION_KEY", key) + "\n" + settingsJS + "\n" + valheimJS + "\n" + dedicatedJS + "\n" + friendsJS + "\n" + social.Script + "\ninitializeDashboard();" + "</script></body></html>")
+	view.SetHtml(strings.Replace(dashboard, "<!--COMMUNITY-->", social.Panel, 1) + "<script>" + artwork + "\n" + strings.ReplaceAll(script, "SESSION_KEY", key) + "\n" + settingsJS + "\n" + valheimJS + "\n" + dedicatedJS + "\n" + friendsJS + "\n" + social.Script + extras + "\ninitializeDashboard();" + "</script></body></html>")
+	done := make(chan struct{})
+	go a.nightLoop(done)
 	view.Run()
+	close(done)
+	a.gate.Lock()
+	defer a.gate.Unlock()
+	a.night.restart = ""
+	a.pauseLAN()
 	a.host.Stop()
 	a.host.Wait(context.Background())
+	a.finished()
 }
 
 type request struct {
@@ -124,9 +146,24 @@ type request struct {
 var steamIDs = map[string]string{"valheim": "896660", "zomboid": "380870", "palworld": "2394010", "terraria": "105600"}
 
 func (a *app) handle(r request) (any, error) {
+	a.gate.Lock()
+	defer a.gate.Unlock()
+	a.finished()
 	s := a.host.Status()
 	idle := s.State == "stopped" || s.State == "failed"
 	switch r.Action {
+	case "controls":
+		return a.controls(r.ID, r.Name)
+	case "terraria":
+		return a.terraria(r.ID, r.Players)
+	case "nights":
+		return a.nights(r.ID, r.Players)
+	case "mods":
+		return a.mods(r.ID, r.Players)
+	case "story":
+		return a.story(r.ID, r.Players)
+	case "trials":
+		return a.trials(r.ID, r.Players)
 	case "valheim":
 		return handleValheim(a.home, r.ID, r.Players)
 	case "dedicated":
@@ -142,6 +179,7 @@ func (a *app) handle(r request) (any, error) {
 	case "save":
 		return nil, a.host.Save()
 	case "stop":
+		a.night.restart = ""
 		return nil, a.host.Stop()
 	case "library":
 		worlds, warning := minecraft.Library(a.home)
@@ -291,6 +329,9 @@ func (a *app) open(target string) error {
 }
 
 func (a *app) start(w minecraft.World, players string, anyone bool) error {
+	return a.startApproved(w, players, anyone, false)
+}
+func (a *app) startApproved(w minecraft.World, players string, anyone, approved bool) error {
 	var names []string
 	if !anyone {
 		var err error
@@ -305,7 +346,7 @@ func (a *app) start(w minecraft.World, players string, anyone bool) error {
 	if err != nil || preflight.ValidateNetwork(conf.Network) != nil {
 		return errors.New("Choose your current home connection in Network settings.")
 	}
-	if len(w.Pack.Mods) > 0 && a.window.Message("Trust server mods?", fmt.Sprintf("Run %s with Fabric %s and %d mods? Only run trusted code.", w.Pack.Name, w.Pack.Loader, len(w.Pack.Mods)), 0x134) != 6 {
+	if !approved && len(w.Pack.Mods) > 0 && a.window.Message("Trust server mods?", fmt.Sprintf("Run %s with Fabric %s and %d mods? Only run trusted code.", w.Pack.Name, w.Pack.Loader, len(w.Pack.Mods)), 0x134) != 6 {
 		return errors.New("Start cancelled.")
 	}
 	if err = w.Store(a.home); err != nil {

@@ -32,6 +32,8 @@ type valheimRequest struct {
 }
 type valheimState struct {
 	Name, Status, Join, Session string
+	ID                          string
+	Started                     int64
 }
 
 var vhID = regexp.MustCompile("^[a-f0-9]{24}$")
@@ -138,7 +140,7 @@ func handleValheim(home, action, payload string) (any, error) {
 		return valheimStatus(root), nil
 	case "stop":
 		return nil, os.WriteFile(filepath.Join(root, "stop"), nil, 0600)
-	case "save", "start":
+	case "save", "start", "backup":
 	default:
 		return nil, errors.New("Unknown Valheim action.")
 	}
@@ -150,7 +152,7 @@ func handleValheim(home, action, payload string) (any, error) {
 	p.Name = strings.TrimSpace(p.Name)
 	fresh := p.ID == ""
 	if fresh {
-		if action == "start" {
+		if action != "save" {
 			return nil, errors.New("Save the profile first.")
 		}
 		var id [12]byte
@@ -172,6 +174,20 @@ func handleValheim(home, action, payload string) (any, error) {
 	}
 	if action == "save" {
 		return p, writeValheim(filepath.Join(dir, "profile.json"), p)
+	}
+	if action == "backup" {
+		lock, e := valheimLock(root)
+		if e != nil {
+			return nil, errors.New("Save and stop Valheim before backing up.")
+		}
+		defer lock.Close()
+		for _, folder := range []string{"worlds_local", "worlds"} {
+			source := filepath.Join(dir, folder)
+			if directPath(source) && regularFile(filepath.Join(source, "Harbor.db")) && regularFile(filepath.Join(source, "Harbor.fwl")) {
+				return backupServerWorld(home, "valheim", p.ID, source)
+			}
+		}
+		return nil, errors.New("No saved Valheim world found. Start the server and save it first.")
 	}
 	if valheimExecutable() == "" {
 		return nil, errors.New("Install Valheim Dedicated Server in Steam, then refresh.")
@@ -257,8 +273,12 @@ func valheimWorker() bool {
 	}
 	defer lock.Close()
 	sessionID := rand.Text()
+	var started int64
 	status := func(message, join string) {
-		writeValheim(filepath.Join(root, "status.json"), valheimState{req.Profile.Name, message, join, sessionID})
+		if message == "Running" && started == 0 {
+			started = time.Now().UnixMilli()
+		}
+		writeValheim(filepath.Join(root, "status.json"), valheimState{Name: req.Profile.Name, Status: message, Join: join, Session: sessionID, ID: req.Profile.ID, Started: started})
 	}
 	kernel := syscall.NewLazyDLL("kernel32.dll")
 	// A GUI subsystem executable may start without a console. Allocate one

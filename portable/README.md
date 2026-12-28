@@ -2,6 +2,12 @@
 
 Host a game from your Linux PC and invite people from their own browsers. This is a local preview for testing on a trusted home network. Friends on Windows, phones and other computers need a browser to join Harbor and a compatible copy of the game to play.
 
+## Lighthouse Preview 8 · Linux x64
+
+Open **Friends & chat** on the host dashboard and choose **Open Friends & chat**. Use the same private community code and a different username on each person's PC. Add one another and accept the request. Start a game, then choose **Invite** next to a friend. Both players must keep Game Harbor open. For different households use a community reachable from both locations. Valheim uses Crossplay. Share passwords privately. The community server can read messages and relayed traffic. Only use a service you trust.
+
+This preview adds Terraria dedicated hosting, Minecraft server controls, and alternate game ports when the usual ones are busy. An explicitly configured external forward still needs its original port. Home invitations, Game Night, Open Door and shared photos remain separate from the online community. No router changes are made. Keep compatible game versions and mods on both devices.
+
 ## Start here
 
 1. On the Linux PC that will host games, extract the entire ZIP. Open the extracted **Game-Harbor-Setup** folder.

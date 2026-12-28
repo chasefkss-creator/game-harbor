@@ -20,9 +20,9 @@ func TestFriendProfiles(t *testing.T) {
 		t.Fatal("unexpected initial profiles", got)
 	}
 	request("save", `{"Profile":{"Name":"Zoe","Player":"Zoe_1"}}`)
-	request("save", `{"Profile":{"Name":" Chase ","Player":"PapaBoofC"}}`)
+	request("save", `{"Profile":{"Name":" Alex ","Player":"Alex_123"}}`)
 	for _, invalid := range []string{
-		`{"Profile":{"Name":"Other","Player":"papaboofc"}}`,
+		`{"Profile":{"Name":"Other","Player":"alex_123"}}`,
 		`{"Profile":{"Name":"Test","Player":"Alex,Steve"}}`,
 		`{"Profile":{"Name":"Test","Player":"bad command"}}`,
 		`{"Profile":{"Name":"","Player":"Alex"}}`,
@@ -31,7 +31,7 @@ func TestFriendProfiles(t *testing.T) {
 			t.Fatal("accepted invalid friend", invalid)
 		}
 	}
-	if got := request("list", ""); len(got) != 2 || got[0] != (friendProfile{"Chase", "PapaBoofC"}) {
+	if got := request("list", ""); len(got) != 2 || got[0] != (friendProfile{"Alex", "Alex_123"}) {
 		t.Fatal("incorrect saved profiles", got)
 	}
 	request("save", `{"Previous":{"Name":"Zoe","Player":"Zoe_1"},"Profile":{"Name":"Zoe","Player":"Zoe_2"}}`)
@@ -39,7 +39,7 @@ func TestFriendProfiles(t *testing.T) {
 		t.Fatal("stale changes allowed")
 	}
 	got := request("remove", `{"Previous":{"Name":"Zoe","Player":"Zoe_2"}}`)
-	if len(got) != 1 || got[0].Name != "Chase" {
+	if len(got) != 1 || got[0].Name != "Alex" {
 		t.Fatal("incorrect remaining profiles", got)
 	}
 }

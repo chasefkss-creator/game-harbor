@@ -68,7 +68,7 @@ func TestSocialUI(t *testing.T) {
 	})
 	defer timeout.Stop()
 	html := strings.Replace(dashboard, "<!--COMMUNITY-->", social.Panel, 1)
-	v.SetHtml(html + "<script>window.onerror=m=>qaResult(String(m));</script><script>" + artwork + "\n" + script + "\n" + settingsJS + "\n" + valheimJS + "\n" + dedicatedJS + "\n" + friendsJS + "\n" + social.Script + `
+	v.SetHtml(html + "<script>window.onerror=m=>qaResult(String(m));</script><script>" + artwork + "\n" + script + "\n" + settingsJS + "\n" + valheimJS + "\n" + dedicatedJS + "\n" + friendsJS + "\n" + social.Script + extras + `
 initializeDashboard();
 (async()=>{
  const wait=async test=>{for(let n=0;n<80;n++){if(test())return;await new Promise(r=>setTimeout(r,60))}throw Error("UI wait "+el("socialAlert").textContent)};
@@ -79,7 +79,9 @@ initializeDashboard();
  el("socialTabs").lastChild.click();el("mcName").value="HarborTest";el('savePerson').click();
  await wait(()=>el("socialStatus").textContent==="Profile saved.");
  el("getDevice").click();await wait(()=>el("socialSecret").textContent.includes("GH7/"));
- qaResult("ok");
+ await wait(()=>["nightPanel","modsPanel","trialsPanel","storyPanel"].every(id=>el(id).children.length));for(const game of ["zomboid","palworld","valheim","terraria","minecraft"])selectGame(game);
+await wait(()=>el("terraWorld")&&el("mcPanel").textContent.includes("Make it rain"));
+qaResult("ok");
 })().catch(e=>qaResult(String(e)));
 </script></body></html>`)
 	v.Run()

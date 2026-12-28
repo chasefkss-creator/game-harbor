@@ -1,0 +1,423 @@
+package main
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"gameharbor/windows/internal/minecraft"
+	"gameharbor/windows/internal/preflight"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+//go:embed guest.html
+var guestHTML string
+
+type nightGuest struct {
+	Name, Invite, Session, Reply string
+	Until                        int64
+	Trusted                      bool
+}
+type nightPlan struct {
+	ID, World, Title, Signature, Status string
+	When                                int64
+	Guests                              []nightGuest
+	Chat                                []string
+}
+type nightManager struct {
+	Plans                []nightPlan
+	loaded, auto         bool
+	url, active, restart string
+	server               *http.Server
+	since                time.Time
+	Notice               string
+}
+type nightInput struct {
+	ID, Name, World, Text, Token, Op, Story string
+	Data                                    json.RawMessage
+	When                                    int64
+	Accept                                  bool
+}
+
+func nightHash(v any) string     { b, _ := json.Marshal(v); return fmt.Sprintf("%x", sha256.Sum256(b)) }
+func (a *app) nightFile() string { return filepath.Join(a.home, "nights.json") }
+func (a *app) readNights() error {
+	n := &a.night
+	if n.loaded {
+		return nil
+	}
+	b, e := os.ReadFile(a.nightFile())
+	if e == nil {
+		if e = json.Unmarshal(b, &n.Plans); e != nil {
+			return e
+		}
+	} else if !os.IsNotExist(e) {
+		return e
+	}
+	n.loaded = true
+	return nil
+}
+func (a *app) saveNights() error {
+	b, e := json.Marshal(a.night.Plans)
+	if e != nil {
+		return e
+	}
+	p := a.nightFile()
+	if e = os.WriteFile(p+".tmp", b, 0600); e == nil {
+		e = os.Rename(p+".tmp", p)
+	}
+	if e != nil {
+		a.night.loaded = false
+		a.night.Plans = nil
+		a.pauseLAN()
+	}
+	return e
+}
+func (a *app) nightWorld(id string) (minecraft.World, error) {
+	ws, _ := minecraft.Library(a.home)
+	for _, w := range ws {
+		if w.ID == id && w.Generated(a.home) {
+			return w, nil
+		}
+	}
+	return minecraft.World{}, errors.New("Start and save this Minecraft world first.")
+}
+func (a *app) nights(op, payload string) (any, error) {
+	if err := a.readNights(); err != nil {
+		return nil, err
+	}
+	n := &a.night
+	var q nightInput
+	if json.Unmarshal([]byte(payload), &q) != nil {
+		return nil, errors.New("Invalid request")
+	}
+	link := ""
+	switch op {
+	case "enable":
+		if e := a.enableLAN(); e != nil {
+			return nil, e
+		}
+	case "pause":
+		a.pauseLAN()
+	case "get":
+	case "create":
+		w, e := a.nightWorld(q.World)
+		if e != nil {
+			return nil, e
+		}
+		if !q.Accept || len(n.Plans) >= 50 || q.When != 0 && q.When <= time.Now().Unix() {
+			return nil, errors.New("Accept the terms and choose a future time or Open Door. Keep at most 50 plans.")
+		}
+		if w.Anyone || len(w.Players) == 0 {
+			return nil, errors.New("Save this world with a list of Minecraft players before giving start permission.")
+		}
+		if len(w.Pack.Mods) > 0 && a.window.Message("Trust server mods?", fmt.Sprintf("Allow automatic starts with %s and %d mods?", w.Pack.Name, len(w.Pack.Mods)), 0x134) != 6 {
+			return nil, errors.New("Cancelled")
+		}
+		n.Plans = append(n.Plans, nightPlan{ID: rand.Text(), World: w.ID, Title: w.Name, Signature: nightHash(w), When: q.When, Status: "Ready"})
+	default:
+		i := 0
+		for i < len(n.Plans) && n.Plans[i].ID != q.ID {
+			i++
+		}
+		if i == len(n.Plans) {
+			return nil, errors.New("Plan no longer available")
+		}
+		p := &n.Plans[i]
+		q.Name = strings.TrimSpace(q.Name)
+		j := 0
+		for j < len(p.Guests) && !strings.EqualFold(p.Guests[j].Name, q.Name) {
+			j++
+		}
+		switch op {
+		case "remove":
+			n.Plans = append(n.Plans[:i], n.Plans[i+1:]...)
+		case "chat":
+			if !p.chat("Host", q.Text) {
+				return nil, errors.New("Enter up to 500 characters")
+			}
+		case "invite":
+			if n.url == "" {
+				return nil, errors.New("Turn on home sharing first.")
+			}
+			w, e := a.nightWorld(p.World)
+			if e != nil {
+				return nil, e
+			}
+			found := false
+			for _, name := range w.Players {
+				if strings.EqualFold(q.Name, name) {
+					found = true
+					q.Name = name
+				}
+			}
+			if !found {
+				return nil, errors.New("Choose a player on this world's saved player list.")
+			}
+			key := rand.Text()
+			link = n.url + "/#" + key
+			if j == len(p.Guests) {
+				p.Guests = append(p.Guests, nightGuest{})
+			}
+			p.Guests[j] = nightGuest{Name: q.Name, Invite: nightHash(key), Until: time.Now().Add(24 * time.Hour).Unix()}
+		case "trust", "revoke":
+			if j == len(p.Guests) {
+				return nil, errors.New("Unknown player")
+			}
+			if op == "revoke" {
+				p.Guests = append(p.Guests[:j], p.Guests[j+1:]...)
+			} else if p.When == 0 && p.Guests[j].Session != "" {
+				p.Guests[j].Trusted = !p.Guests[j].Trusted
+			} else {
+				return nil, errors.New("Wait until your friend opens the invitation.")
+			}
+		default:
+			return nil, errors.New("Unknown action")
+		}
+	}
+	if op != "get" {
+		if e := a.saveNights(); e != nil {
+			return nil, e
+		}
+	}
+	return map[string]any{"plans": n.Plans, "url": n.url, "link": link, "notice": n.Notice}, nil
+}
+func (p *nightPlan) chat(name, text string) bool {
+	text = strings.TrimSpace(text)
+	if text == "" || len(text) > 500 {
+		return false
+	}
+	p.Chat = append(p.Chat, name+": "+text)
+	if len(p.Chat) > 60 {
+		p.Chat = p.Chat[1:]
+	}
+	return true
+}
+func (a *app) pauseLAN() {
+	if s := a.night.server; s != nil {
+		a.night.server = nil
+		a.night.url = ""
+		s.Close()
+	}
+}
+func (a *app) enableLAN() error {
+	c, e := preflight.Load(a.home)
+	if e != nil || preflight.ValidateNetwork(c.Network) != nil {
+		return errors.New("Select a home network first.")
+	}
+	a.pauseLAN()
+	addr := c.Network.Address.String()
+	l, e := net.Listen("tcp4", addr+":18880")
+	if e != nil {
+		l, e = net.Listen("tcp4", addr+":0")
+	}
+	if e != nil {
+		return e
+	}
+	host := l.Addr().String()
+	origin := "http://" + host
+	s := &http.Server{ReadTimeout: 15 * time.Second, WriteTimeout: 120 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 8192}
+	s.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ip, err := netip.ParseAddrPort(r.RemoteAddr)
+		if err != nil || !c.Network.Subnet.Contains(ip.Addr()) || r.Host != host || r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; connect-src 'self'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'")
+		if r.Method == "GET" {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprint(w, guestHTML+"<script>"+storyJS+"</script>")
+			return
+		}
+		var q nightInput
+		if r.Method != "POST" || r.Header.Get("Origin") != origin || r.Header.Get("Content-Type") != "application/json" || json.NewDecoder(http.MaxBytesReader(w, r.Body, 7<<20)).Decode(&q) != nil {
+			http.NotFound(w, r)
+			return
+		}
+		a.gate.Lock()
+		defer a.gate.Unlock()
+		if a.night.server != s {
+			return
+		}
+		v, e := a.guest(q)
+		if e != nil {
+			v = map[string]string{"error": e.Error()}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(v)
+	})
+	a.night.server = s
+	a.night.url = origin
+	go s.Serve(l)
+	return nil
+}
+func (a *app) guest(q nightInput) (any, error) {
+	hash := nightHash(q.Token)
+	for i := range a.night.Plans {
+		p := &a.night.Plans[i]
+		for j := range p.Guests {
+			g := &p.Guests[j]
+			if g.Until <= time.Now().Unix() {
+				continue
+			}
+			if q.Op == "accept" && hash == g.Invite {
+				key := rand.Text()
+				g.Invite = ""
+				g.Session = nightHash(key)
+				g.Until = time.Now().Add(30 * 24 * time.Hour).Unix()
+				return map[string]string{"token": key}, a.saveNights()
+			}
+			if g.Session != hash {
+				continue
+			}
+			switch q.Op {
+			case "story":
+				return a.guestStory(p.World, g.Name, q.Story, string(q.Data))
+			case "start":
+				if !g.Trusted || p.When != 0 {
+					return nil, errors.New("Ask the host for Open Door access.")
+				}
+				if e := a.launchNight(p); e != nil {
+					return nil, e
+				}
+			case "reply":
+				if q.Text != "Going" && q.Text != "Maybe" && q.Text != "Can't go" {
+					return nil, errors.New("Unknown response")
+				}
+				g.Reply = q.Text
+			case "chat":
+				if !p.chat(g.Name, q.Text) {
+					return nil, errors.New("Enter a short message.")
+				}
+			case "get":
+			default:
+				return nil, errors.New("Unknown action")
+			}
+			if q.Op != "get" {
+				if e := a.saveNights(); e != nil {
+					return nil, e
+				}
+			}
+			state := p.Status
+			if a.world.ID == p.World {
+				st := a.host.Status()
+				state = st.State + " " + st.Address
+			}
+			return map[string]any{"title": p.Title, "when": p.When, "status": state, "chat": p.Chat, "reply": g.Reply, "trusted": g.Trusted, "name": g.Name}, nil
+		}
+	}
+	return nil, errors.New("Ask the host for a new private invitation.")
+}
+func (a *app) launchNight(p *nightPlan) error {
+	a.finished()
+	if !a.minecraftIdle() {
+		return errors.New("A server is already active.")
+	}
+	w, e := a.nightWorld(p.World)
+	if e != nil {
+		return e
+	}
+	if nightHash(w) != p.Signature || w.Anyone {
+		return errors.New("Settings changed. Ask the host to make a new plan.")
+	}
+	if e = a.backupWorld(w); e != nil {
+		return errors.New("Could not back up the world. Ask the host to check storage.")
+	}
+	if e = a.startApproved(w, strings.Join(w.Players, ","), false, true); e != nil {
+		return e
+	}
+	a.night.auto = true
+	a.night.active = p.ID
+	a.night.since = time.Time{}
+	p.Status = "Starting"
+	return nil
+}
+func (a *app) finished() {
+	if a.world.ID == "" || !a.minecraftIdle() {
+		return
+	}
+	if a.night.auto {
+		for i, p := range a.night.Plans {
+			if p.ID == a.night.active {
+				a.night.Plans[i].Status = a.host.Status().State
+			}
+		}
+		a.saveNights()
+	}
+	if !a.trialActive() && a.world.Generated(a.home) {
+		if e := a.captureStory(a.world); e != nil {
+			a.night.Notice = e.Error()
+		}
+	}
+	id := a.world.ID
+	a.world = minecraft.World{}
+	a.night.auto = false
+	if sig := a.night.restart; sig != "" {
+		a.night.restart = ""
+		a.restartWorld(id, sig)
+	}
+}
+func (a *app) nightLoop(done <-chan struct{}) {
+	t := time.NewTicker(20 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case now := <-t.C:
+			a.gate.Lock()
+			a.tickNight(now)
+			a.gate.Unlock()
+		}
+	}
+}
+func (a *app) tickNight(now time.Time) {
+	a.finished()
+	n := &a.night
+	if n.auto && a.host.Status().State == "running" {
+		if n.since.IsZero() {
+			n.since = now
+		}
+		if now.Sub(n.since) >= 20*time.Minute && a.host.PollEmpty() {
+			a.host.Save()
+			a.host.Stop()
+		}
+	}
+	if n.server == nil {
+		return
+	}
+	for i := range n.Plans {
+		p := &n.Plans[i]
+		if p.When == 0 || p.Status != "Ready" || now.Unix() < p.When-600 {
+			continue
+		}
+		going := false
+		for _, g := range p.Guests {
+			if g.Until > now.Unix() && g.Reply == "Going" {
+				going = true
+			}
+		}
+		if now.Unix() > p.When+600 {
+			p.Status = "Missed"
+		} else if going {
+			if e := a.launchNight(p); e != nil {
+				p.Status = e.Error()
+			}
+		} else {
+			continue
+		}
+		if a.saveNights() != nil {
+			return
+		}
+	}
+}

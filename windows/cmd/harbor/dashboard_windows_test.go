@@ -37,10 +37,10 @@ func TestDashboardNewPC(t *testing.T) {
 	if _, e := a.handle(request{Action: "start", ID: w.ID, Options: o}); e == nil {
 		t.Fatal("missing EULA")
 	}
-	run(request{Action: "settings", ID: w.ID, Options: o, Players: "PapaBoofC"})
+	run(request{Action: "settings", ID: w.ID, Options: o, Players: "Alex_123"})
 	a = open()
 	got = run(request{Action: "library"}).(map[string]any)["worlds"].([]minecraft.World)[0]
-	if got.Anyone || len(got.Players) != 1 || got.Players[0] != "PapaBoofC" {
+	if got.Anyone || len(got.Players) != 1 || got.Players[0] != "Alex_123" {
 		t.Fatal(got)
 	}
 }

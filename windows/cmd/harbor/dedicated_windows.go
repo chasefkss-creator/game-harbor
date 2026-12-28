@@ -47,12 +47,50 @@ type DedicatedMod struct {
 }
 
 type HostRoom struct {
+	port                                       int // Runtime only, always chosen on the hosting PC.
 	ID, Name, Password, Admin, Preset, Network string
 	Game                                       DedicatedGame
 	Hours                                      int
 	Settings                                   map[string]float64
 	Mods                                       []DedicatedMod
 	Resume                                     bool
+}
+
+func (room HostRoom) gamePort() int {
+	if room.port != 0 {
+		return room.port
+	}
+	if room.Game == Zomboid {
+		return 16261
+	}
+	return 8211
+}
+
+// Keep a Zomboid pair reserved together during the probe. The game takes
+// ownership of the ports on launch, so never publish an address until ready.
+func availableGamePort(game DedicatedGame, listen func(string, *net.UDPAddr) (*net.UDPConn, error)) (int, error) {
+	first := (HostRoom{Game: game}).gamePort()
+	count := 1
+	if game == Zomboid {
+		count = 2
+	}
+	for port := first; port < first+40; port += count {
+		var sockets []*net.UDPConn
+		for n := 0; n < count; n++ {
+			c, err := listen("udp4", &net.UDPAddr{Port: port + n})
+			if err != nil {
+				break
+			}
+			sockets = append(sockets, c)
+		}
+		for _, c := range sockets {
+			c.Close()
+		}
+		if len(sockets) == count {
+			return port, nil
+		}
+	}
+	return 0, fmt.Errorf("No free UDP ports in %d–%d. Stop another server and try again.", first, first+39)
 }
 
 var adminCode = regexp.MustCompile("^[a-f0-9]{28}$")
@@ -158,7 +196,7 @@ func zomboidConfig(engine, world string, room HostRoom) error {
 	}
 	options := map[string]string{
 		"PublicName": room.Name, "Password": room.Password, "Public": "false", "UPnP": "false", "PVP": "false",
-		"DefaultPort": "16261", "UDPPort": "16262", "PauseEmpty": "true", "SaveWorldEveryMinutes": "5",
+		"DefaultPort": strconv.Itoa(room.gamePort()), "UDPPort": strconv.Itoa(room.gamePort() + 1), "PauseEmpty": "true", "SaveWorldEveryMinutes": "5",
 		"MaxPlayers": setting(room.Settings["players"]), "RCONPassword": "",
 		"WorkshopItems": strings.Join(items, ";"), "Mods": strings.Join(mods, ";"), "Map": strings.Join(append(maps, "Muldraugh, KY"), ";"),
 	}
@@ -196,7 +234,7 @@ func palworldConfig(engine, world string, room HostRoom) error {
 	for key, value := range map[string]string{
 		"ServerName": strconv.Quote(room.Name), "ServerPassword": strconv.Quote(room.Password),
 		"AdminPassword": strconv.Quote(room.Admin), "ServerPlayerMaxNum": setting(room.Settings["players"]),
-		"PublicPort": "8211", "RESTAPIEnabled": "False", "RCONEnabled": "False", "bIsPvP": "False",
+		"PublicPort": strconv.Itoa(room.gamePort()), "RESTAPIEnabled": "False", "RCONEnabled": "False", "bIsPvP": "False",
 		"bAutoResetGuildNoOnlinePlayers": "False", "DeathPenalty": penalty, "AutoSaveSpan": "30",
 		"ExpRate": setting(room.Settings["xp"]), "PalCaptureRate": setting(room.Settings["capture"]),
 		"CollectionDropRate": setting(room.Settings["resources"]),
@@ -476,7 +514,7 @@ func prepareServer(ctx context.Context, room HostRoom, installed, engine, prior 
 		if err := palworldConfig(engine, world, room); err != nil {
 			return nil, "", err
 		}
-		cmd = exec.Command(filepath.Join(engine, palServer), "-port=8211", "-NoMods", "-stdout", "-FullStdOutLogOutput")
+		cmd = exec.Command(filepath.Join(engine, palServer), "-port="+strconv.Itoa(room.gamePort()), "-NoMods", "-stdout", "-FullStdOutLogOutput")
 	}
 	cmd.Dir = engine
 	cmd.WaitDelay = 3 * time.Second
@@ -711,8 +749,52 @@ func dedicatedInstall(game DedicatedGame) string {
 
 type dedicatedSession struct {
 	ID, Status, Session, Endpoint string
+	Started                       int64
 	cancel                        context.CancelFunc
 	done                          chan struct{}
+}
+
+// Export a stopped world separately from the live save or automatic snapshots.
+// Never merge files into an earlier backup, even for two copies in one second.
+func backupServerWorld(home, game, id, src string) (string, error) {
+	if !directPath(src) || !directPath(home) {
+		return "", errors.New("Check the local save and backup folders.")
+	}
+	parent := home
+	for _, segment := range []string{"Backups", game, id} {
+		if !filepath.IsLocal(segment) || filepath.Base(segment) != segment || segment == "." {
+			return "", errInvalid
+		}
+		parent = filepath.Join(parent, segment)
+		if e := os.Mkdir(parent, 0700); (e != nil && !os.IsExist(e)) || !directPath(parent) {
+			return "", errors.New("Could not open the local backup folder.")
+		}
+	}
+	staging, err := os.MkdirTemp(parent, ".partial-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(staging)
+	if err = copyServerFiles(context.Background(), src, staging, false); err != nil {
+		return "", errors.New("Could not copy the world. Check disk space and file permissions.")
+	}
+	out := filepath.Join(parent, time.Now().Format("20060102-150405")+"-"+rand.Text()[:8])
+	if err = os.Rename(staging, out); err != nil {
+		return "", err
+	}
+	return out, nil
+}
+
+func backupDedicated(home, local string, room HostRoom) (string, error) {
+	if !room.Valid() || !directPath(filepath.Join(local, "GameHarborWorlds", string(room.Game), room.ID, "backups")) {
+		return "", errors.New("Start this world and save it before backing it up.")
+	}
+	room.Resume = true
+	prior, _, err := roomSnapshot(local, room)
+	if err != nil || prior == "" || !completeSave(prior, room.Game) {
+		return "", errors.New("No complete saved world found.")
+	}
+	return backupServerWorld(home, string(room.Game), room.ID, prior)
 }
 
 var dedicatedMu sync.Mutex
@@ -777,6 +859,15 @@ func handleDedicated(home, action, payload string) (any, error) {
 	}
 	switch action {
 	case "status":
+	case "backup":
+		if idx < 0 || s.cancel != nil {
+			return nil, errors.New("Choose a saved world and stop its server before backing up.")
+		}
+		local, e := windows.KnownFolderPath(windows.FOLDERID_LocalAppData, 0)
+		if e != nil {
+			return nil, e
+		}
+		return backupDedicated(home, local, rooms[idx])
 	case "save":
 		if s.cancel != nil {
 			return nil, errors.New("Stop the server before editing profiles.")
@@ -835,21 +926,15 @@ func handleDedicated(home, action, payload string) (any, error) {
 		if dedicatedInstall(game) == "" {
 			return nil, errors.New("Install or update the dedicated server through Steam first.")
 		}
-		ports := []int{8211}
-		if game == Zomboid {
-			ports = []int{16261, 16262}
-		}
-		for _, port := range ports {
-			sock, e := net.ListenUDP("udp4", &net.UDPAddr{Port: port})
-			if e != nil {
-				return nil, fmt.Errorf("UDP port %d is busy. Close the other server first.", port)
-			}
-			sock.Close()
+		room.port, e = availableGamePort(game, net.ListenUDP)
+		if e != nil {
+			return nil, e
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		s.ID = room.ID
 		s.Session = rand.Text()
-		s.Endpoint = fmt.Sprintf("%s:%d", conf.Network.Address.String(), ports[0])
+		s.Started = 0
+		s.Endpoint = fmt.Sprintf("%s:%d", conf.Network.Address.String(), room.gamePort())
 		s.cancel = cancel
 		s.done = make(chan struct{})
 		s.Status = "Preparing " + room.Name + " in an isolated folder. This can take several minutes."
@@ -861,9 +946,17 @@ func handleDedicated(home, action, payload string) (any, error) {
 				if ctx.Err() != nil {
 					return
 				}
-				s.Status = fmt.Sprintf("Running %s · %s:%d", room.Name, conf.Network.Address.String(), ports[0])
+				s.Status = fmt.Sprintf("Running %s · %s", room.Name, s.Endpoint)
+				s.Started = time.Now().UnixMilli()
 				if room.Hours > 0 {
-					time.AfterFunc(time.Duration(room.Hours)*time.Hour, cancel)
+					time.AfterFunc(time.Duration(room.Hours)*time.Hour, func() {
+						dedicatedMu.Lock()
+						defer dedicatedMu.Unlock()
+						if ctx.Err() == nil && s.cancel != nil && s.ID == room.ID {
+							s.Status = "Stopping and saving…"
+							cancel()
+						}
+					})
 				}
 			})
 			dedicatedMu.Lock()
@@ -886,5 +979,9 @@ func handleDedicated(home, action, payload string) (any, error) {
 	for i := range rooms {
 		rooms[i].Admin = ""
 	}
-	return map[string]any{"profiles": rooms, "id": room.ID, "active": s.ID, "status": s.Status, "busy": s.cancel != nil, "installed": dedicatedInstall(game) != ""}, nil
+	endpoint := ""
+	if s.cancel != nil && strings.HasPrefix(s.Status, "Running ") {
+		endpoint = s.Endpoint
+	}
+	return map[string]any{"profiles": rooms, "id": room.ID, "active": s.ID, "status": s.Status, "busy": s.cancel != nil, "installed": dedicatedInstall(game) != "", "endpoint": endpoint, "started": s.Started}, nil
 }

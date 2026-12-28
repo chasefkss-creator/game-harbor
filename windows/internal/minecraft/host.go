@@ -36,10 +36,12 @@ type Launch struct {
 }
 
 type session struct {
-	done     chan struct{}
-	cancel   context.CancelFunc
-	stdin    io.WriteCloser
-	stopping bool
+	done                 chan struct{}
+	cancel               context.CancelFunc
+	stdin                io.WriteCloser
+	stopping             bool
+	reply                string
+	emptySince, lastList time.Time
 }
 
 type Host struct {
@@ -138,6 +140,34 @@ func (h *Host) Approve(root string, w World, player string) error {
 	}
 	h.mu.Lock()
 	return errors.New("Minecraft hasn’t confirmed the name yet. Check the Java name and try again.")
+}
+
+var consoleReply = regexp.MustCompile(`\[Server thread/INFO\](?: \[[^\]]+\])?: (?:System chat: )?((?:There are |The game is |Target tick rate|Current tick rate|Average tick|Server tick|Saving |Saved |Set the time|Set minecraft:overworld|Set the weather|Changing to |Set weather|Made |Kicked |Set own game mode|Set .*game mode|Unknown or incomplete command).*)$`)
+
+func (h *Host) Control(action string) (string, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := h.current
+	if s == nil || s.stopping || s.stdin == nil || h.status.State != "running" {
+		return "", errors.New("Wait for the server to start.")
+	}
+	if action == "read" {
+		return s.reply, nil
+	}
+	cmd := map[string]string{"players": "list", "ticks": "tick query", "save": "save-all flush", "day": "time set day", "night": "time set night", "clear": "weather clear", "rain": "weather rain"}[action]
+	if v, name, ok := strings.Cut(action, ":"); ok && playerName.MatchString(name) {
+		if prefix := map[string]string{"op": "op", "deop": "deop", "kick": "kick", "survival": "gamemode survival", "creative": "gamemode creative", "adventure": "gamemode adventure", "spectator": "gamemode spectator"}[v]; prefix != "" {
+			cmd = prefix + " " + name
+		}
+	}
+	if cmd == "" {
+		return "", errors.New("Unsupported action")
+	}
+	if _, err := io.WriteString(s.stdin, cmd+"\n"); err != nil {
+		return "", err
+	}
+	s.reply = "Command sent. Waiting for Minecraft…"
+	return s.reply, nil
 }
 func (h *Host) Save() error {
 	h.mu.Lock()
@@ -254,7 +284,17 @@ func (h *Host) runServer(ctx context.Context, run *session, opts Launch) error {
 	command := h.command(opts.Java, "-Xms512M", fmt.Sprintf("-Xmx%dG", settings.RAM-1), "-jar", jar, "nogui")
 	command.Dir = dir
 	isolateConsole(command)
-	lines := &serverOutput{ready: func() {
+	lines := &serverOutput{answer: func(v string) { h.mu.Lock(); defer h.mu.Unlock(); run.reply = v }, count: func(zero bool) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		now := time.Now()
+		if !zero {
+			run.emptySince = time.Time{}
+		} else if run.emptySince.IsZero() || now.Sub(run.lastList) > 65*time.Second {
+			run.emptySince = now
+		}
+		run.lastList = now
+	}, ready: func() {
 		go h.verifyPlayers(ctx, run, dir, endpoint, opts.Players, settings, opts.World.Pack.Game)
 	}}
 	command.Stdout = lines
@@ -434,7 +474,24 @@ func configure(dir string, options Launch) error {
 }
 
 // serverOutput extracts the ready signal without retaining console history.
+var countLine = regexp.MustCompile(`\[Server thread/INFO\](?: \[[^\]]+\])?: There are ([0-9]+) of a max of [0-9]+ players online`)
+
+func (h *Host) PollEmpty() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := h.current
+	if s == nil || s.stopping || s.stdin == nil || h.status.State != "running" {
+		return false
+	}
+	if _, err := io.WriteString(s.stdin, "list\n"); err != nil {
+		return false
+	}
+	return !s.emptySince.IsZero() && time.Since(s.emptySince) >= 10*time.Minute && time.Since(s.lastList) < 40*time.Second
+}
+
 type serverOutput struct {
+	answer  func(string)
+	count   func(bool)
 	partial []byte
 	ready   func()
 	seen    bool
@@ -454,6 +511,18 @@ func (o *serverOutput) Write(data []byte) (int, error) {
 			o.discard = true
 		}
 		if found {
+			if o.answer != nil && !o.discard {
+				if m := consoleReply.FindSubmatch(o.partial); m != nil {
+					o.answer(string(m[1]))
+				}
+			}
+			if o.count != nil && !o.discard {
+				if m := countLine.FindSubmatch(o.partial); m != nil {
+					o.count(string(m[1]) == "0")
+				} else if bytes.Contains(o.partial, []byte(" joined the game")) {
+					o.count(false)
+				}
+			}
 			if !o.seen && readyLine.Match(o.partial) {
 				o.seen = true
 				o.ready()

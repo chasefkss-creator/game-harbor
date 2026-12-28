@@ -45,6 +45,7 @@ func FindRelease(version string) (Release, bool) {
 	return Release{}, false
 }
 
+func (w World) Directory(root string) string { return w.directory(root) }
 func (w World) directory(root string) string {
 	if w.ID == oldID {
 		return filepath.Join(root, "minecraft-"+Version)

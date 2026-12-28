@@ -92,7 +92,7 @@ def payload():
         raise ValueError("Download and extract the full Game Harbor folder first.")
     files = {}
     for name, digest in manifest.items():
-        if not re.fullmatch(r"(?:(?:web|preview)/)?[A-Za-z0-9_-]+\.(?:py|html|js)", name):
+        if name != "harbor-community-client" and not re.fullmatch(r"(?:(?:web|preview)/)?[A-Za-z0-9_-]+\.(?:py|html|js)", name):
             raise ValueError("Unexpected file in the installer.")
         src = RUNTIME / PurePosixPath(name)
         if src.is_symlink() or not src.is_file() or src.resolve() != src:
@@ -182,6 +182,8 @@ def install(name, network):
                 target = folder / key
                 target.parent.mkdir(mode=0o700, exist_ok=True)
                 target.write_bytes(data)
+                if key == 'harbor-community-client':
+                    target.chmod(0o700)
             home_network.restore(choice)
             for resource in ("install.py", "setup.html", "files.json"):
                 (folder / resource).write_bytes((SOURCE / resource).read_bytes())

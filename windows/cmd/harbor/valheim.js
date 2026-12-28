@@ -27,6 +27,8 @@ async function renderValheim(container) {
   let installed = false;
   let running = false;
   let busy = false;
+  let current = {};
+  const draw = mountServerControls(container,"Valheim",field("Start"),field("Stop"),ID=>request("backup",{Profile:profiles.find(p=>p.ID===ID)}));
   function describe() {
     const online = field("Network").value === "crossplay";
     field("PasswordLabel").textContent = online ? "Server password · 5 or more characters" : "Server password (optional)";
@@ -35,6 +37,11 @@ async function renderValheim(container) {
       "Install Valheim Dedicated Server in Steam. When the download finishes, choose Refresh.";
     field("Start").disabled = !installed || running || busy;
     field("Install").hidden = installed;
+    for (const key of ["Save","Profile","Name","Network","Pass","Hours"]) field(key).disabled=running || busy;
+    const profile=profiles.find(p=>p.ID===(running ? current.ID : field("Profile").value));
+    draw({profile:running ? profile || {Name:current.Name} : profile,busy:running,stopping:current.Status==="Saving and stopping…",
+          endpoint:current.Status==="Running" ? current.Join : "",started:current.Started,installed,
+          hint:"Ask the host privately if a password is required."});
   }
   function choose() {
     const profile = profiles.find(p => p.ID === field("Profile").value);
@@ -54,8 +61,12 @@ async function renderValheim(container) {
   }
   async function status() {
     const state = await request("status");
-    running = ["Starting…","Running","Saving and stopping…"].includes(state.Status);
-    inviteButton(field("Status"),"Valheim",state.Status==="Running"?state.Join:"","Ask the host for the password privately.");
+    current=state;
+    running = ["Starting…","Running","Saving and stopping…"].includes(state.Status) || state.Status?.startsWith("Could not send");
+    if(running && state.ID && field("Profile").value!==state.ID){
+      field("Profile").value=state.ID;
+      choose();
+    }
     field("Status").textContent = [state.Name,state.Status,state.Join].filter(Boolean).join(" · ");
     field("Stop").hidden = !running;
     describe();
@@ -67,6 +78,8 @@ async function renderValheim(container) {
     field("Feedback").textContent = "Profile saved.";
     if (start) {
       await request("start",{Profile:saved,Password:field("Pass").value});
+      current={ID:saved.ID,Name:saved.Name,Status:"Starting…"};
+      field("Pass").value="";
       field("Feedback").textContent = "Start requested. Keep Game Harbor open to manage this world.";
       running = true;
     }
@@ -86,10 +99,16 @@ async function renderValheim(container) {
   bind("Save",()=>save(false));
   bind("Start",()=>save(true));
   bind("Install",()=>call("install",{ID:"valheim"}));
-  bind("Stop",()=>request("stop"));
+  bind("Stop",async()=>{
+    await request("stop");
+    current={...current,Status:"Saving and stopping…",Join:""};
+    field("Status").textContent="Saving and stopping…";
+  });
   bind("Refresh",()=>refresh(field("Profile").value));
   try {
     await refresh();
+    field("Profile").value=profiles[0]?.ID || "";
+    choose();
     await status();
   } catch(error) {field("Feedback").textContent = String(error);}
   const timer = setInterval(()=>{

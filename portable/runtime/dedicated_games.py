@@ -28,6 +28,12 @@ GAMES = {
 }
 
 
+def room_port(room):
+    """The UDP port chosen for this run. Windows hosts and older rooms use the default."""
+    default = GAMES[room['game']]['port']
+    return default if room.get('location') == 'windows' else room.get('port', default)
+
+
 def validate(room):
     game = room.get('game')
     if game not in ('zomboid', 'palworld'):
@@ -185,7 +191,7 @@ def _zomboid(engine, world, room):
     mods = room['mods']
     maps = [m['map'] for m in mods if m['map']]
     options = dict(PublicName=room['name'], Password=room['password'], Public='false',
-                   DefaultPort=16261, UDPPort=16262, UPnP='false', PVP='false',
+                   DefaultPort=room_port(room), UDPPort=room_port(room) + 1, UPnP='false', PVP='false',
                    MaxPlayers=settings['players'], PauseEmpty='true', SaveWorldEveryMinutes=5,
                    RCONPassword='', WorkshopItems=';'.join(dict.fromkeys(m['workshop'] for m in mods)),
                    Mods=';'.join(dict.fromkeys('\\' + m['id'] for m in mods)),
@@ -231,7 +237,7 @@ def _palworld(engine, world, room):
     settings = room['settings']
     options = dict(ServerName=f'"{room["name"]}"', ServerPassword=f'"{room["password"]}"',
                    AdminPassword=f'"{room["admin"]}"', ServerPlayerMaxNum=settings['players'],
-                   PublicPort=8211, RCONEnabled='False', RESTAPIEnabled='False',
+                   PublicPort=room_port(room), RCONEnabled='False', RESTAPIEnabled='False',
                    bIsPvP='False', bAutoResetGuildNoOnlinePlayers='False',
                    DeathPenalty=_PENALTY[room['preset']], ExpRate=settings['xp'],
                    PalCaptureRate=settings['capture'], CollectionDropRate=settings['resources'])
@@ -247,7 +253,7 @@ def _palworld(engine, world, room):
             body += f',{key}={value}'
     _write(saved / 'Config/LinuxServer/PalWorldSettings.ini',
            '[/Script/Pal.PalGameWorldSettings]\nOptionSettings=(' + body + ')\n')
-    return [str(engine / 'PalServer.sh'), '-port=8211', '-NoMods', '-log']
+    return [str(engine / 'PalServer.sh'), f'-port={room_port(room)}','-NoMods', '-log']
 
 
 def prepare(server: Path, world: Path, room):

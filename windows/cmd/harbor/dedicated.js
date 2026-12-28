@@ -1,3 +1,70 @@
+function mountServerControls(container, game, start, stop, backup) {
+  const panel = document.createElement("section");
+  panel.setAttribute("aria-label", game + " server controls");
+  panel.style.cssText = "margin:4px 0 16px;padding:18px;border-radius:16px;background:linear-gradient(115deg,#14283e,#231c43);border:1px solid #435276;overflow-wrap:anywhere";
+  panel.innerHTML = `
+    <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
+      <div style="flex:1;min-width:165px">
+        <small style="color:#91e3ff;letter-spacing:.13em;text-transform:uppercase"></small>
+        <h2 style="margin:4px 0;font-size:22px"></h2>
+      </div>
+      <strong role="status" style="border-radius:20px;padding:7px 14px;background:#12192e">Checking…</strong>
+    </div>
+    <dl style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin:16px 0">
+      <div><dt>Connection</dt><dd></dd></div>
+      <div><dt>Uptime</dt><dd></dd></div>
+      <div><dt>Auto stop</dt><dd></dd></div>
+    </dl>
+    <div data-actions style="display:flex;gap:8px;flex-wrap:wrap">
+      <button type="button" class="nightButton" hidden>Copy address</button>
+      <button type="button" class="nightButton" disabled>Back up world</button>
+    </div>
+    <p aria-live="polite" style="color:#abeadf;user-select:text"></p>`;
+  container.prepend(panel);
+  panel.querySelector("small").textContent=game+" · This PC";
+  const name=panel.querySelector("h2"), indicator=panel.querySelector("strong");
+  const [connection,uptime,duration]=panel.querySelectorAll("dd");
+  for (const label of panel.querySelectorAll("dt")) label.style.cssText="font-size:13px;color:#a8b6db";
+  for (const value of [connection,uptime,duration]) value.style.cssText="font-weight:600;margin:4px 0;font-variant-numeric:tabular-nums;color:#ecedff;user-select:text";
+  const [copy,archive]=panel.querySelectorAll("button"),note=panel.querySelector("p");
+  panel.querySelector("[data-actions]").prepend(start,stop);
+  let selected="", copying=false;
+  archive.onclick=async()=>{
+    if(copying || !selected) return;
+    copying=true;
+    archive.disabled=true;
+    note.textContent="Copying the saved world…";
+    try {note.textContent="Backup saved to "+await backup(selected);}
+    catch(e){note.textContent=String(e);}
+    finally{copying=false;archive.disabled=!selected;}
+  };
+  return ({profile, busy, stopping, endpoint, started, installed, hint})=>{
+    const code=endpoint?.startsWith("Join code ");
+    if (selected!==(profile?.ID || "") && !copying) note.textContent="";
+    selected=profile?.ID || "";
+    name.textContent=profile?.Name || "New world";
+    indicator.textContent=stopping ? "Saving…" : endpoint ? "Running" : busy ? "Starting…" : installed ? "Stopped" : "Steam tool needed";
+    indicator.style.color=endpoint ? "#93f4cf" : busy ? "#ffda96" : "#d3caff";
+    connection.textContent=endpoint || (profile?.Network==="crossplay" ? "Crossplay" : "Home network");
+    const seconds=Math.max(0,Math.floor((Date.now()-started)/1000));
+    uptime.textContent=endpoint && started ? [Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(v=>String(v).padStart(2,"0")).join(":") : "—";
+    duration.textContent=!profile?.Hours ? "Manual" : started && endpoint ? new Date(started+profile.Hours*3600000).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"}) : profile.Hours+" h";
+    start.hidden=busy;
+    stop.hidden=!busy;
+    stop.disabled=stopping;
+    stop.textContent=stopping ? "Saving…" : endpoint ? "Save and stop" : "Cancel start";
+    archive.disabled=busy || !selected || copying;
+    archive.title=busy ? "Save and stop first" : "Copy the latest saved world to a separate local folder";
+    copy.hidden=!endpoint;
+    copy.textContent=code ? "Copy code" : "Copy address";
+    copy.onclick=()=>{
+      try {copyText(code ? endpoint.slice(10) : endpoint);note.textContent=code?"Join code copied.":"Address copied.";}
+      catch {note.textContent="Select and copy "+endpoint;}
+    };
+    inviteButton(copy,game,endpoint || "",hint || "");
+  };
+}
+
 function renderDedicated(container, id) {
   const zombie = id === "zomboid";
   const fields = [
@@ -22,7 +89,7 @@ function renderDedicated(container, id) {
           <option value="2">After 2 hours</option><option value="4">After 4 hours</option>
         </select></label>
         <p>Anyone who can reach this PC on the game ports can join. No password is required. Use a trusted network.</p>
-        <p>UDP ${zombie ? "16261 and 16262" : "8211"} · Allow the game on private networks if Windows asks.</p>
+        <p data-gameports></p>
         <button type="button" class="nightButton" name="install" hidden>Install dedicated server in Steam</button>
       </div>
       <div>
@@ -38,6 +105,7 @@ function renderDedicated(container, id) {
       </div>
     </form>
     <p role="status"></p><p role="alert"></p>
+    <p>Each clean stop saves a separate snapshot. Back up world copies the latest snapshot to another folder on this PC.</p>
     <button class="nightButton" name="save">Save profile</button>
     <button class="nightButton primary" name="start">Save and start</button>
     <button class="nightButton" name="stop" disabled>Save and stop</button>`;
@@ -47,15 +115,24 @@ function renderDedicated(container, id) {
   const status = container.querySelector('[role="status"]'), error = container.querySelector('[role="alert"]');
   const rpc = (action,data={}) => call("dedicated",{ID:action,Players:JSON.stringify({Game:id,...data})});
   let state, working = false;
+  const draw = mountServerControls(container,zombie?"Project Zomboid":"Palworld",field("start"),field("stop"),ID=>rpc("backup",{ID}));
+  field("start").disabled=true;
+  function showControls() {
+    if (!state) return;
+    const room=state.profiles.find(x=>x.ID===(state.busy ? state.active : profile.value));
+    const port=Number(state.endpoint?.split(":").pop());
+    const ports=port ? "UDP "+port+(zombie?" and "+(port+1):"") : "Game Harbor chooses free UDP ports automatically";
+    container.querySelector("[data-gameports]").textContent=ports+". Allow the game on private networks if Windows asks.";
+    draw({profile:room,busy:state.busy,stopping:state.status.startsWith("Stopping"),endpoint:state.endpoint,started:state.started,installed:state.installed});
+  }
   function update(result) {
     state = result;
-    const endpoint=state.status?.startsWith("Running ") && state.busy ? state.status.match(/[0-9.]+:[0-9]+$/)?.[0] : "";
-    inviteButton(status,zombie?"Project Zomboid":"Palworld",endpoint);
     status.textContent = state.status || (state.installed ? "Steam server found. Each profile has its own local world." : "Install the Steam dedicated server first. This page checks automatically.");
     field("install").hidden = state.installed;
     field("save").disabled = state.busy;
     field("start").disabled = state.busy || !state.installed;
     field("stop").disabled = !state.busy;
+    showControls();
     for (const input of form.querySelectorAll("input,select,textarea")) input.disabled = state.busy;
   }
   function choose(key) {
@@ -68,6 +145,8 @@ function renderDedicated(container, id) {
     for (const spec of fields) field(spec[0]).value = spec[5+preset.selectedIndex];
   };
   profile.onchange = () => {
+    showControls();
+    if(!state.busy && state.installed && profile.value!==state.active) status.textContent="";
     const room = state.profiles.find(x => x.ID === profile.value);
     field("room").value = room?.Name || "";
     field("hours").value = room?.Hours || 0;

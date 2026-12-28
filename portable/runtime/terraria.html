@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Terraria · Game Harbor</title>
+<style>
+:root{color-scheme:dark;background:#0e1122;color:#f0f2ff;font:16px/1.5 system-ui}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{max-width:940px;margin:4vh auto;padding:0 20px}
+a{color:#d5baff}header,section,fieldset{border:1px solid #3f4668;border-radius:18px;padding:22px;background:#181d35;margin:16px 0}
+header{background:linear-gradient(115deg,#163345,#261d47)}
+h1,h2,p{margin:4px 0 12px}h2{font-size:19px}small{color:#96f8db;text-transform:uppercase;letter-spacing:.13em}
+button,select,input{font:inherit;color:inherit;border-radius:11px;padding:10px 13px;background:#101427;border:1px solid #4b527a}
+button{background:#35365b;cursor:pointer;font-weight:600}button:disabled{cursor:default;opacity:.6}
+button.primary{background:#c4adff;color:#1c1236}input,select{width:100%;display:block;margin-top:5px}
+label{display:block;margin-bottom:14px;color:#d1d8fa}fieldset{min-width:0;display:grid;grid-template-columns:1fr 1fr;gap:4px 20px}
+.actions{display:flex;gap:9px;flex-wrap:wrap}#address{font-weight:700;font-size:1.3em;color:#a2ffe0;user-select:all}
+#notice{color:#fcdb9f}#access{color:#b9c3e2}#clock{float:right;color:#c4d9ff}
+@media(max-width:600px){fieldset{display:block}body{padding:0 10px}#clock{float:none;display:block}}
+</style>
+<a href="/harbor">← Game Harbor</a>
+<header>
+<small>Terraria · This PC</small>
+<h1 id="title">Terraria server</h1>
+<span id="clock"></span><strong role="status" id="state">Checking…</strong>
+<p id="message"></p><p id="address"></p>
+<div class="actions">
+<button id="save" hidden>Save world</button>
+<button id="stop" hidden>Save and stop</button>
+<button id="copy" hidden>Copy address</button>
+<button id="invite" hidden>Copy invite</button>
+</div>
+<p id="notice" role="alert"></p>
+</header>
+<section id="install" hidden>
+<h2>Install the Linux version of Terraria</h2>
+<p>In Steam, install Terraria with its native Linux files. The dedicated server comes with the game. This page checks automatically.</p>
+<a href="steam://install/105600">Open Terraria in Steam</a>
+</section>
+<form id="setup">
+<fieldset id="fields" disabled>
+<label>World<select id="world"><option value="">New world</option></select></label>
+<label id="newName">World name<input id="name" maxlength="32" required placeholder="Sky Islands"></label>
+<label id="newSize">World size<select id="size"><option value="1">Small</option><option value="2">Medium</option><option value="3">Large</option></select></label>
+<label id="newMode">Difficulty<select id="difficulty"><option value="0">Classic</option><option value="1">Expert</option><option value="2">Master</option><option value="3">Journey</option></select></label>
+<label>Maximum players<input type="number" id="players" min="1" max="32" value="8" required></label>
+<label>Password for this session (optional)<input type="password" id="password" maxlength="64" autocomplete="new-password"></label>
+</fieldset>
+<p id="access">Without a password, anyone who can reach the server can join. Game Harbor checks for a free TCP port starting at 7777. Share the password separately.</p>
+<button class="primary" id="start" disabled>Start server</button>
+</form>
+<script>
+const el=id=>document.getElementById(id);
+let pending=false, endpoint="", activeName="", worlds="";
+function selectWorld(){
+  const existing=!!el("world").value;
+  for(const id of ["newName","newMode","newSize"])el(id).hidden=existing;
+  el("name").disabled=existing;
+}
+el("world").onchange=selectWorld;
+function render(data){
+  const running=data.status==="running", active=running || data.status==="starting" || data.status==="stopping";
+  activeName=data.name;
+  endpoint=data.endpoint;
+  el("title").textContent=activeName || "Terraria server";
+  el("state").textContent=data.status[0].toUpperCase()+data.status.slice(1);
+  el("message").textContent=data.message;
+  el("address").textContent=endpoint;
+  el("clock").textContent=running ? "Online for "+Math.max(0,Math.floor(Date.now()/1000-data.started))+" seconds" : "";
+  el("save").hidden=!running;
+  el("stop").hidden=!active;
+  el("stop").disabled=data.status==="stopping";
+  el("stop").textContent=data.status==="starting"?"Cancel start":"Save and stop";
+  el("copy").hidden=el("invite").hidden=!endpoint;
+  el("install").hidden=data.installed || active;
+  el("fields").disabled=el("start").disabled=active || !data.installed;
+  el("setup").hidden=active;
+  if(worlds!==JSON.stringify(data.worlds)){
+    const chosen=el("world").value;
+    worlds=JSON.stringify(data.worlds);
+    el("world").replaceChildren(new Option("New world",""),...data.worlds.map(n=>new Option(n,n)));
+    el("world").value=data.worlds.includes(activeName)?activeName:chosen;
+    selectWorld();
+  }
+}
+async function request(body){
+  if(pending)return;
+  pending=true;
+  if(body)el("notice").textContent="";
+  try{
+    const response=await fetch("/api/terraria",body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{cache:"no-store"});
+    const data=await response.json();
+    if(!response.ok)throw Error(data.error || "Unable to reach Game Harbor.");
+    if(body?.action==="start")el("password").value="";
+    render(data);
+  }catch(error){el("notice").textContent=error.message;}
+  finally{pending=false;}
+}
+el("setup").onsubmit=e=>{
+  e.preventDefault();
+  request({action:"start",name:el("world").value || el("name").value.trim(),new:!el("world").value,
+    size:+el("size").value,difficulty:+el("difficulty").value,players:+el("players").value,password:el("password").value});
+};
+for(const action of ["stop","save"])el(action).onclick=()=>request({action});
+for(const id of ["copy","invite"])el(id).onclick=async()=>{
+  if(!endpoint)return;
+  const [address,port]=endpoint.split(":");
+  const text=id==="copy"?endpoint:"Join "+activeName+" in Terraria. Choose Multiplayer → Join via IP. Address "+address+", port "+port+". Ask the host privately if a password is needed.";
+  try{await navigator.clipboard.writeText(text);el("notice").textContent="Copied.";}
+  catch{el("notice").textContent=text;}
+};
+request();
+setInterval(()=>{if(!document.hidden)request();},2500);
+</script>
+</html>

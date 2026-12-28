@@ -46,16 +46,16 @@ function startCommunity(rpc){
      button('Block',()=>confirm('Block '+n+' and leave shared chats?')&&run('block',{Target:n})));
     for(const room of s.Rooms||[]){
      const invite=Relay=>{
-       const msg=room.Game==='Minecraft'?'Invite '+n+' to Minecraft '+room.Version+'? On a restricted world this approves '+(friend.Minecraft||'their Java name')+' for this session. Verify the name before continuing.':'Send '+n+' the join details for '+room.Game+'?';
+       const msg=room.Game==='Minecraft'?'Invite '+n+' to Minecraft '+room.Version+'? On a restricted world check access for '+(friend.Minecraft||'their Java name')+'. Windows adds this player to the approved list. Verify the name before continuing.':'Send '+n+' the join details for '+room.Game+'?';
        if(confirm(msg))run('invite',{Target:n,Room:{Session:room.Session,Relay},Minecraft:friend.Minecraft},'Invitation sent.');
      };
      const bar=row(c);
-     bar.append(button('Invite to '+room.Game,()=>invite(false)));
-     if(room.Game!=='Valheim')bar.append(button('Invite via relay',()=>invite(true)));
+     bar.append(button('Invite to '+room.Game,()=>invite(room.Game!=='Valheim'),true));
+     if(room.Game!=='Valheim')bar.append(button('Same Wi-Fi or Ethernet',()=>invite(false)));
     }
   }
   if(!s.Rooms?.length)list.append(node('p','Start a server to invite friends here.'));
-  else list.append(node('p','Use a direct invite on the same home network. The relay requires a community reachable from both networks. Valheim crossplay uses a join code.'));
+  else list.append(node('p','Invite works across homes when both players use the same online community. Keep Game Harbor open. Valheim needs Crossplay for friends away from home.'));
   const chats=s.Threads||[];
   const title=t=>t.Title||t.Members.filter(n=>n!==me).join(', ')||'Archived chat';
   const current=chats.find(t=>t.ID===thread);

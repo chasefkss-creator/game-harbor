@@ -4,19 +4,21 @@ Host and join game servers with friends. Game Harbor is a standalone tool for ho
 
 ## Download Game Harbor
 
-### [Download Game Harbor for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.4/Game-Harbor-Lighthouse-Setup-x64.exe)
+### [Download Game Harbor for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.8/Game-Harbor-Lighthouse-Setup-x64.exe)
 
 Run **Game-Harbor-Lighthouse-Setup-x64.exe** on Windows 10 or 11. Choose your trusted home network and click **Install Game Harbor**. The installer opens the lighthouse dashboard and adds Game Harbor to Start. Setup installs Microsoft WebView2 if needed.
 
 - **Minecraft Java** — create a world, choose a pack and add players. Game Harbor chooses an available port. When the server says **Running**, use **Copy address** for players on your home network.
 - **Valheim, Project Zomboid and Palworld** — install and launch dedicated server tools through Steam.
-- **Terraria** — open the game through Steam and select **Host & Play**.
+- **Terraria** — use a dedicated server or open the game through Steam and select **Host & Play**.
+
+**Play together** · Open Friends & chat, register different usernames with the same private community code, and accept each other's friend requests. Start a server and choose Invite. To play across homes use a community reachable by both players. Valheim uses Crossplay. Keep both apps open. Use matching game versions and client mods. Only use a trusted community as its operator can read messages and relay traffic.
 
 This unsigned preview supports home network play. Minecraft requires Java. Live multiplayer testing is pending. The Pack Helper bundled with Linux releases is an optional player tool.
 
 [Windows setup and supported packs](windows/README.md) · [Connection help](docs/windows-host.md)
 
-### [Download Game Harbor for Linux (.zip)](https://github.com/chasefkss-creator/game-harbor/releases/download/v0.4.0-alpha.1/Game-Harbor-0.4.0-alpha.1-linux.zip)
+### [Download Game Harbor for Linux (.zip)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.8/Game-Harbor-Lighthouse-Preview-8-linux-x64.zip)
 
 Extract the ZIP and run `Install Game Harbor.sh`. [Optional player helpers](https://github.com/chasefkss-creator/game-harbor/releases/tag/v0.4.0-alpha.1) are available for guests joining a Linux host.
 

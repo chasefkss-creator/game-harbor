@@ -162,7 +162,7 @@ func (c *Client) Handle(q Request, rooms []Room) (Screen, error) {
 		found := false
 		for _, r := range rooms {
 			if q.Room.Session == r.Session {
-				r.Relay = q.Room.Relay && (r.Game == "Minecraft" || udpGame(r.Game))
+				r.Relay = q.Room.Relay && (r.Game == "Minecraft" || r.Game == "Terraria" || udpGame(r.Game))
 				q.Room = r
 				found = true
 				break
@@ -242,7 +242,7 @@ func (c *Client) syncBridges(l login, s *Screen) {
 	}
 	keep := map[string]bool{}
 	for n, i := range s.Invites {
-		if !i.Accepted || !i.Room.Relay || i.Room.Game != "Minecraft" && !udpGame(i.Room.Game) || i.Source == "" && i.Recipient == "" {
+		if !i.Accepted || !i.Room.Relay || i.Room.Game != "Minecraft" && i.Room.Game != "Terraria" && !udpGame(i.Room.Game) || i.Source == "" && i.Recipient == "" {
 			continue
 		}
 		// Only dial the address of the locally launched Java process, never one from the service.

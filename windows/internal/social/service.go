@@ -466,7 +466,7 @@ func (h *Hub) change(d device, key string, q Request, v *View, now int64) error 
 		t.Unread[me] = 0
 	case "invite":
 		r := q.Room
-		if !friends || !valid(r.Session, 64) || !valid(r.Address, 100) || len(r.Pack) > 120 || len(r.Version) > 24 || !slices.Contains([]string{"Minecraft", "Valheim", "Palworld", "Project Zomboid"}, r.Game) || r.Relay && r.Game != "Minecraft" && !udpGame(r.Game) {
+		if !friends || !valid(r.Session, 64) || !valid(r.Address, 100) || len(r.Pack) > 120 || len(r.Version) > 24 || !slices.Contains([]string{"Minecraft", "Valheim", "Palworld", "Project Zomboid", "Terraria"}, r.Game) || r.Relay && r.Game != "Minecraft" && r.Game != "Terraria" && !udpGame(r.Game) {
 			return denied
 		}
 		for _, i := range h.db.Invites {

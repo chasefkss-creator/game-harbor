@@ -7,7 +7,6 @@ import re
 import secrets
 import shutil
 import signal
-import socket
 import subprocess
 import sys
 import tempfile
@@ -21,7 +20,7 @@ import copies
 import dedicated_games as games
 from dedicated_status import ZomboidStatus
 from dedicated_hosts import WindowsHosts
-from valheim import _same, _write
+from valheim import _same, _write, free_port
 
 ACTIVE = {'starting', 'running', 'stopping'}
 # A large or modded world can take minutes to save. The unit limit leaves room for
@@ -224,7 +223,7 @@ class Dedicated:
                     continue
                 if not manager and not hosting and not (live and identity in row['members']):
                     continue
-                spec=games.GAMES[row['game']]
+                port=games.room_port(row)
                 folder=self.root/row['game']/'rooms'/row['id']
                 item={k:v for k,v in row.items() if k not in ('admin','creator','members','password','invite','hostDevice','hostAddress','createdOn')}
                 remote = row.get('location') == 'windows'
@@ -234,7 +233,7 @@ class Dedicated:
                     from harbor_lan import ticket
                     item['stopTicket'] = ticket('dedicated',row)
                 endpoint = row['hostAddress'] if remote else address
-                item.update(address=f"{endpoint}:{spec['port']}" if live and endpoint else '',
+                item.update(address=f"{endpoint}:{port}" if live and endpoint else '',
                     invite=row['invite'] if live and manager else '',password=row['password'] if live else '',
                     backups=sorted((p.name for p in (folder/'backups').glob('*')
                                     if p.name.isdecimal() and has_save(p,row['game'])),reverse=True) if owner else [])
@@ -245,7 +244,7 @@ class Dedicated:
                         (offers := self.windows.available(row['game'],row['hostDevice'])),
                         key=lambda key: offers[key].device != row['hostDevice'])), '')
                 if live and not remote and row['game'] == 'zomboid':
-                    item.update(self.zomboid_status.read(row, spec['port']))
+                    item.update(self.zomboid_status.read(row, port))
                 visible.append(item)
             catalog=[dict(id=g, name=s['name'],port=s['port'],settings=s['settings'],presets=s['presets'],defaults=s['defaults'],
                        installed=(self.root/g/'server'/s['exe']).is_file() and self.installing!=g,
@@ -361,6 +360,7 @@ class Dedicated:
                     raise ValueError('Backup unavailable.')
                 row.update(members=[],invite='',password='',creator=identity)
                 row.pop('createdOn',None)
+                row.pop('port',None)
             elif not (action=='approve' and state=='pending' or action=='resume' and state in ('stopped','failed')):
                 raise ValueError('Refresh the world before trying that action.')
         base=self.root/game
@@ -409,12 +409,9 @@ class Dedicated:
         if not address or any(r['game']==game and r['status'] in ACTIVE and
                               r.get('location')!='windows' for r in rooms.values()):
             raise ValueError('Check the home network and stop the active world for this game first.')
-        for port in [spec['port']]+([16262] if game=='zomboid' else []):
-            with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as probe:
-                try:
-                    probe.bind(('',port))
-                except OSError:
-                    raise ValueError(f'UDP port {port} is in use.') from None
+        # A relay forwards to the default ports, so a world behind one cannot move.
+        relayed=bool(os.getenv(f'HARBOR_{game.upper()}_RELAY'))
+        row['port']=free_port(spec['port'],2 if game=='zomboid' else 1,1 if relayed else 20)
         folder.mkdir(mode=0o700,exist_ok=True)
         for flag in ('stop','save'):
             (folder/flag).unlink(missing_ok=True)

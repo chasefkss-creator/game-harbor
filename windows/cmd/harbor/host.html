@@ -567,7 +567,7 @@ Game Harbor</div>
   <button class="nightButton primary" id="myServers">My servers</button>
   <button class="nightButton" id="people">Friends &amp; chat</button>
   <button class="nightButton" id="copy" hidden>Copy address</button>
-  <button class="nightButton" id="save" hidden>Save now</button>
+  <button class="nightButton primary" id="mcControls" hidden>Server controls</button><button class="nightButton" id="save" hidden>Save now</button>
   <button class="nightButton" id="stop" hidden>Save and stop</button>
  </div>
 </div></section>
@@ -581,6 +581,8 @@ Game Harbor</div>
 <button class="nightButton" id="openFriend">Open invitation</button>
 <p id="pairNotice" role="status"></p></details>
 </section>
+<style>.extras{display:grid;gap:10px;margin:16px 0}.extras summary{cursor:pointer;font-weight:700;padding:6px}.extras .row{display:flex;flex-wrap:wrap;align-items:center;gap:9px}.extras input[type=checkbox]{width:auto}.extras select,.extras input{max-width:100%}.extras p{overflow-wrap:anywhere}.extras button{cursor:pointer}</style>
+<div class="extras"><div id="nightPanel"></div><div id="storyPanel"></div><div id="trialsPanel"></div><div id="modsPanel"></div></div>
 <h1>Start a server</h1>
 <div class="games" role="group" aria-label="Game"></div>
 <div id="notice" role="alert"></div>

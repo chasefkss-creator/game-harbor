@@ -99,13 +99,19 @@ def _validate(room):
     return {k:room[k] for k in ('id','name','password','hours','network','profile') if k in room}
 
 
-def _ports_available():
-    for port in (PORT,PORT+1):
+def free_port(default, count=1, tries=20):
+    """The first of count consecutive free UDP ports, trying the game's defaults first."""
+    for first in range(default,default+count*tries,count):
         try:
-            with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
-                sock.bind(('',port))
+            for port in range(first,first+count):
+                with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+                    sock.bind(('',port))
         except OSError:
-            raise ValueError('UDP ports 2456 and 2457 must be free for Valheim.') from None
+            continue
+        return first
+    last=default+count*tries-1
+    raise ValueError(f'UDP port {default} is in use.' if last==default else
+                     f'No free UDP ports between {default} and {last}.')
 
 
 class Runtime:
@@ -159,7 +165,7 @@ class Runtime:
             if (self.tick() or {}).get('status') in ACTIVE:
                 raise ValueError('A Valheim session is already active.')
             self._find(room.get('profile'))
-            _ports_available()
+            port=free_port(PORT,2)
             from dedicated_games import private_home  # The isolated worker below never needs it.
             steam=(p for p in (STEAM,STEAM.parents[1]/'appmanifest_896660.acf') if p.exists())
             # Refuses an unusable path before any session state is written.
@@ -168,7 +174,7 @@ class Runtime:
             hours=room['hours']
             now=int(time.time())
             state=dict(id=room['id'],status='starting',message='Starting Valheim.',code='',
-                       expires=now+3600*hours if hours else 0,run=run,updated=now)
+                       expires=now+3600*hours if hours else 0,run=run,updated=now,port=port)
             request=self.base/(run+'.json')
             _write(request,room)
             _write(self.state,state)
@@ -255,8 +261,8 @@ def _backup(world, dest, proven=True):
         mark(p).unlink(missing_ok=True)
 
 
-def _command(path,door,world,room):
-    args=[str(path/EXE),'-nographics','-batchmode','-name',room['name'],'-port',str(PORT),
+def _command(path,door,world,room,port=PORT):
+    args=[str(path/EXE),'-nographics','-batchmode','-name',room['name'],'-port',str(port),
           '-world','Harbor','-savedir',str(world),'-public','0','-logFile','-']
     if room['password']:
         args.extend(['-password',room['password']])
@@ -282,6 +288,7 @@ def _worker(runtime,run):
     done=threading.Event()
     ready=threading.Event()
     code=['']
+    port=state.get('port',PORT)
     proc=None
     def update(status,message):
         state.update(status=status,message=message,updated=int(time.time()),code=code[0] if status=='running' else '')
@@ -320,7 +327,7 @@ def _worker(runtime,run):
         (folder/'home').mkdir(mode=0o700,exist_ok=True)
         archive=folder/'backups'
         _backup(world,archive,proven=False)
-        args,env=_command(path,door,world,room)
+        args,env=_command(path,door,world,room,port)
         proc=subprocess.Popen(args,cwd=path,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT,text=True,encoding='utf8',errors='replace')
         threading.Thread(target=read,args=(proc.stdout,),daemon=True).start()
@@ -344,7 +351,7 @@ def _worker(runtime,run):
         try:
             shutdown()
         finally:
-            update('failed','Check the server installation, mods, disk space and UDP ports 2456–2457. Prior backups retained.')
+            update('failed',f'Check the server installation, mods, disk space and UDP ports {port}–{port+1}. Prior backups retained.')
     finally:
         request.unlink(missing_ok=True)
         stop.unlink(missing_ok=True)

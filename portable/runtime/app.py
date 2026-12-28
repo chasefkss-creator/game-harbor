@@ -1,15 +1,25 @@
 """Game Harbor's worlds, guests and routes. Standalone browser host."""
+import atexit
+from contextlib import closing
+import fcntl
+import json
+import os
 from pathlib import Path
 import re
+import select
+import sqlite3
+import subprocess
+import threading
 import time
 
 from access import Access, OWNER
+from terraria import Terraria
 from accounts import Accounts
 from open_door import OpenDoor
 from world_story import WorldStory
 from dedicated import Dedicated
 from friends import FriendLinks
-from harbor import Harbor, VERSION
+from harbor import Harbor, VERSION, _public
 from game_night import GameNight
 import share
 from valheim_rooms import Rooms
@@ -21,7 +31,7 @@ PAGES = {route: ROOT/name for route, name in {
     "/harbor.js":"web/harbor.js", "/valheim.js":"web/valheim.js", "/dedicated.js":"web/dedicated.js",
     "/game-night.js":"web/game-night.js", "/share.js":"web/share.js", "/play":"web/play.html",
     "/safe-copy":"web/safe-copy.html", "/story":"web/story.html", "/friends":"web/people.html", "/invite":"access.html", "/help":"connection.html", "/minecraft":"minecraft.html",
-    "/games":"games.html", "/packs":"web/packs.html", "/workshop":"web/workshop.html",
+    "/terraria":"terraria.html", "/games":"games.html", "/packs":"web/packs.html", "/workshop":"web/workshop.html",
     "/integrations":"web/integrations.html", "/bedrock":"bedrock.html"}.items()}
 GUEST_PAGES = {"/story", "/friends", "/harbor", "/art.js", "/harbor.js", "/valheim.js", "/dedicated.js", "/game-night.js", "/share.js", "/play"}
 
@@ -33,6 +43,156 @@ class UnknownRoute(ValueError):
 def saved(request):
     return dict(id="copy:"+request["id"],
                 name=time.strftime("Saved %b %d, %Y at %H:%M", time.localtime(request["created"])))
+
+
+def minecraft_rooms(harbor):
+    """The running home-network Minecraft world, or []. Raises when its state cannot be read."""
+    with closing(sqlite3.connect((harbor.root/"harbor.sqlite").as_uri()+"?mode=ro", uri=True, timeout=.5)) as db:
+        db.row_factory = sqlite3.Row
+        row = db.execute("""SELECT * FROM requests WHERE status='running' AND game='minecraft' AND _trial=0
+                            AND _bind=? AND (expires=0 OR expires>?)""", (harbor.bind, time.time())).fetchone()
+    if not row or not harbor.bind:
+        return []
+    # A stale row is not a running server. Its supervisor holds this lock throughout.
+    with (harbor.root/"active.lock").open("rb") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            return []
+        except BlockingIOError:
+            pass
+    item = _public(row)
+    folder = harbor.root/row["id"]
+    props, allowed = folder/"server.properties", folder/"whitelist.json"
+    if props.is_symlink() or allowed.is_symlink():
+        raise ValueError("Unexpected server settings.")
+    mode = [line for line in props.read_text().splitlines() if line.startswith("white-list=")]
+    if mode not in (["white-list=true"], ["white-list=false"]):
+        raise ValueError("Unknown player restrictions.")
+    restricted = mode == ["white-list=true"]
+    players = [str(entry["name"]) for entry in json.loads(allowed.read_text())] if restricted else []
+    pack = item.get("pack_title") or item["loader"]
+    return [dict(Game="Minecraft", Session=row["id"], Version=item["version"], Address=item["address"],
+                 Pack=pack.encode()[:120].decode(errors="ignore"), Restricted=restricted, Players=players)]
+
+
+class Community:
+    """Runs the Friends & chat companion on request. Closing its stdin ends it, even if this process dies."""
+    BINARY = ROOT/"harbor-community-client"
+    MISSING = "Friends & chat is not installed. Add harbor-community-client to this Game Harbor release, then try again."
+
+    def __init__(self, app, data):
+        self.app, harbor = app, app.harbor
+        self.harbor, self.data = harbor, data
+        self.lock = threading.Lock()
+        self.proc = self.feeder = self.ending = None
+        self.url = ""
+
+    def available(self):
+        return self.BINARY.is_file() and not self.BINARY.is_symlink() and os.access(self.BINARY, os.X_OK)
+
+    def handle(self, body):
+        if body is None:
+            proc = self.proc
+            return dict(available=self.available(), running=bool(proc and proc.poll() is None))
+        if body == {"action":"open"}:
+            return dict(url=self.open())
+        if body == {"action":"stop"}:
+            self.stop()
+            return dict(available=self.available(), running=False)
+        raise ValueError("Choose open or stop.")
+
+    def open(self):
+        with self.lock:
+            if self.proc and self.proc.poll() is None:
+                return self.url
+            self._stop()
+            if not self.available():
+                raise ValueError(self.MISSING)
+            try:
+                # Provider keys and desktop settings stay out of the companion.
+                self.proc = subprocess.Popen([self.BINARY, "--data", self.data], stdin=subprocess.PIPE,
+                                             stdout=subprocess.PIPE, cwd=ROOT, start_new_session=True,
+                                             env={"PATH":"/usr/bin", "LANG":"C.UTF-8"})
+            except OSError:
+                raise ValueError("Friends & chat could not start. Check that its program matches this PC.") from None
+            atexit.unregister(self.stop)
+            atexit.register(self.stop)
+            self.ending = threading.Event()
+            self.feeder = threading.Thread(target=self._feed, args=(self.proc.stdin, self.ending), daemon=True)
+            self.feeder.start()
+            try:
+                self.url = self._address(self.proc.stdout)
+            except (OSError, ValueError, KeyError, TypeError):
+                self._stop()
+                raise ValueError("Friends & chat did not start. Check the Game Harbor window and try again.") from None
+            return self.url
+
+    @staticmethod
+    def _address(stream):
+        with stream:
+            if not select.select([stream], [], [], 8)[0]:
+                raise ValueError("No reply.")
+            url = json.loads(stream.readline(1024))["url"]
+        if not re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}/#[A-Z2-7]{26,64}", url):
+            raise ValueError("Unexpected address.")
+        return url
+
+    def rooms(self):
+        address = self.harbor.bind
+        found = minecraft_rooms(self.harbor) + self.app.terraria.rooms(address)
+        for source in (self.app.valheim, self.app.dedicated):
+            try:
+                rows = source.handle(OWNER, OWNER, True, address)["rooms"]
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            for r in rows:
+                if r["status"] != "running" or r.get("location", "local") != "local":
+                    continue
+                if source is self.app.valheim:
+                    game, dest = "Valheim", r.get("code") or r.get("address")
+                else:
+                    game = {"zomboid":"Project Zomboid","palworld":"Palworld"}.get(r["game"])
+                    dest = r.get("address")
+                if game and dest:
+                    found.append(dict(Game=game, Session=r["id"], Address=dest, Version=r.get("gameVersion") or ""))
+        return found
+
+    def _feed(self, stream, ending):
+        try:
+            while True:
+                try:
+                    report = dict(IP=self.harbor.bind, Rooms=self.rooms())
+                except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
+                    pass  # Never guess. The companion drops its last report after 15 seconds.
+                else:
+                    stream.write(json.dumps(report).encode()+b"\n")
+                    stream.flush()
+                if ending.wait(2):
+                    break
+        except OSError:
+            pass  # The companion exited. The next open starts another.
+        finally:
+            try:
+                stream.close()
+            except OSError:
+                pass
+
+    def stop(self):
+        with self.lock:
+            self._stop()
+
+    def _stop(self):
+        if not self.proc:
+            return
+        self.ending.set()
+        try:
+            self.proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait()
+        self.feeder.join(timeout=2)
+        self.proc = self.feeder = self.ending = None
+        self.url = ""
 
 
 class GameHarbor:
@@ -47,6 +207,8 @@ class GameHarbor:
         self.valheim = Rooms(self.harbor.root)
         self.dedicated = Dedicated(self.harbor.root, self.guest_of)
         self.friends = FriendLinks(self)
+        self.terraria = Terraria(self.harbor.root)
+        self.community = Community(self, home/"social")
 
     def guest_of(self, device):
         """The guest an app installation was paired for, including installations that have ended."""
@@ -163,6 +325,14 @@ class GameHarbor:
             return h.resume(m[1], actor, owner, direct=self.direct_start(actor,scope,token))
         if not owner:
             raise PermissionError()
+        if path == "/api/terraria":
+            if scope != "local":
+                raise PermissionError()
+            return self.terraria.handle(h.bind, body)
+        if path == "/api/community":
+            if scope != "local":
+                raise PermissionError()
+            return self.community.handle(body)
         if path == "/api/integrations":
             if scope != "local":
                 raise PermissionError()
@@ -191,6 +361,21 @@ class GameHarbor:
         if path == "/api/approvals" and not post:
             requests = h.list_requests(actor, True)
             return dict(requests=requests+self.other_requests(), new_players=0, releases=[])
+        m = re.fullmatch(r"/api/harbor/([0-9a-f]+)/command", path)
+        if m:
+            # Console actions stay on this PC. Harbor.command() holds the allowlist.
+            if scope != "local" or not post:
+                raise PermissionError()
+            if set(body) == {"action","name"} and isinstance(body["name"], str):
+                cache = h.root/m[1]/"usercache.json"
+                if not cache.is_symlink() and cache.is_file():
+                    for row in json.loads(cache.read_text()):
+                        if row.get("name") == body["name"]:
+                            return h.player_command(m[1], row.get("uuid"), body["name"], body["action"])
+                raise ValueError("Enter the exact name of a player who has joined this server.")
+            if set(body) != {"action"}:
+                raise ValueError("Choose a supported server command.")
+            return h.command(m[1], body["action"])
         m = re.fullmatch(r"/api/harbor/([0-9a-f]+)/decide", path)
         if m and post and type(body.get("approve")) is bool:
             return self.decide(actor, m[1], body["approve"])

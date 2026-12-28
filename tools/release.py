@@ -18,13 +18,13 @@ from zipfile import ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 FOLDER = "Game-Harbor-Setup"
-ARCHIVE = "Game-Harbor-0.4.0-alpha.1-linux.zip"
+ARCHIVE = "Game-Harbor-Lighthouse-Preview-8-linux-x64.zip"
 LAUNCHER = "Install Game Harbor.sh"
 # Explicit approvals, independent of the generated integrity manifest.
 RUNTIME = """
 access.html access.py account_links.py account_portal.py accounts.py app.py catalog.py connection.html copies.py
 dedicated.py dedicated_games.py dedicated_hosts.py dedicated_status.py
-fabric.py friend_games.py friends.py game_night.py games.html harbor.py
+terraria.py terraria.html fabric.py friend_games.py friends.py game_night.py games.html harbor.py
 harbor_lan.py harbor_vault.py home_network.py host.py minecraft.html
 minecraft_versions.py open.html platform_tools.py preview/art.js prism.py
 profile_session.py remote_games.py runtimes.py server_options.py share.py
@@ -136,6 +136,15 @@ def build(source, dist, *, refresh=False):
         return
     if files.get("files.json") != expected:
         raise ValueError("Stale or missing files.json. Review changes and run with --refresh-manifest.")
+    companion = os.environ.get("HARBOR_LINUX_CLIENT")
+    if companion:
+        data = Path(companion).read_bytes()
+        if not data.startswith(b"\x7fELF\x02") or data[18:20] != b"\x3e\x00":
+            raise ValueError("Build an x86-64 Linux community client first.")
+        files["runtime/harbor-community-client"] = data
+        checks = json.loads(expected)
+        checks["harbor-community-client"] = hashlib.sha256(data).hexdigest()
+        files["files.json"] = (json.dumps(checks, indent=2) + "\n").encode()
     dist.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dist) as folder:
         work = Path(folder)

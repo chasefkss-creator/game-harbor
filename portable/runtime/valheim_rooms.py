@@ -150,7 +150,7 @@ class Rooms:
                 row={k:v for k,v in r.items() if k not in ('creator','members','password','invite','code','hostIdentity')}
                 row.update(hosted=hosted,invite=r['invite'] if live and manager else '',
                            code=r['code'] if live else '',password=r['password'] if live else '',
-                           address=address+':2456' if live and r['network']=='lan' and address else '')
+                           address=f"{address}:{r.get('port',valheim.PORT)}" if live and r['network']=='lan' and address else '')
                 if live and r['location']=='local':
                     for entry in catalog:
                         if entry['profileId'] and entry['profileId']==r['profile']:
@@ -182,6 +182,7 @@ class Rooms:
     def _sync(r,state):
         for k in ('status','expires','message','code'):
             r[k]=state[k]
+        r['port']=state.get('port',valheim.PORT)  # Sessions from before the port search used the default.
 
     def _action(self,actor,identity,owner,address,b,rooms,now,state,*,direct=False):
         op=b.get('action')

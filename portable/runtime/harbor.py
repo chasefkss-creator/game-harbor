@@ -211,15 +211,31 @@ def _settings(row):
     return server_options.validate(json.loads(row["_options"]))
 
 
+def _free_game_port(bind):
+    for port in (PORT, *range(25578, 25629)):
+        try:
+            _check_port(bind, port)
+            return port
+        except ValueError:
+            continue
+    raise ValueError("No free Minecraft port on the selected home network.")
+
+
+def _session_port(row):
+    if row["_friend_game"]:
+        return friend_games.MINECRAFT_PORT
+    return (row["_game_port"] if "_game_port" in row.keys() else None) or PORT
+
+
 def _check_session_port(row):
     if row["_friend_game"]:
         _check_port(row["_bind"], friend_games.MINECRAFT_PORT)
     else:
-        _check_port(row["_bind"])
+        _check_port(row["_bind"], _session_port(row))
 
 
 def _public(row):
-    port = friend_games.MINECRAFT_PORT if row["_friend_game"] else PORT
+    port = _session_port(row)
     result = {k: row[k] for k in row.keys() if not k.startswith("_")}
     modded = row["modpack"] == "fabric26"
     result.update(version=fabric.VERSION if modded else row["_base_version"], loader=fabric.LOADER if modded else "",
@@ -263,6 +279,8 @@ class Harbor:
             open_door.install(db)
             story_sessions.install(db)
             columns = {r["name"] for r in db.execute("PRAGMA table_info(requests)")}
+            if "_game_port" not in columns:
+                db.execute("ALTER TABLE requests ADD COLUMN _game_port INTEGER")
             if "modpack" not in columns:
                 db.execute("ALTER TABLE requests ADD COLUMN modpack TEXT NOT NULL DEFAULT 'vanilla'")
             if "mod_revision" not in columns:
@@ -693,7 +711,10 @@ class Harbor:
             profile_session.ready(runtimes.profile(self.root, row["mod_revision"]))
         if row["world"].startswith("vault:"):
             harbor_vault.lookup(row["world"])
-        _check_session_port(row)
+        if row["_friend_game"]:
+            _check_session_port(row)
+        else:
+            db.execute("UPDATE requests SET _game_port=? WHERE id=?", (_free_game_port(row["_bind"]), id))
         if shutil.disk_usage(self.root).free < 4 * 2**30:
             raise ValueError("Free at least 4 GB on the host PC first.")
         ram_gb = _settings(row)["ram_gb"]
@@ -792,7 +813,7 @@ class Harbor:
             harbor_vault.stage(row["world"], directory)
         mode = row["_mode"]
         remote = bool(row["_friend_game"])
-        port = friend_games.MINECRAFT_PORT if remote else PORT
+        port = _session_port(row)
         access = "white-list=true\nenforce-whitelist=true" if remote else "white-list=false"
         (directory / "server.properties").write_text(
             f"server-ip={row['_bind']}\nserver-port={port}\n"

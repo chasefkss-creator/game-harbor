@@ -1,0 +1,30 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Game Harbor</title>
+<style>body{background:#10142f;color:#eee;font:16px system-ui;max-width:680px;margin:6vh auto;padding:16px;overflow-wrap:anywhere}button,input,select,textarea{background:#343764;color:white;font:inherit;padding:12px;margin:4px;border:0;border-radius:12px;max-width:95%}img{max-width:100%}summary{cursor:pointer}h1{color:#b6a6ff}</style>
+<h1>Game Harbor</h1><p id="notice"></p><main hidden><h2></h2><p id="status"></p><div id="choices"></div><div id="messages"></div><input placeholder="Group message" maxlength=500><button id="post">Send</button><button id="exit">Forget session</button><hr><div id="photos"></div></main>
+<script>
+addEventListener("DOMContentLoaded",async()=>{
+const get=s=>document.querySelector(s),incoming=location.hash.slice(1)
+history.replaceState(null,"","/")
+let key=localStorage.last||"",timer
+async function rpc(Op,fields={}){
+const res=await fetch("/",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({Op,Token:key,...fields})})
+const data=await res.json();if(data?.error)throw Error(data.error);return data
+}
+async function refresh(action="get",Text=""){
+try{
+const d=await rpc(action,{Text});get("main").hidden=false;get("#notice").textContent=d.name;get("h2").textContent=d.title+" · "+(d.when?new Date(d.when*1000).toLocaleString():"Open Door")
+get("#status").textContent=d.status+" "+d.reply;get("#choices").replaceChildren()
+for(const name of d.when?["Going","Maybe","Can't go"]:d.trusted?["Start world"]:[]){
+const b=document.createElement("button");b.textContent=name;b.onclick=()=>refresh(d.when?"reply":"start",name);get("#choices").append(b)}
+get("#messages").replaceChildren(...(d.chat||[]).map(msg=>{const p=document.createElement("p");p.textContent=msg;return p}))
+}catch(e){get("#notice").textContent=String(e)}
+}
+try{
+if(incoming){key=incoming;key=(await rpc("accept")).token;localStorage.last=key}
+get("#exit").onclick=()=>{localStorage.removeItem("last");location.reload()}
+get("#post").onclick=()=>{refresh("chat",get("input").value);get("input").value=""}
+await refresh();timer=setInterval(()=>refresh(),10000)
+initGuestStory(get("#photos"),(Story,Data)=>rpc("story",{Story,Data}))
+}catch(e){get("#notice").textContent=String(e)}
+})
+</script>

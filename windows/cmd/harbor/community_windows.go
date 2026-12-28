@@ -24,7 +24,10 @@ func (a *app) socialAction(raw string) (any, error) {
 		}
 	}
 	var rooms []social.Room
-	if state := a.host.Status(); state.State == "running" {
+	if room, ok := a.terrariaRoom(); ok {
+		rooms = append(rooms, room)
+	}
+	if state := a.host.Status(); state.State == "running" && !a.trialActive() {
 		room := a.live
 		room.Address = state.Address
 		rooms = append(rooms, room)

@@ -24,14 +24,30 @@ func (b *bridge) openPorts(game, dest string) error {
 	if game == "Project Zomboid" {
 		count = 2
 	}
+	if dest == "" && count == 2 {
+		var last error
+		for port := 16261; port < 16300; port += 2 {
+			first, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
+			if err != nil {
+				last = err
+				continue
+			}
+			second, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port + 1})
+			if err != nil {
+				first.Close()
+				last = err
+				continue
+			}
+			b.ports = []*gamePort{{sock: first}, {sock: second}}
+			return nil
+		}
+		return last
+	}
 	for idx := 0; idx < count; idx++ {
 		var sock *net.UDPConn
 		var e error
 		if dest == "" {
 			port := 0
-			if count == 2 {
-				port = 16261 + idx
-			}
 			sock, e = net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
 		} else {
 			addr, err := net.ResolveUDPAddr("udp4", dest)

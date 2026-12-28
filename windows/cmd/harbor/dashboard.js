@@ -11,7 +11,7 @@ const guide = {
   valheim:"Use the Valheim Dedicated Server tool in Steam. Set your world, server name and password in the tool’s start script before hosting.",
   zomboid:"Install Project Zomboid Dedicated Server. Set up your server in Project Zomboid under Host → Manage Settings. Use the server console for first-run setup.",
   palworld:"Install Palworld Dedicated Server and choose Play Palworld Dedicated Server in Steam. Configure the world in PalWorldSettings.ini.",
-  terraria:"Open Terraria and choose Multiplayer → Host & Play, then choose your character and world."
+  terraria:"Start a dedicated world below, or choose Host & Play inside Terraria."
 };
 let selected = "minecraft";
 let library;
@@ -198,8 +198,9 @@ async function refresh() {
   address = s.address || "";
   el("nightHeading").textContent = s.state === "stopped" ? "Game night" : "Minecraft · " + s.state[0].toUpperCase() + s.state.slice(1);
   el("activity").textContent = s.state === "stopped" ? "Choose a game to host on this PC." : [address,s.message].filter(Boolean).join(" · ");
-  el("copy").hidden = !address;
+  el("copy").hidden = !address || s.state==="trial";
   inviteButton(el("copy"), "Minecraft Java "+s.version, s.state==="running" ? address : "", "Choose Multiplayer → Direct Connection.");
+  el("mcControls").hidden = s.state!=="running";if(el("mcPanel")?.open)updateMcPanel(s);
   el("save").hidden = s.state !== "running";
   el("stop").hidden = !active;
   el("stop").textContent = s.state === "preparing" ? "Cancel start" : "Save and stop";
@@ -243,6 +244,47 @@ for(const id of ["openFriend","returnFriend"]) on(id,async()=>{
 function initializeDashboard(){
   startCommunity(payload=>call("community",{Players:JSON.stringify(payload)}));
   renderFriends(el("access"));
-  load().then(refresh).catch(report);
+  load().then(()=>{for(const init of [initNights,initStory,initTrials,initMods,initTerraria])Promise.resolve().then(init).catch(report)}).then(refresh).catch(report);
   setInterval(() => refresh().catch(report),1500);
+}
+
+
+let mcSession="",mcAction=""
+const mcPanel=document.createElement("dialog")
+mcPanel.id="mcPanel"
+mcPanel.innerHTML='<form method="dialog"><button style="float:right">Close</button></form><h2></h2><p id="mcState"></p><div style="display:grid;grid-template-columns:1fr 1fr;gap:9px"></div><p role="status" id="mcReply"></p>'
+document.body.append(mcPanel)
+const mcRequest=Name=>call("controls",{ID:mcSession,Name})
+async function updateMcPanel(s){
+ el("mcState").textContent=[s.state,s.address].filter(Boolean).join(" · ")
+ if(s.state!=="running"){mcPanel.close();return}
+ try{
+ const info=await mcRequest("current")
+ if(info?.id!==mcSession){mcPanel.close();return}
+ if(mcAction&&mcAction!=="backup")el("mcReply").textContent=await mcRequest("read")
+ }catch(e){el("mcReply").textContent=String(e)}
+}
+for(const [key,label] of Object.entries({players:"List players",ticks:"Tick rate",save:"Save world",backup:"Check backup",day:"Set day",night:"Set night",clear:"Clear skies",rain:"Make it rain",restart:"Restart",stop:"Save and stop"})){
+ const b=document.createElement("button");b.className="nightButton";b.textContent=label
+ b.onclick=async()=>{
+ if(!["players","ticks","backup","save"].includes(key)&&!confirm(label+" for "+mcPanel.querySelector("h2").textContent+"?"))return
+ try{mcAction=key;el("mcReply").textContent=await mcRequest(key)||"";if(["restart","stop"].includes(key))mcPanel.close()}
+ catch(e){el("mcReply").textContent=String(e)}
+ }
+ mcPanel.querySelector("div").append(b)
+}
+on("mcControls",async()=>{
+ const info=await mcRequest("current");if(!info)return
+ mcSession=info.id;mcAction="";el("mcReply").textContent=""
+ mcPanel.querySelector("h2").textContent=info.name
+ mcPanel.showModal();await refresh()
+})
+const manage=document.createElement("details")
+manage.innerHTML='<summary>Manage a player</summary><input maxlength="16" placeholder="Exact Minecraft name"><select><option value="kick">Kick</option><option value="creative">Creative</option><option value="survival">Survival</option><option value="spectator">Spectator</option><option value="adventure">Adventure</option><option value="op">Make operator</option><option value="deop">Remove operator</option></select><button class="nightButton">Apply</button>'
+mcPanel.append(manage)
+manage.querySelector("button").onclick=async()=>{
+ const name=manage.querySelector("input").value.trim(),op=manage.querySelector("select")
+ if(!/^[A-Za-z0-9_]{3,16}$/.test(name)){el("mcReply").textContent="Enter the exact Minecraft name.";return}
+ if(!confirm(op.selectedOptions[0].text+" · "+name+"?"+(op.value==="op"?" This grants server administration rights.":"")))return
+ try{mcAction=op.value;el("mcReply").textContent=await mcRequest(op.value+":"+name)}catch(e){el("mcReply").textContent=String(e)}
 }

@@ -337,6 +337,19 @@ input:focus-visible,textarea:focus-visible,.nightDialog :focus-visible{outline:2
 #friendRevoke{color:#ffc2d3}
 #shareDialog pre{overflow-wrap:anywhere}
 
+/* Owner controls */
+#serverControlPanels{margin-bottom:24px}
+#serverControlPanels article{border:1px solid var(--stroke);background:var(--layer);border-radius:15px;padding:16px 17px;overflow-wrap:anywhere}
+#serverControlPanels article+article{margin-top:12px}
+#serverControlPanels h3{margin:0;font-size:17px}
+#serverControlPanels p{margin:4px 0 0;color:#c2cee3;font-size:14px}
+#serverControlPanels .nightLine{margin-top:12px}
+#serverControlPanels .controlReply{background:#10152a;border:1px solid var(--stroke);border-radius:11px;padding:10px 12px;margin-top:12px;color:#a4f8dc}
+#serverControlPanels .controlError{color:#ffcfcc}
+#serverControlPanels .controlError:empty{display:none}
+#serverControlPanels .stop{color:#ffc2d3;background:#44243c;width:auto}
+#serverControlPanels a{color:var(--accent);font-size:14px;font-weight:600}
+
 /* Game Night */
 #gameNight{background:linear-gradient(120deg,#27234c,#1c2146 51%,#272754);border:1px solid #46416c;border-radius:20px;position:relative;overflow:hidden;margin-bottom:24px;isolation:isolate}
 #gameNight .nightSky{width:58%;height:100%;position:absolute;right:0;top:0;z-index:-2;stroke:none;mask-image:linear-gradient(90deg,transparent,#000 54%);-webkit-mask-image:linear-gradient(90deg,transparent,#000 54%)}
@@ -542,6 +555,7 @@ Game Harbor</div>
 <a class="nightButton" href="/games">Game addresses</a>
 <a class="nightButton" href="/help">Connection help</a>
 <a class="nightButton" href="/safe-copy">Safe Copy</a>
+<a class="nightButton" href="/terraria">Terraria</a><a class="nightButton" href="/games#community">Friends &amp; chat</a>
 </nav>
 <p id="nightNotice" role="status"></p>
 <a id="directInvite" class="nightButton" style="margin-bottom:12px;color:#a7f2da" hidden>You're invited to Game Night · View invitation →</a>
@@ -620,7 +634,11 @@ Game Harbor</div>
   <div id="activeServerList"></div>
   <p id="activeServerError" role="alert" hidden></p>
 </section>
-<a id="arrivals" href="/players" target="_top" style="display:block;color:#c5adff;margin-bottom:12px" hidden></a>
+<section id="serverControlPanels" aria-labelledby="serverControlHeading" hidden>
+  <h2 id="serverControlHeading">Server controls</h2>
+  <div id="serverControlList"></div>
+</section>
+<a id="arrivals"href="/players" target="_top" style="display:block;color:#c5adff;margin-bottom:12px" hidden></a>
 <p id="loading" role="status">Checking games on the host PC…</p>
 <div class="alert" id="network" role="alert" hidden><span></span><button id="retry">Retry</button></div>
 <div class="alert" id="problem" role="alert" hidden><span></span><button id="dismiss">Dismiss</button></div>
@@ -942,10 +960,106 @@ function renderGames() {
   }
 }
 
+const isSavedWorld = r => !isLive(r) && r.game === 'minecraft' && (state.owner || r.actor === state.actor) &&
+  (r.recoverable || (r.status === 'stopped' && r.backup));
+
+// The host PC's own controls. The server also refuses these commands from guest devices.
+const controlActions = {players:'Players', ticks:'Tick rate', save:'Save world', day:'Day', night:'Night',
+  clear:'Clear weather', rain:'Rain'};
+const commandQueued = 'Command queued for Game Harbor.';
+
+function setText(element, text) {
+  if (element.textContent !== text) element.textContent = text;
+}
+
+function showReply(panel, r) {
+  setText(panel.querySelector('.controlReply'), r.last_command ?
+    (controlActions[r.last_command] || r.last_command) + ' · ' +
+      (r.reply === commandQueued ? 'Waiting for Minecraft…' : r.reply) :
+    'Choose a command to see the server’s response.');
+}
+
+// Update panels in place so polling never takes focus from a button.
+function renderControls() {
+  const list = $('serverControlList');
+  const running = state.owner ? state.requests.filter(r => r.game === 'minecraft' && r.status === 'running') : [];
+  $('serverControlPanels').hidden = !running.length;
+  for (const panel of [...list.children]) {
+    if (!running.some(r => r.id === panel.dataset.id)) panel.remove();
+  }
+  const saves = state.requests.filter(isSavedWorld);
+  const latest = saves.filter(r => r.backup).sort((a,b) => b.created - a.created)[0];
+  for (const r of running) {
+    let panel = [...list.children].find(item => item.dataset.id === r.id);
+    if (!panel) {
+      panel = document.createElement('article');
+      panel.dataset.id = r.id;
+      panel.innerHTML = `<h3></h3><p class="controlDetails"></p>
+        <div class="nightLine" role="group" aria-label="Server commands">
+          ${Object.entries(controlActions).map(([action, label]) =>
+            '<button type="button" class="nightButton" data-command="' + action + '">' + label + '</button>').join('')}
+          <button type="button" class="stop">Stop server</button>
+        </div>
+        <details><summary>Manage a player</summary>
+<input placeholder="Exact Minecraft name" maxlength="16" class="mcPlayer">
+<select class="mcAction"><option value="kick">Kick</option><option value="creative">Creative</option><option value="survival">Survival</option><option value="spectator">Spectator</option><option value="adventure">Adventure</option><option value="op">Make operator</option><option value="deop">Remove operator</option></select>
+<button type="button" class="nightButton" data-command="manage">Apply</button></details>
+<p class="controlReply" role="status"></p>
+        <p class="controlError" role="alert"></p>
+        <p class="controlBackup"></p>
+        <p class="controlSaves"><a href="#requests">Resume a saved world →</a> Stop this server first.</p>`;
+      list.append(panel);
+    }
+    setText(panel.querySelector('h3'), r.world_name || worldName(r.world, state.requests));
+    setText(panel.querySelector('.controlDetails'), [r.actor, packLabel(r), r.address, endsAt(r)].filter(Boolean).join(' · '));
+    showReply(panel, r);
+    setText(panel.querySelector('.controlBackup'), 'Backup · This session is backed up when you stop the server. ' +
+      (latest ? 'Latest backup is from the session started ' + when(latest.created) +
+        (latest.backupBytes ? ' (' + bytesText(latest.backupBytes) + ')' : '') + '.' : 'No earlier backups yet.'));
+    panel.querySelector('.controlSaves').hidden = !saves.length;
+  }
+}
+
+async function runCommand(panel, button) {
+  if (panel.hasAttribute('aria-busy')) return;
+  const id = panel.dataset.id;
+  const buttons = panel.querySelectorAll('[data-command]');
+  const problem = panel.querySelector('.controlError');
+  problem.textContent = '';
+  panel.setAttribute('aria-busy', 'true');
+  buttons.forEach(item => { item.disabled = true; });
+  try {
+    const payload={action:button.dataset.command};
+    if(payload.action==='manage'){
+      payload.name=panel.querySelector('.mcPlayer').value.trim();
+      payload.action=panel.querySelector('.mcAction').value;
+      if(!confirm(payload.action+' · '+payload.name+'?'+(payload.action==='op'?' This grants server administration rights.':'')))return;
+    }
+    showReply(panel, await api('/api/harbor/' + routeId(id) + '/command', payload));
+    send.refresh();
+    // The world's own service answers within a few seconds. The page's regular polling takes over after that.
+    for (let tries = 0; tries < 12 && panel.isConnected; tries++) {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      const data = await api('/api/harbor').catch(() => null);
+      if (!data) continue;
+      const current = data.requests.find(r => r.id === id);
+      if (current?.status !== 'running') break;
+      showReply(panel, current);
+      if (current.reply !== commandQueued) break;
+    }
+  } catch (error) {
+    problem.textContent = error.message;
+  } finally {
+    panel.removeAttribute('aria-busy');
+    buttons.forEach(item => { item.disabled = false; });
+    if (document.activeElement === document.body) button.focus({preventScroll:true});
+    send.refresh();
+  }
+}
+
 function requestCard(r, index) {
   const active = isLive(r);
-  const saved = !active && r.game === 'minecraft' && (state.owner || r.actor === state.actor) &&
-    (r.recoverable || (r.status === 'stopped' && r.backup));
+  const saved = isSavedWorld(r);
   // Only Host can ask for a modded world, so elsewhere the host would refuse the resume.
   const resumable = saved && (state.owner || state.directStart || (r.modpack || 'vanilla') === 'vanilla');
   return `<article class="request" data-id="${esc(r.id)}">
@@ -1008,6 +1122,7 @@ function render(data) {
   const roleChanged = state?.owner !== data.owner;
   state = data;
   if (roleChanged) renderActiveServers();
+  renderControls();
   $('joinGuide').hidden = false;
   $('arrivals').hidden = !data.owner || !data.new_players;
   $('arrivals').textContent = data.new_players===1 ? '1 new player to review →' : data.new_players+' new players to review →';
@@ -1074,6 +1189,23 @@ $('submit').onclick = () => {
     state.requests.unshift(result);
     showView(true);
   });
+};
+$('serverControlList').onclick = event => {
+  const target = event.target.closest('button, a');
+  if (!target) return;
+  const panel = target.closest('article');
+  if (target.matches('a')) {
+    event.preventDefault();
+    showView(true, false);
+    const resume = $('list').querySelector('.resume');
+    (resume || $('requests')).scrollIntoView({block:'center'});
+    resume?.focus({preventScroll:true});
+  } else if (target.dataset.command) {
+    runCommand(panel, target);
+  } else {
+    const request = state.requests.find(item => item.id === panel.dataset.id);
+    if (request) confirmStop(request, send);
+  }
 };
 $('list').onclick = async event => {
   const button = event.target.closest('button');
