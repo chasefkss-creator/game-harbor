@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net"
 	"net/netip"
 	"os"
@@ -36,6 +35,8 @@ type Screen struct {
 	Profiles     []Installation
 	SteamStatus  string            `json:",omitempty"`
 	JoinProblems map[string]string `json:",omitempty"`
+	Links        map[string]string `json:",omitempty"` // relay link states by invite ID
+	Connection   string            `json:",omitempty"` // answer to testConnection
 	View
 	Rooms                                []Room
 	Hosted                               bool
@@ -76,6 +77,11 @@ func (c *Client) RefreshHost(rooms []Room) (bool, error) {
 	return c.outgoing, err
 }
 func (c *Client) Handle(q Request, rooms []Room) (Screen, error) {
+	if q.Op == "testConnection" && !c.Companion {
+		// Reads the saved login only, so a slow test holds nothing else up.
+		code, e := c.testConnection()
+		return Screen{Connection: code}, e
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.handle(q, rooms, false)
@@ -291,6 +297,7 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 			return result, denied
 		}
 	}
+	asked := time.Now()
 	v, e := l.call(q)
 	if e != nil {
 		// Clear only the revoked credential acknowledged by the pinned
@@ -344,7 +351,7 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 				case <-ctx.Done():
 					return
 				case <-tick.C:
-					l.call(Request{Op: "heartbeat"})
+					l.ask(ctx, Request{Op: "heartbeat"})
 				}
 			}
 		}()
@@ -359,7 +366,14 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 	result.View = v
 	result.Rooms = rooms
 	if !c.Companion {
-		c.syncBridges(l, &result)
+		c.syncBridges(l, &result, asked)
+	}
+	// The page reads Links. An invite whose link changed is still the same
+	// invite, and pack setup compares them.
+	for n := range result.Invites {
+		result.Invites[n].Link = ""
+	}
+	if !c.Companion {
 		if hostOnly {
 			return result, nil
 		}
@@ -387,138 +401,3 @@ func homeCode(address string) bool {
 	return a.IsPrivate() || !a.IsGlobalUnicast() || netip.MustParsePrefix("100.64.0.0/10").Contains(a)
 }
 func exists(file string) bool { _, e := os.Stat(file); return e == nil }
-
-type bridge struct {
-	cancel   context.CancelFunc
-	listener net.Listener
-	ports    []*gamePort
-}
-
-func (b *bridge) close() {
-	b.cancel()
-	for _, p := range b.ports {
-		p.sock.Close()
-	}
-	if b.listener != nil {
-		b.listener.Close()
-	}
-}
-func (c *Client) syncBridges(l login, s *Screen) {
-	if c.streams == nil {
-		c.streams = map[string]*bridge{}
-	}
-	keep := map[string]bool{}
-	for n, i := range s.Invites {
-		if !i.Accepted || !i.Room.Relay || i.Room.Game != "Minecraft" && i.Room.Game != "Terraria" && !udpGame(i.Room.Game) || i.Source == "" && i.Recipient == "" {
-			continue
-		}
-		// Only dial the address of the locally launched Java process, never one from the service.
-		dest := ""
-		if i.Source != "" {
-			for _, r := range s.Rooms {
-				if r.Session == i.Room.Session && r.Game == i.Room.Game {
-					dest = r.Address
-				}
-			}
-			if dest == "" {
-				continue
-			}
-		}
-		keep[i.ID] = true
-		if c.streams[i.ID] == nil {
-			ctx, cancel := context.WithCancel(context.Background())
-			b := &bridge{cancel: cancel}
-			if udpGame(i.Room.Game) {
-				if e := b.openPorts(i.Room.Game, dest); e != nil {
-					b.close()
-					s.bridgeProblem(n, "Game port busy. Close other games and retry.")
-					continue
-				}
-			} else if dest == "" {
-				ln, e := net.Listen("tcp4", "127.0.0.1:0")
-				if e != nil {
-					s.bridgeProblem(n, "Could not open the local game port. Close other games and retry.")
-					cancel()
-					continue
-				}
-				b.listener = ln
-			}
-			c.streams[i.ID] = b
-			if len(b.ports) > 0 {
-				go b.forwardUDP(ctx, l, i.ID, dest == "")
-			} else {
-				go b.run(ctx, l, i.ID, dest)
-			}
-		}
-		if b := c.streams[i.ID]; len(b.ports) > 0 && dest == "" {
-			s.Invites[n].Room.Address = b.ports[0].sock.LocalAddr().String()
-		}
-		if ln := c.streams[i.ID].listener; ln != nil {
-			s.Invites[n].Room.Address = ln.Addr().String()
-		}
-	}
-	for id, b := range c.streams {
-		if !keep[id] {
-			b.close()
-			delete(c.streams, id)
-		}
-	}
-}
-func (b *bridge) run(ctx context.Context, l login, id, dest string) {
-	for ctx.Err() == nil {
-		var local net.Conn
-		var e error
-		if b.listener != nil {
-			local, e = b.listener.Accept()
-			if e != nil {
-				return
-			}
-		}
-		connectGame(ctx, l, id, dest, local)
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(250 * time.Millisecond):
-		}
-	}
-}
-func connectGame(ctx context.Context, l login, id, dest string, local net.Conn) {
-	if local != nil {
-		defer local.Close()
-	}
-	remote, e := l.dial(ctx)
-	if e != nil {
-		return
-	}
-	defer remote.Close()
-	stop := context.AfterFunc(ctx, func() { remote.Close() })
-	defer stop()
-	remote.SetDeadline(time.Now().Add(35 * time.Second))
-	var ok bool
-	if frame(remote, packet{l.Token, Request{Op: "stream", ID: id}}) != nil || read(remote, &ok, 20) != nil || !ok {
-		return
-	}
-	if local == nil {
-		var first [1]byte
-		if _, e = io.ReadFull(remote, first[:]); e != nil {
-			return
-		}
-		d := net.Dialer{Timeout: 3 * time.Second}
-		local, e = d.DialContext(ctx, "tcp4", dest)
-		if e != nil {
-			return
-		}
-		defer local.Close()
-		if _, e = local.Write(first[:]); e != nil {
-			return
-		}
-	}
-	remote.SetDeadline(time.Time{})
-	done := make(chan struct{}, 2)
-	go func() { io.Copy(local, remote); done <- struct{}{} }()
-	go func() { io.Copy(remote, local); done <- struct{}{} }()
-	select {
-	case <-ctx.Done():
-	case <-done:
-	}
-}

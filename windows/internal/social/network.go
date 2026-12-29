@@ -465,32 +465,67 @@ func parse(code string) (login, error) {
 	}
 	return login{parts[1], parts[2], parts[3]}, nil
 }
+
+var (
+	errIdentity    = errors.New("Game Harbor couldn’t verify the connection. Try again later.")
+	errUnreachable = errors.New("Can’t reach Game Harbor. Check your internet connection and try again.")
+)
+
+// dial is the only way to open a connection, for account calls and games alike.
+// Only the built-in service has a second route.
 func (l login) dial(ctx context.Context) (net.Conn, error) {
+	if r := online.Load(); r.serves(l) {
+		return r.dial(ctx)
+	}
+	return dialPinned(ctx, l.Address, l.Pin)
+}
+func dialPinned(ctx context.Context, address, pin string) (net.Conn, error) {
 	// Self-hosted endpoints authenticate against the exact certificate in the private code.
 	config := &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true, VerifyConnection: func(cs tls.ConnectionState) error {
-		if len(cs.PeerCertificates) == 0 || hash(string(cs.PeerCertificates[0].Raw)) != l.Pin {
-			return errors.New("Wrong Game Harbor host.")
+		if len(cs.PeerCertificates) == 0 || hash(string(cs.PeerCertificates[0].Raw)) != pin {
+			return errIdentity
 		}
 		roots := x509.NewCertPool()
 		roots.AddCert(cs.PeerCertificates[0])
-		_, e := cs.PeerCertificates[0].Verify(x509.VerifyOptions{Roots: roots, DNSName: "community.gameharbor.internal"})
-		return e
+		if _, e := cs.PeerCertificates[0].Verify(x509.VerifyOptions{Roots: roots, DNSName: "community.gameharbor.internal"}); e != nil {
+			return errIdentity
+		}
+		return nil
 	}}
-	d := tls.Dialer{Config: config, NetDialer: &net.Dialer{Timeout: 4 * time.Second}}
-	return d.DialContext(ctx, "tcp4", l.Address)
+	d := tls.Dialer{Config: config, NetDialer: &net.Dialer{Timeout: dialLimit}}
+	return d.DialContext(ctx, "tcp4", address)
 }
-func (l login) call(q Request) (View, error) {
-	c, e := l.dial(context.Background())
+func (l login) call(q Request) (View, error) { return l.ask(context.Background(), q) }
+func (l login) ask(ctx context.Context, q Request) (View, error) {
+	c, e := l.dial(ctx)
 	if e != nil {
+		if errors.Is(e, errIdentity) {
+			return View{}, errIdentity
+		}
+		if online.Load().serves(l) {
+			return View{}, errUnreachable
+		}
 		return View{}, errors.New("Cannot reach this community. Check the host and connection.")
 	}
 	defer c.Close()
+	return l.exchange(ctx, c, q)
+}
+
+// exchange sends one request. It is never repeated: the service may have acted
+// on it even when no answer arrives.
+func (l login) exchange(ctx context.Context, c net.Conn, q Request) (View, error) {
+	stop := context.AfterFunc(ctx, func() { c.Close() })
+	defer stop()
 	c.SetDeadline(time.Now().Add(6 * time.Second))
 	var v View
-	if e = frame(c, packet{l.Token, q}); e == nil {
+	e := frame(c, packet{l.Token, q})
+	if e == nil {
 		e = read(c, &v, 16<<20)
 	}
 	if e != nil {
+		if r := online.Load(); r.serves(l) {
+			r.forget()
+		}
 		return View{}, errors.New("Community connection interrupted.")
 	}
 	if v.Error != "" {

@@ -103,6 +103,10 @@ func (w world) admits(player string) error {
 }
 
 func (c *companion) account(q social.Request) (social.Screen, error) {
+	if q.Op == "testConnection" {
+		// It changes nothing, so chat and invitations need not wait for it.
+		return c.client.Handle(q, nil)
+	}
 	c.callMu.Lock()
 	defer c.callMu.Unlock()
 	if c.closed {
@@ -364,7 +368,7 @@ const boot = `
   catch{worlds.textContent='Friends & chat is closed.';throw 'Reopen Friends & chat from your Game Harbor dashboard.'}
   if(!r.ok)throw (await r.text()).trim();
   const s=await r.json(),rooms=s.Rooms||[];
-  if(q.Op!=='forget')worlds.textContent=rooms.length?'Running now: '+rooms.map(w=>[w.Game,w.Version,w.Pack,w.Address].filter(Boolean).join(' · ')).join(' | '):'No world is running. Start one on the Game Harbor dashboard to invite friends.';
+  if(!['forget','testConnection'].includes(q.Op))worlds.textContent=rooms.length?'Running now: '+rooms.map(w=>[w.Game,w.Version,w.Pack,w.Address].filter(Boolean).join(' · ')).join(' | '):'No world is running. Start one on the Game Harbor dashboard to invite friends.';
   return s;
  });
 })();

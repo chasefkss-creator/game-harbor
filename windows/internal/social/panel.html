@@ -6,6 +6,7 @@
 #social button:hover{border-color:#c8b6ff}
 #social .go,#social button[aria-pressed=true]{color:#151330;background:#b9a2ff}
 #social .bar,#social nav{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0}
+#social p:empty{margin:0}
 #social .card{margin:9px 0;padding:14px 16px;border:1px solid #414967;background:#101630;border-radius:14px;overflow-wrap:anywhere}
 #social .card>strong{display:block;font-size:16px}#social .chatlog{max-height:240px;overflow:auto;word-break:break-word}
 #social .chatlog p{margin:6px 0}#social .chatlog b,#socialStatus{color:#9aecd0}
@@ -57,7 +58,10 @@
 <p>Save your recovery code privately before signing out. Recovery signs out every other device.</p></div>
 <div id="privacy"></div>
 </section></div>
-<details><summary>Connection help</summary><p>If the host changed addresses, paste a new community code from the same host here. Then reconnect or use the recovery box above.</p>
+<details><summary>Connection help</summary>
+<div id="testArea"><p>Check whether this PC can reach Game Harbor. It does not change your invitations.</p>
+<div class="bar"><button id="testConnection">Test my connection</button><span id="testResult" role="status"></span></div></div>
+<p>If the host changed addresses, paste a new community code from the same host here. Then reconnect or use the recovery box above.</p>
 <div class="bar"><input type="password" id="newEndpoint" class="wide" aria-label="Updated community code" placeholder="Updated community code"><button id="rejoin">Reconnect</button><button id="restartHost">Restart my home community</button></div>
 <button id="forgetLogin">Clear login from this PC</button></details>
 </div>

@@ -68,6 +68,58 @@ function startCommunity(rpc, phone=null, getPrism=null){
   else if(parts&&['Terraria','Project Zomboid'].includes(r.Game))bar.append(copy('Copy IP',parts[1]),copy('Copy port',parts[2]));
   else bar.append(copy('Copy join details',r.Address));
  }
+ // The app reports codes. Every word a player sees is here.
+ const linkText={
+  connecting:'Connecting through Game Harbor…',
+  waiting:'Waiting for your friend. Keep Game Harbor open.',
+  ready:'Connected. You can join the game.',
+  busy:'Game Harbor is busy. Try again in a minute.',
+  month:'The monthly play limit has been reached. Try again next month.',
+  unreachable:'Can’t reach Game Harbor. Check your internet connection and try again.',
+  offline:'Your friend’s game is unavailable. Ask them to check that it’s running.',
+  ended:'This invitation has ended. Ask your friend for a new one.',
+  denied:'Game Harbor couldn’t verify the connection. Try again later.'
+ };
+ const hostText={ready:'Connected through Game Harbor.',offline:'Your game is unavailable. Check that it’s running.',ended:'This invitation has ended.'};
+ const testText={
+  ok:'Game Harbor is reachable. There’s room right now. Try joining.',
+  backup:'Game Harbor is reachable using the backup connection. Try joining.',
+  signedout:'Game Harbor is reachable. Sign in and test again.',
+  busy:linkText.busy,month:linkText.month,unreachable:linkText.unreachable,identity:linkText.denied,
+  unknown:'Game Harbor is reachable. Try joining to check whether there’s room.',
+  home:'Your community is reachable. Try joining.',
+  homedown:'Can’t reach your community. Check that Game Harbor is open on its host’s PC.'
+ };
+ async function testConnection(b,out){
+  b.disabled=true;out.textContent='Checking your connection…';
+  try{out.textContent=testText[(await rpc({Op:'testConnection'})).Connection]||testText.unknown}
+  catch(e){out.textContent=String(e)}
+  finally{b.disabled=false}
+ }
+ // Link states change often. Update them in place so that an open profile
+ // picker survives and screen readers hear the change.
+ let linkRows=[],lost=false;
+ function addLink(c,i,mine){
+  if(phone||!i.Accepted||!i.Room.Relay)return;
+  const text=node('p'),tip=node('p'),help=node('div','','bar'),result=node('span');
+  for(const e of [text,result])e.setAttribute('role','status');
+  help.append(button('Test my connection',e=>testConnection(e.currentTarget,result)),result);
+  c.append(text,tip,help);linkRows.push({id:i.ID,mine,text,tip,help,result});
+ }
+ function showLinks(){
+  for(const l of linkRows){
+   const link=state.Links?.[l.id]||'';
+   // After a failed refresh nothing here is known to be true any more.
+   const text=lost?'':l.mine&&hostText[link]||linkText[link]||'';
+   const tip=!lost&&!l.mine&&link==='waiting'?'Join from your game whenever you’re ready.':'';
+   if(l.text.textContent!==text)l.text.textContent=text;
+   if(l.tip.textContent!==tip)l.tip.textContent=tip;
+   l.tip.hidden=!tip;
+   const failed=!!link&&(lost||!['connecting','waiting','ready','ended'].includes(link));
+   if(!failed)l.result.textContent='';
+   l.help.hidden=!failed;
+  }
+ }
  function render(){
   const s=state,me=s.Me?.Name,alerts=s.Alerts||0;
   $('welcome').hidden=!!me;$('signedIn').hidden=!me;
@@ -90,7 +142,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
   $('friendCode').hidden=!s.CanShare;
   $('revokeFriendCode').hidden=!s.PendingCode;
   $('originalCode').hidden=!!s.CanShare;
-  if(!me){priorInbox=undefined;$('liveInvites').replaceChildren();return;}
+  if(!me){priorInbox=undefined;linkRows=[];$('liveInvites').replaceChildren();return;}
   const invites=(s.Invites||[]).filter(i=>i.To===me&&!i.Accepted).length;
   $('socialTabs').replaceChildren(...[['friends','Friends',s.Incoming?.length],['messages','Chat',s.Unread],['invites','Invitations',invites],['profile','Profile']].map(([id,label,n])=>{
    const b=button(label+(n?' · '+n:''),()=>navigate(id));b.setAttribute('aria-pressed',page===id);
@@ -143,15 +195,17 @@ function startCommunity(rpc, phone=null, getPrism=null){
    log.scrollTop=log.scrollHeight;
   }
   // Keep the profile picker intact across unrelated chat and presence updates.
+  // Links are left out because showLinks changes them without a rebuild.
   const inboxKey=JSON.stringify([me,s.PackJob,s.JoinProblems,...(s.Invites||[]).map(i=>JSON.stringify(i)).sort()]);
   if(inboxKey!==priorInbox){
   priorInbox=inboxKey;
-  const inbox=$('liveInvites');inbox.replaceChildren();
+  const inbox=$('liveInvites');inbox.replaceChildren();linkRows=[];
   if(!s.Invites?.length)inbox.append(node('p','No game invitations yet. Keep the host server running while you join.'));
   for(const i of s.Invites||[]){
    const mine=i.From===me,r=i.Room,c=card(inbox,[r.Game,r.World,r.Version,r.Pack].filter(Boolean).join(' · '));
    c.append(node('p',(mine?'To '+i.To:'From '+i.From)+(i.Accepted?' · Accepted':' · Expires '+new Date(i.Until*1000).toLocaleTimeString())+(r.Relay?' · Game relay':'')));
    if(!mine)guestGame(c,i);
+   addLink(c,i,mine);
    if(s.JoinProblems?.[i.ID])c.append(node('p',s.JoinProblems[i.ID]));
    const pinned=pinnedPack(r);
    const job=pinned&&s.PackJob?.ID===i.ID?s.PackJob:null;
@@ -259,6 +313,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
    bar.append(button('Chat',()=>run('chat',{Target:mine?i.To:i.From})),button(i.Accepted?'Close invitation':mine?'Cancel':'Decline',()=>run('close',{ID:i.ID})));
   }
   }
+  showLinks();
   if(!dirty){$('avatar').value=s.Me.Avatar;$('mcName').value=s.Me.Minecraft;$('visible').checked=s.Visible}
   const devices=$('deviceList');devices.replaceChildren();
   for(const d of s.Devices||[]){const b=row(devices);b.append(node('span',d.Label));if(!d.Label.endsWith('(this device)'))b.append(action('Sign out device','unlink','',d.ID))}
@@ -303,13 +358,15 @@ function startCommunity(rpc, phone=null, getPrism=null){
    if(!first&&s.Alerts>prior){note('New activity in Friends & chat.');document.title='('+s.Alerts+') Game Harbor'}
    if(!s.Alerts)document.title='Game Harbor';
    first=false;prior=s.Alerts;
-   const changed=JSON.stringify(state)!==JSON.stringify(s);
+   const changed=lost||JSON.stringify(state)!==JSON.stringify(s);lost=false;
    state=s;if(changed||Op!=='poll')render();
-  }catch(e){$('socialAlert').textContent=String(e);if(Op==='poll')wait=Date.now()+12000}
+  }catch(e){$('socialAlert').textContent=String(e);if(Op==='poll'){wait=Date.now()+12000;lost=true;showLinks()}}
   finally{busy=false;if(queued){const next=queued;queued=null;next()}}
  }
  for(const icon of ['⚓','🌊','🌙','🦊','🐙','🐳','🌲','🚀'])$('avatar').add(new Option(icon,icon));
  for(const id of ['avatar','mcName','visible'])$(id).oninput=()=>dirty=true;
+ $('testArea').hidden=!!phone;
+ on('testConnection',()=>testConnection($('testConnection'),$('testResult')));
  on('friendCode',()=>run('friendCode'));
  on('enableShare',()=>run('friendCode',{Key:value('issuerCode')}));
  on('revokeFriendCode',()=>run('revokeFriendCode',{},'Unused friend code cancelled.'));

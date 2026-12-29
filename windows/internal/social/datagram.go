@@ -1,11 +1,14 @@
 package social
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -64,84 +67,193 @@ func (b *bridge) openPorts(game, dest string) error {
 	}
 	return nil
 }
-func (b *bridge) forwardUDP(ctx context.Context, l login, id string, guest bool) {
-	for ctx.Err() == nil {
-		b.udpSession(ctx, l, id, guest)
-		select {
-		case <-ctx.Done():
+
+// Packets wait here while a guest's relay connection opens. When it is full new
+// ones are dropped, as a network would.
+const (
+	maxQueued     = 256
+	maxQueuedData = 256 << 10
+)
+
+type datagram struct {
+	frame []byte // port index, length, then the game's packet
+	at    time.Time
+}
+
+// pump reads one local port for as long as the bridge lives. It never waits for
+// the relay. A packet without a frame says that the host's game is not there.
+func (b *bridge) pump(ctx context.Context, idx byte, p *gamePort) {
+	buf := make([]byte, 65510)
+	buf[0] = idx
+	for {
+		n, peer, err := p.sock.ReadFromUDP(buf[3:])
+		if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 			return
-		case <-time.After(time.Second):
+		}
+		if err != nil {
+			// The game at the other end closed its port. A guest's may return.
+			if !b.guest {
+				select {
+				case b.queue <- datagram{}:
+				default:
+				}
+			}
+			if !pause(ctx, 50*time.Millisecond) {
+				return
+			}
+			continue
+		}
+		if b.guest {
+			if !peer.IP.IsLoopback() {
+				continue
+			}
+			p.mu.Lock()
+			p.peer = peer
+			p.mu.Unlock()
+		}
+		if b.held.Load() > maxQueuedData {
+			continue
+		}
+		binary.BigEndian.PutUint16(buf[1:3], uint16(n))
+		d := datagram{bytes.Clone(buf[:n+3]), time.Now()}
+		b.held.Add(int64(len(d.frame)))
+		select {
+		case b.queue <- d:
+		default:
+			b.held.Add(-int64(len(d.frame)))
 		}
 	}
 }
-func (b *bridge) udpSession(ctx context.Context, l login, id string, guest bool) {
-	remote, e := l.dial(ctx)
-	if e != nil {
-		return
+
+func (b *bridge) forwardUDP(ctx context.Context, l login, id string) {
+	again := b.redial()
+	var first datagram
+	for {
+		// A guest calls only when its game has something to say.
+		for b.guest && (first.frame == nil || time.Since(first.at) > b.pace.fresh) {
+			select {
+			case <-ctx.Done():
+				return
+			case first = <-b.queue:
+				b.held.Add(-int64(len(first.frame)))
+			}
+		}
+		failed := b.udpSession(ctx, l, id, &first)
+		if !pause(ctx, again.next(failed)) {
+			return
+		}
 	}
+}
+
+// udpSession carries every port of the game over one relay connection. It
+// returns true if that never worked. first is cleared once it is sent.
+func (b *bridge) udpSession(ctx context.Context, l login, id string, first *datagram) bool {
+	b.dialling()
+	remote, explains, refused := l.stream(ctx, id)
+	if remote == nil {
+		b.set(refused)
+		return true
+	}
+	defer remote.Close()
 	stop := context.AfterFunc(ctx, func() { remote.Close() })
 	defer stop()
-	defer remote.Close()
-	remote.SetDeadline(time.Now().Add(8 * time.Second))
-	var ok bool
-	if frame(remote, packet{l.Token, Request{Op: "stream", ID: id}}) != nil || read(remote, &ok, 20) != nil || !ok {
-		return
-	}
-	remote.SetDeadline(time.Time{})
-	var writers sync.WaitGroup
-	var send sync.Mutex
-	defer func() {
-		remote.Close()
-		for _, p := range b.ports {
-			p.sock.SetReadDeadline(time.Now())
+	opened := time.Now()
+	b.relayed(linkWaiting)
+	if !b.guest {
+		// Whatever the game sent between sessions was for someone who left.
+		for len(b.queue) > 0 {
+			b.held.Add(-int64(len((<-b.queue).frame)))
 		}
-		writers.Wait()
-	}()
-	for idx, p := range b.ports {
-		p.sock.SetReadDeadline(time.Time{})
-		writers.Go(func() {
-			defer remote.Close()
-			buf := make([]byte, 65510)
-			buf[0] = byte(idx)
-			for {
-				n, peer, err := p.sock.ReadFromUDP(buf[3:])
-				if err != nil {
-					return
-				}
-				if guest {
-					if !peer.IP.IsLoopback() {
-						continue
-					}
-					p.mu.Lock()
-					p.peer = peer
-					p.mu.Unlock()
-				}
-				binary.BigEndian.PutUint16(buf[1:3], uint16(n))
-				send.Lock()
-				remote.SetWriteDeadline(time.Now().Add(8 * time.Second))
-				_, err = remote.Write(buf[:n+3])
-				send.Unlock()
-				if err != nil {
-					return
-				}
-			}
-		})
 	}
+	var heard, quiet, gone atomic.Bool
+	var last atomic.Int64 // when a packet last passed, since opened
+	done := make(chan struct{})
+	var writer sync.WaitGroup
+	writer.Go(func() {
+		defer remote.Close()
+		var silence <-chan time.Time
+		var timer *time.Timer
+		if b.guest {
+			timer = time.NewTimer(b.pace.idle)
+			defer timer.Stop()
+			silence = timer.C
+		}
+		write := func(d datagram) bool {
+			remote.SetWriteDeadline(time.Now().Add(8 * time.Second))
+			last.Store(int64(time.Since(opened)))
+			_, e := remote.Write(d.frame)
+			return e == nil
+		}
+		if first.frame != nil {
+			d := *first
+			*first = datagram{}
+			if !write(d) {
+				return
+			}
+		}
+		for {
+			select {
+			case <-done:
+				return
+			case d := <-b.queue:
+				b.held.Add(-int64(len(d.frame)))
+				if d.frame == nil {
+					gone.Store(true)
+					return
+				}
+				if !write(d) {
+					return
+				}
+			case <-silence:
+				left := b.pace.idle - (time.Since(opened) - time.Duration(last.Load()))
+				if left <= 0 {
+					quiet.Store(true)
+					return
+				}
+				timer.Reset(left)
+			}
+		}
+	})
+	b.receive(remote, func() {
+		last.Store(int64(time.Since(opened)))
+		if !heard.Swap(true) {
+			b.set(linkReady)
+		}
+	})
+	close(done)
+	remote.Close()
+	writer.Wait()
+	switch {
+	case ctx.Err() != nil:
+		return false
+	case gone.Load():
+		b.set(linkOffline)
+		return true
+	case heard.Load() || quiet.Load():
+		b.ended()
+		return false
+	}
+	return b.unpaired(opened, explains)
+}
+
+// receive delivers the friend's packets until the relay connection ends.
+func (b *bridge) receive(remote net.Conn, arrived func()) {
 	buf := make([]byte, 65507)
 	for {
 		var header [3]byte
-		if _, e = io.ReadFull(remote, header[:]); e != nil || int(header[0]) >= len(b.ports) {
+		if _, e := io.ReadFull(remote, header[:]); e != nil || int(header[0]) >= len(b.ports) {
 			return
 		}
 		n := int(binary.BigEndian.Uint16(header[1:]))
 		if n > len(buf) {
 			return
 		}
-		if _, e = io.ReadFull(remote, buf[:n]); e != nil {
+		if _, e := io.ReadFull(remote, buf[:n]); e != nil {
 			return
 		}
+		arrived()
 		p := b.ports[header[0]]
-		if guest {
+		if b.guest {
 			p.mu.Lock()
 			peer := p.peer
 			p.mu.Unlock()
