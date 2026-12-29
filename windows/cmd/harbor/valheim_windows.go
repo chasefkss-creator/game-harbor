@@ -78,6 +78,9 @@ func writeValheim(path string, value any) error {
 	}
 	defer os.Remove(f.Name())
 	err = json.NewEncoder(f).Encode(value)
+	if err == nil {
+		err = f.Sync() // A power cut must not leave an empty file.
+	}
 	closeErr := f.Close()
 	if err != nil {
 		return err
@@ -292,6 +295,13 @@ func valheimWorker() bool {
 		}
 		defer kernel.NewProc("FreeConsole").Call()
 	}
+	// Outlive the stop signal until the server has saved, and never pass on
+	// an inherited setting that would make the server ignore it.
+	if !keepOnCtrlC() {
+		status("Could not create the private Valheim session.", "")
+		return true
+	}
+	ignoreCtrlC(false)
 	os.Remove(filepath.Join(root, "stop"))
 	status("Starting…", "")
 	network, err := preflight.Load(home)

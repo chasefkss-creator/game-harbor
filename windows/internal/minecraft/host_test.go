@@ -60,6 +60,8 @@ func TestMinecraftFixture(t *testing.T) {
 		switch scanner.Text() {
 		case "whitelist add Alex":
 			_ = os.WriteFile("whitelist.json", []byte(`[{"name":"Alex","uuid":"01234567-1234-1234-1234-123456789abc"}]`), 0600)
+		case "whitelist add Steve":
+			_ = os.WriteFile("whitelist.json", []byte(`[{"name":"Alex","uuid":"01234567-1234-1234-1234-123456789abc"},{"name":"Steve","uuid":"01234567-1234-1234-1234-123456789abd"}]`), 0600)
 		case "save-all flush":
 			_ = os.WriteFile("saved-fixture", []byte("flush requested"), 0600)
 		case "stop":

@@ -255,10 +255,14 @@ func TestAccountFailedSave(t *testing.T) {
 	provider := &fakeDiscord{}
 	a.night.discord = provider
 	sam := saveGuest(t, a, inviteGuest(t, a, "Sam_1"))
-	if e := os.Mkdir(a.nightFile()+".tmp", 0700); e != nil {
+	// A folder in the file's place makes the save fail.
+	if e := errors.Join(os.Rename(a.nightFile(), a.nightFile()+".kept"), os.Mkdir(a.nightFile(), 0700)); e != nil {
 		t.Fatal(e)
 	}
 	_, e := a.guest(nightInput{Op: "visibility", Token: sam, Accept: true})
+	if e := errors.Join(os.Remove(a.nightFile()), os.Rename(a.nightFile()+".kept", a.nightFile())); e != nil {
+		t.Fatal(e)
+	}
 	if e == nil || strings.Contains(e.Error(), a.home) || !provider.closed || a.night.discord != nil {
 		t.Fatal("failed save did not close accounts", e)
 	}

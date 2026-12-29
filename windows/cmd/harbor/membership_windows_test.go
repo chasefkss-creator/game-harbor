@@ -85,6 +85,7 @@ func TestLinkedProfileTransferAndUnlink(t *testing.T) {
 		}
 		a.night.Plans = append(a.night.Plans, nightPlan{ID: plan, Guests: []nightGuest{g}})
 	}
+	a.night.loaded = true
 	restart := func() {
 		if err := a.saveNights(); err != nil {
 			t.Fatal(err)

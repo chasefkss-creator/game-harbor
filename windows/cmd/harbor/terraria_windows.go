@@ -223,6 +223,10 @@ func (a *app) terraria(action, payload string) (any, error) {
 			lock.Close()
 		}
 	}()
+	record := filepath.Join(root, "server.json")
+	if recordedProcessRunning(record) {
+		return nil, errStillRunning
+	}
 	if fresh {
 		if err := os.Mkdir(dir, 0700); err != nil {
 			return nil, err
@@ -276,6 +280,9 @@ func (a *app) terraria(action, payload string) (any, error) {
 		return nil, err
 	}
 	started = true
+	if err := recordProcess(record, cmd.Process.Pid); err != nil {
+		os.Remove(record)
+	}
 	*s = terrariaSession{terrariaState: terrariaState{Active: true, ID: p.ID, Name: p.Name, Status: "Starting. New worlds may take several minutes."}, stdin: stdin, done: make(chan struct{}), session: hex.EncodeToString(nonce[16:]), pid: cmd.Process.Pid, ip: ip, port: port}
 	go superviseTerraria(cmd, file.Name(), lock)
 	return s.terrariaState, nil

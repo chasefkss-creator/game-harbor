@@ -120,7 +120,7 @@ func (h *Host) Approve(root string, w World, player string) error {
 	if !playerName.MatchString(player) {
 		return errors.New("Ask your friend to set their Minecraft Java name first.")
 	}
-	if whitelistContains(w.directory(root), []string{player}) {
+	if whitelistContains(filepath.Join(w.directory(root), "whitelist.json"), []string{player}) {
 		return nil
 	}
 	if _, err := io.WriteString(h.current.stdin, "whitelist add "+player+"\n"); err != nil {
@@ -130,7 +130,7 @@ func (h *Host) Approve(root string, w World, player string) error {
 	h.mu.Unlock()
 	for attempts := 0; attempts < 25; attempts++ {
 		time.Sleep(100 * time.Millisecond)
-		if whitelistContains(w.directory(root), []string{player}) {
+		if whitelistContains(filepath.Join(w.directory(root), "whitelist.json"), []string{player}) {
 			h.mu.Lock()
 			if h.current == run && h.status.State == "running" {
 				return nil
@@ -257,6 +257,9 @@ func (h *Host) runServer(ctx context.Context, run *session, opts Launch) error {
 	defer lock.Close()
 	if err := lockFile(lock); err != nil {
 		return errors.New("This world is already open in another Game Harbor window.")
+	}
+	if err := serverStopped(dir); err != nil {
+		return err
 	}
 	spec := opts.World.Pack.loaderRelease()
 	phase := func(text string) {
