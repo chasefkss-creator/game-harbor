@@ -442,11 +442,16 @@ class Harbor:
         with self._db() as db:
             rows = db.execute(f"""SELECT * FROM requests WHERE _trial=0 AND (actor=? OR ?)
                                   ORDER BY status IN {ACTIVE} DESC, status='pending' DESC,
-                                           rowid DESC LIMIT 100""", (actor, owner))
+                                           rowid DESC""", (actor, owner)).fetchall()
             result = []
-            for row in rows:
+            for position, row in enumerate(rows):
+                recoverable = (row["status"] in ("stopped", "failed") and not row["backup"]
+                               and self._recoverable(row["id"]))
+                # Limit old requests, never a world that can still be played.
+                if position >= 100 and not row["backup"] and not recoverable:
+                    continue
                 item = _with_size(self.root, _public(row))
-                if row["status"] in ("stopped", "failed") and not row["backup"] and self._recoverable(row["id"]):
+                if recoverable:
                     item["recoverable"] = True
                 result.append(item)
             if owner:
@@ -1011,7 +1016,8 @@ class Harbor:
             _copy_world(directory / "world", directory / "backup.partial")
             (directory / "backup.partial").rename(directory / "backup")
         except (OSError, ValueError):
-            return "stopped", "World saved locally. Backup failed.", False
+            shutil.rmtree(directory / "backup.partial", ignore_errors=True)
+            return "stopped", "World saved locally. Backup failed. Check free disk space.", False
         return "stopped", "World saved and backed up.", True
 
 

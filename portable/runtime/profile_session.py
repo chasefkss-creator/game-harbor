@@ -1,9 +1,30 @@
 """Run an approved Modrinth profile with only its own game directory writable."""
+import functools
 import os
 from pathlib import Path
+import subprocess
+import tempfile
 from platform_tools import java_runtime
 
 BWRAP = "/usr/bin/bwrap"
+BLOCKED = ("This Linux system blocks the sandbox Game Harbor uses for this Minecraft version. "
+           "Allow bubblewrap to create user namespaces, for example with its AppArmor profile on Ubuntu, then try again.")
+
+
+@functools.cache
+def _probe():
+    """Start the real sandbox once. An installed bwrap can still be refused by the system."""
+    with tempfile.TemporaryDirectory() as directory:
+        subprocess.run(sandbox(directory) + ["/usr/bin/true"], check=True, timeout=15, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def allowed():
+    try:
+        _probe()  # A failure is not cached, so a fix takes effect without a restart.
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return True
 
 
 def java(version):
@@ -18,6 +39,8 @@ def ready(meta):
     provision = meta.get("loader") == "Forge 47.2.17" and meta["version"] == "1.20.1" and not java_runtime(17)
     if not os.access(BWRAP, os.X_OK) or (not provision and not os.access(java(meta["version"]), os.X_OK)):
         raise ValueError("Game Harbor needs bubblewrap and the matching Java runtime for this profile.")
+    if not allowed():
+        raise ValueError(BLOCKED)
 
 
 def sandbox(directory):

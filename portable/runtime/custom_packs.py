@@ -207,7 +207,7 @@ def _inspect(name, sides):
             or len(name) > 255 or any(c in name for c in "/\\:")):
         raise ValueError("Choose a local Prism instance.")
     path = prism.INSTANCES / name
-    mods = path / "minecraft/mods"
+    mods = prism.game_folder(path) / "mods"
     try:
         with prism._directory(path) as folder:
             cfg, config_stat = prism._read(folder, "instance.cfg")

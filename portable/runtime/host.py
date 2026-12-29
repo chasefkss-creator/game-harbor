@@ -280,7 +280,8 @@ def run(settings):
     if app.harbor.bind != net["address"]:
         raise ValueError("The PC address changed. Run setup again.")
     stopped = threading.Event()
-    for sig in (signal.SIGTERM, signal.SIGINT):
+    # Closing the terminal sends SIGHUP. Shut down normally so Terraria can save.
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(sig, lambda *_: stopped.set())
     with contextlib.ExitStack() as stack:
         local = stack.enter_context(endpoint(("127.0.0.1", 0), ipaddress.ip_network("127.0.0.1/32"), name, app, Owner()))
@@ -301,7 +302,8 @@ def run(settings):
             threading.Thread(target=server.serve_forever, daemon=True).start()
             stack.callback(server.shutdown)
         print("Keep this window open for invitations and Game Night. Press Enter for a fresh owner link.\n"
-              "Closing the dashboard leaves active worlds running. Save and stop them in Game Harbor before updating.\n"
+              "Closing the dashboard saves and stops Terraria. Other active worlds keep running.\n"
+              "Save and stop them in Game Harbor before updating.\n"
               "Press Ctrl+C to close the dashboard.")
         open_owner(local)
         def reopen():

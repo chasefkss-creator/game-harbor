@@ -14,8 +14,8 @@ import time
 import tomllib
 import uuid
 
-INSTANCES = Path.home() / ".local/share/PrismLauncher/instances"
-BACKUPS = Path.home() / ".local/state/game-harbor/prism-backups"
+INSTANCES = Path.home().resolve() / ".local/share/PrismLauncher/instances"
+BACKUPS = Path.home().resolve() / ".local/state/game-harbor/prism-backups"
 PROC = Path("/proc")
 LOCK = threading.Lock()
 MEMORY = ("OverrideMemory", "MinMemAlloc", "MaxMemAlloc")
@@ -179,6 +179,12 @@ def _version(directory):
         return dict(version="", minecraft="", loader="", loader_version="")
 
 
+def game_folder(instance):
+    """Prism uses .minecraft unless only minecraft exists."""
+    hidden, plain = instance / ".minecraft", instance / "minecraft"
+    return hidden if os.path.lexists(hidden) else plain
+
+
 def _instance(name):
     path = INSTANCES / name
     with _directory(path) as directory:
@@ -187,8 +193,8 @@ def _instance(name):
         version = _version(directory)
     mods = []
     try:
-        with _directory(path / "minecraft/mods") as directory:
-            metadata = _metadata(path / "minecraft/mods")
+        with _directory(game_folder(path) / "mods") as directory:
+            metadata = _metadata(game_folder(path) / "mods")
             for filename, token in _mods(directory):
                 jar = filename.removesuffix(".disabled")
                 title, release = metadata.get(jar, ("", ""))
@@ -358,7 +364,7 @@ def _duplicate(instance, source, raw, name, *, extend=None):
         os.mkdir(temp, 0o700, dir_fd=root)
         stage = INSTANCES / temp
         try:
-            _copy_mods(original / "minecraft/mods", stage / "minecraft/mods")
+            _copy_mods(game_folder(original) / "mods", stage / "minecraft/mods")
             if (original / "mrpack/modrinth.index.json").exists():
                 with _directory(original / "mrpack") as src, _directory(stage / "mrpack", create=True) as dest:
                     index, _ = _read(src, "modrinth.index.json", 4 * 1024 * 1024)
@@ -400,7 +406,7 @@ def _edit(instance, body):
                 raise ValueError("Memory settings are unchanged.")
             return _commit(folder, instance, "instance.cfg", body["revision"], content=content)
         if body.get("action") == "mod" and type(body.get("enabled")) is bool:
-            with _directory(path / "minecraft/mods") as mods:
+            with _directory(game_folder(path) / "mods") as mods:
                 for filename, token in _mods(mods):
                     if token != body.get("mod"):
                         continue

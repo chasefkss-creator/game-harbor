@@ -3,6 +3,7 @@
 Use an installed Linux Steam dedicated server or trusted self-contained copies
 in valheim/profiles/<version-or-pack>. No uploaded executables or shell scripts.
 """
+import contextlib
 import filecmp
 import functools
 import hashlib
@@ -21,7 +22,6 @@ import tempfile
 import threading
 import time
 
-STEAM = Path.home()/'.local/share/Steam/steamapps/common/Valheim dedicated server'
 EXE = 'valheim_server.x86_64'
 PORT = 2456
 ACTIVE = ('starting','running','stopping')
@@ -31,12 +31,28 @@ LOCK = threading.RLock()
 GAME_VERSIONS = {'27032955': '1.0.32', '26266951': '1.0.21'}
 
 
+def steam_server():
+    """Find the dedicated server in any Steam library on this PC."""
+    chosen = os.environ.get('HARBOR_VALHEIM_SERVER')
+    if chosen:
+        return Path(chosen)  # The isolated worker cannot see Steam's library list.
+    from terraria import libraries
+    folders = [apps/'common/Valheim dedicated server' for apps in libraries()
+               if (apps/'appmanifest_896660.acf').is_file()]
+    return next((p for p in folders if (p/EXE).is_file()),
+                Path.home()/'.local/share/Steam/steamapps/common/Valheim dedicated server')
+
+
 def _write(path, data):
     with tempfile.NamedTemporaryFile('w', dir=path.parent, delete=False) as f:
-        json.dump(data, f)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(f.name, path)
+        try:
+            json.dump(data, f)
+            f.flush()
+            os.fsync(f.fileno())
+            os.replace(f.name, path)
+        except BaseException:
+            Path(f.name).unlink(missing_ok=True)
+            raise
 
 
 @functools.lru_cache(maxsize=4096)
@@ -124,12 +140,13 @@ class Runtime:
 
     def _inventory(self):
         label='Steam'
-        manifest=STEAM.parents[1]/'appmanifest_896660.acf'
+        steam=steam_server()
+        manifest=steam.parents[1]/'appmanifest_896660.acf'
         if manifest.is_file():
             match=re.search(r'"buildid"\s+"(\d+)"',manifest.read_text(errors='replace'),re.I)
             if match:
                 label+=' build '+match[1]
-        candidates=[(STEAM,label)]
+        candidates=[(steam,label)]
         profiles=self.base/'profiles'
         if profiles.is_dir() and not profiles.is_symlink():
             candidates.extend((p,p.name) for p in sorted(profiles.iterdir())
@@ -140,7 +157,7 @@ class Runtime:
             except OSError:
                 continue
             if item:
-                if path==STEAM:
+                if path==steam:
                     item[0]['steam']=True  # Steam updates this one in place.
                 yield item
 
@@ -167,7 +184,8 @@ class Runtime:
             self._find(room.get('profile'))
             port=free_port(PORT,2)
             from dedicated_games import private_home  # The isolated worker below never needs it.
-            steam=(p for p in (STEAM,STEAM.parents[1]/'appmanifest_896660.acf') if p.exists())
+            server=steam_server()
+            steam=(p for p in (server,server.parents[1]/'appmanifest_896660.acf') if p.exists())
             # Refuses an unusable path before any session state is written.
             hidden=private_home([Path(__file__).resolve().parent,*steam],[self.base])
             run=secrets.token_hex(12)
@@ -183,7 +201,7 @@ class Runtime:
                       '--unit=game-harbor-local-valheim','-p','UMask=0077','-p','NoNewPrivileges=yes',
                       '-p','ProtectSystem=strict','-p','PrivateTmp=yes',
                       *hidden,'-p','KillMode=mixed','-p','TimeoutStopSec=300s',
-                      '-p','MemoryMax=8G','-p','TasksMax=512','-p','Nice=5']
+                      f'--setenv=HARBOR_VALHEIM_SERVER={server}','-p','MemoryMax=8G','-p','TasksMax=512','-p','Nice=5']
                 if hours:
                     args.extend(['-p',f'RuntimeMaxSec={hours*3600+300}s'])
                 subprocess.run(args+['/usr/bin/python3','-I',str(Path(__file__).resolve()),str(self.base.parent),run],
@@ -292,7 +310,9 @@ def _worker(runtime,run):
     proc=None
     def update(status,message):
         state.update(status=status,message=message,updated=int(time.time()),code=code[0] if status=='running' else '')
-        _write(runtime.state,state)
+        # A full disk must not end a running game. The next update tries again.
+        with contextlib.suppress(OSError):
+            _write(runtime.state,state)
 
     def read(stream):
         with stream:

@@ -15,9 +15,10 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _.-]{0,31}")
 INSTALL = "Install the native Linux version of Terraria in Steam and verify its game files."
 
 
-def steam_server():
+def libraries():
+    """The steamapps folder of every Steam library, including Flatpak and Debian installs."""
     roots = set()
-    for name in (".local/share/Steam", ".steam/steam", ".var/app/com.valvesoftware.Steam/.local/share/Steam"):
+    for name in (".local/share/Steam", ".steam/steam", ".steam/debian-installation", ".var/app/com.valvesoftware.Steam/.local/share/Steam"):
         path = (Path.home()/name).resolve()
         roots.add(path)
         try:
@@ -26,8 +27,11 @@ def steam_server():
             continue
         for lib in re.findall(r'(?im)^\s*"path"\s+"(/[^"\n]+)"', text):
             roots.add(Path(lib).resolve())
-    for root in sorted(roots):
-        apps = root/"steamapps"
+    return [root/"steamapps" for root in sorted(roots)]
+
+
+def steam_server():
+    for apps in libraries():
         try:
             manifest = (apps/"appmanifest_105600.acf").read_text()
             if not all(re.search(r'(?im)^\s*"'+k+r'"\s+"'+v+r'"\s*$', manifest)

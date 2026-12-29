@@ -53,6 +53,9 @@ def inspect():
         options.append(info)
     from platform_tools import java21, java_runtime, steamcmd
     support = os.access("/usr/bin/systemd-run", os.X_OK) and bool(os.getenv("XDG_RUNTIME_DIR"))
+    from profile_session import allowed
+    sandbox = os.access("/usr/bin/bwrap", os.X_OK)
+    sandbox_ok = sandbox and allowed()
     java = bool(java21())
     java27 = bool(java_runtime(27))
     return dict(name=current.get("name", "Game PC"), networks=options, installed=bool(current),
@@ -61,8 +64,10 @@ def inspect():
                          detail="Systemd tools found." if support else "Hosting games requires a desktop session with systemd."),
                     dict(label="Minecraft Java", ok=java, detail="Java 21 found." if java else
                          "Install OpenJDK 21 or Eclipse Temurin 21 to host Minecraft. This can wait."),
-                    dict(label="Other Minecraft releases", ok=os.access("/usr/bin/bwrap", os.X_OK),
-                         detail="Bubblewrap found." if os.access("/usr/bin/bwrap", os.X_OK) else
+                    dict(label="Other Minecraft releases", ok=sandbox_ok,
+                         detail="Bubblewrap works." if sandbox_ok else
+                         "Bubblewrap is installed, but this system blocks it. Allow it to create user namespaces, "
+                         "for example with its AppArmor profile on Ubuntu." if sandbox else
                          "Install bubblewrap to run a version you select separately."),
                     dict(label="Minecraft 26.x", ok=java27,
                          detail="Java 27 found." if java27 else "Use OpenJDK 27 or Temurin 27 for 26.x."),
@@ -148,13 +153,26 @@ def check_worlds():
         raise ValueError("Save and stop your running worlds in Game Harbor before updating.")
 
 
+def unfinished():
+    """True when an interrupted first install left only its own files. It never started a world."""
+    for path in BASE.iterdir():
+        if path.is_symlink():
+            return False
+        if path.name in ("Game Harbor", "Game Harbor Setup"):
+            if not path.is_file() or MARK.encode() not in path.read_bytes()[:100]:
+                return False
+        elif path.name != ".lock" and not (path.is_dir() and re.fullmatch("[0-9a-f]{24}", path.name)):
+            return False
+    return True
+
+
 def install(name, network):
     if not isinstance(name, str) or not NAME.fullmatch(name.strip()):
         raise ValueError("Give your PC a short name using letters, numbers, spaces, dashes or underscores.")
     choice = home_network.select(network)
     files = payload()
     previous = config()
-    if not previous and BASE.exists() and any(p.name != ".lock" for p in BASE.iterdir()):
+    if not previous and BASE.exists() and not unfinished():
         raise ValueError("That folder already contains files. Back it up before installing.")
     BASE.mkdir(mode=0o700, parents=True, exist_ok=True)
     if BASE.stat().st_uid != os.getuid():
