@@ -836,6 +836,7 @@ Game Harbor</div>
 </div>
 <p id="dsResult" role="status"></p>
 </section>
+<div id="localTroubleshoot" class="nightLine" hidden></div>
 <div class="config">
 <div>
 <h2>Your world</h2>
@@ -1003,6 +1004,7 @@ Game Harbor</div>
 </dialog>
 <script src="/art.js"></script>
 <script src="/harbor.js"></script>
+<script src="/gale.js"></script>
 <script src="/valheim.js"></script>
 <script src="/dedicated.js"></script>
 <script src="/share.js"></script>
@@ -1010,6 +1012,21 @@ Game Harbor</div>
 <script>
 let state, selected, viewingHistory = false;
 const games = document.querySelector('.games');
+
+// Optional local game help. Opening an invitation never launches the helper.
+function updateTroubleshooter() {
+  const slot = $('localTroubleshoot');
+  if (!slot) return;
+  const game = state?.owner && !viewingHistory && $('create').classList.contains('settings') &&
+    ['valheim','zomboid','palworld'].includes(selected) ? selected : '';
+  if (slot.dataset.game === game) return;
+  slot.hidden = true;
+  slot.dataset.game = game;
+  slot.replaceChildren();
+  if (game) import('/troubleshoot.js')
+    .then(() => window.harborTroubleshoot?.(slot, game)).catch(() => {});
+}
+new MutationObserver(updateTroubleshooter).observe($('create'), {attributes:true, attributeFilter:['class']});
 
 function selectGame(id) {
   const game = state.games.find(item => item.id === id);
@@ -1052,6 +1069,7 @@ function selectGame(id) {
   window.valheimPanel?.show(viking && !viewingHistory);
   window.dedicatedPanel?.show(dedicated && !viewingHistory ? id : '');
   if (!ownerMinecraft()) $('setUpJava').hidden = true;
+  updateTroubleshooter();
 }
 
 // Prepared packs are verified, local server profiles. Never request their metadata as a guest.
@@ -1389,6 +1407,7 @@ function requestCard(r, index) {
 
 function showView(history, scroll = true) {
   viewingHistory = history;
+  updateTroubleshooter();
   window.valheimPanel?.show(!history && selected === 'valheim');
   window.dedicatedPanel?.show(!history && isDedicatedGame(selected) ? selected : '');
   $('create').hidden = history;

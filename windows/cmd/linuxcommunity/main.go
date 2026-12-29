@@ -230,6 +230,9 @@ func (c *companion) handler(authority, key string) http.Handler {
 				return
 			}
 			screen, e := c.account(q)
+			if e == nil {
+				screen, e = screen.FinishProfileCheck()
+			}
 			if e != nil {
 				http.Error(w, e.Error(), http.StatusBadRequest)
 				return
@@ -243,6 +246,17 @@ func (c *companion) handler(authority, key string) http.Handler {
 }
 
 func run() error {
+	if len(os.Args) == 2 && os.Args[1] == "--compare-profile" {
+		data, err := io.ReadAll(io.LimitReader(os.Stdin, social.MaxProfileRequest+1))
+		if err != nil {
+			return errors.New("Could not read this profile request.")
+		}
+		result, err := social.InspectLocalProfile(data)
+		if err != nil {
+			return json.NewEncoder(os.Stdout).Encode(map[string]string{"error": err.Error()})
+		}
+		return json.NewEncoder(os.Stdout).Encode(result)
+	}
 	data := flag.String("data", "", "Private storage directory")
 	flag.Parse()
 	if *data == "" {
@@ -368,7 +382,7 @@ const boot = `
   catch{worlds.textContent='Friends & chat is closed.';throw 'Reopen Friends & chat from your Game Harbor dashboard.'}
   if(!r.ok)throw (await r.text()).trim();
   const s=await r.json(),rooms=s.Rooms||[];
-  if(!['forget','testConnection'].includes(q.Op))worlds.textContent=rooms.length?'Running now: '+rooms.map(w=>[w.Game,w.Version,w.Pack,w.Address].filter(Boolean).join(' · ')).join(' | '):'No world is running. Start one on the Game Harbor dashboard to invite friends.';
+  if(!['forget','compareInvite','testConnection'].includes(q.Op))worlds.textContent=rooms.length?'Running now: '+rooms.map(w=>[w.Game,w.Version,w.Pack,w.Address].filter(Boolean).join(' · ')).join(' | '):'No world is running. Start one on the Game Harbor dashboard to invite friends.';
   return s;
  });
 })();

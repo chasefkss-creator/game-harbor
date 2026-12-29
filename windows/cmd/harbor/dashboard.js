@@ -8,10 +8,10 @@ function communityReply(id, ok, value) {
   communityWaiting.delete(String(id));
   if (waiting) waiting[ok ? 0 : 1](value);
 }
-const communityRequest = payload => new Promise((resolve, reject) => {
+const communityRequest = (payload,action="community") => new Promise((resolve, reject) => {
   const ID = String(++communityCalls);
   communityWaiting.set(ID, [resolve, reject]);
-  call("community", {ID, Players:JSON.stringify(payload)}).catch(error => {
+  call(action, {ID, Players:JSON.stringify(payload)}).catch(error => {
     communityWaiting.delete(ID);
     reject(error);
   });

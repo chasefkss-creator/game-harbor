@@ -28,7 +28,7 @@ button{margin-bottom:6px}
 #terraSelected button{max-width:100%;overflow-wrap:anywhere}
 </style>
 <a href="/harbor">← Game Harbor</a>
-<div id="tools"><header><small>Terraria · This PC</small><h1>Terraria server</h1></header><div id="instructions"></div></div>
+<div id="tools"><header><small>Terraria · This PC</small><h1>Terraria server</h1></header><div id="instructions"></div><div id="localTroubleshoot" class="row" data-game="terraria" hidden></div></div>
 <script>
 const el=id=>document.getElementById(id);
 function initTerraria(){
@@ -269,5 +269,7 @@ function initTerraria(){
  setInterval(()=>{if(!host.hidden&&state.Active)update("status")},1500);
 }
 initTerraria();
+import('/troubleshoot.js')
+  .then(() => window.harborTroubleshoot?.(el('localTroubleshoot'), 'terraria')).catch(() => {});
 </script>
 </html>

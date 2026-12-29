@@ -21,7 +21,16 @@ func (a *app) communityCall(r request, eval func(string)) error {
 		return errors.New("Invalid request.")
 	}
 	go func() {
-		v, err := a.socialAction(r.Players)
+		var v any
+		var err error
+		if r.Action == "profileCheck" {
+			v, err = social.InspectLocalProfile([]byte(r.Players))
+		} else {
+			v, err = a.socialAction(r.Players)
+			if screen, ok := v.(social.Screen); ok && err == nil {
+				v, err = screen.FinishProfileCheck()
+			}
+		}
 		ok := err == nil
 		if err != nil {
 			v = err.Error()

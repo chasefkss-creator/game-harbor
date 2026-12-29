@@ -33,6 +33,7 @@ window.valheimPanel = (() => {
   }
   $('vhCancelEdit').onclick=()=>editWorld();
   $('vhSaveProfile').onclick=()=>update({action:editing?'edit':'save',...(editing?{id:editing}:{}),...worldOptions()});
+  const compareGale=window.harborGale?.($('vhModPanel'));
   const catalog=()=>Array.isArray(data.modCatalog) ? data.modCatalog : [];
   const desktop=typeof window.harborDesktop?.setupValheim==='function';
   const playerPack=key=>key==='builder' || key==='repair';
@@ -76,6 +77,9 @@ window.valheimPanel = (() => {
     lastMods=view;
     const status=$('vhModStatus'), hint=$('vhModHint'), options=$('vhModChoices');
     const mods=chosen?.mods || [];
+    const manifest=items.find(m=>chosen?.id && (m.profileId===chosen.id || m.profileIds?.includes(chosen.id)));
+    compareGale?.(win || chosen && Array.isArray(chosen.mods) && !mods.length ? 'vanilla' :
+      manifest?.id || 'unknown');
     const button=(parent,label,callback)=>{
       const el=document.createElement('button');
       el.type='button';

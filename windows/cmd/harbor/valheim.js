@@ -10,6 +10,7 @@ async function renderValheim(container) {
         <label>Players<select id="vhNetwork"><option value="lan">Home network</option><option value="crossplay">Online · Crossplay</option></select></label>
         <label>Mods<select id="vhModPack"><option value="">Vanilla · no mods</option><option value="bedtime">Bedtime · server only</option><option value="repair">Village upkeep · repair nearby buildings</option><option value="builder">Builders · repair and craft from containers</option></select></label>
         <p id="vhModsNote"></p>
+        <div id="vhGale"></div>
         <button id="vhPlayer" type="button" class="nightButton" hidden>Save Windows player ZIP</button>
         <details><summary>World rules &amp; automatic saves</summary>
           <label>World preset<select id="vhPreset"><option value="">Keep world rules</option>
@@ -40,6 +41,7 @@ async function renderValheim(container) {
     </div>`;
   const field = id => container.querySelector("#vh" + id);
   const request = (ID, data={}) => call("valheim", {ID, Players:JSON.stringify(data)});
+  const compareGale=window.harborGale?.(field("Gale"));
   let profiles = [];
   let installed = false;
   let running = false;
@@ -79,6 +81,7 @@ async function renderValheim(container) {
     field("Start").disabled = !installed || running || busy;
     field("Install").hidden = installed;
     const mod=field("ModPack").value;
+    compareGale?.((running ? current.ModPack : mod) || "vanilla");
     field("ModsNote").textContent=playerHint(mod);
     field("Player").hidden=!needsClient(mod);
     field("Player").disabled=busy;

@@ -119,7 +119,7 @@ func main() {
 		if token != key {
 			return nil, errors.New("Invalid dashboard session")
 		}
-		if r.Action == "community" {
+		if r.Action == "community" || r.Action == "profileCheck" {
 			return nil, a.communityCall(r, func(js string) { view.Dispatch(func() { view.Eval(js) }) })
 		}
 		return a.handle(r)
@@ -132,7 +132,7 @@ func main() {
 		window.Error(err)
 		return
 	}
-	view.SetHtml(strings.Replace(dashboard, "<!--COMMUNITY-->", social.Panel, 1) + "<script>" + artwork + "\n" + strings.ReplaceAll(script, "SESSION_KEY", key) + "\n" + settingsJS + "\n" + valheimJS + "\n" + dedicatedJS + "\n" + friendsJS + "\n" + social.Script + extras + "\ninitializeDashboard();" + "</script></body></html>")
+	view.SetHtml(strings.Replace(dashboard, "<!--COMMUNITY-->", social.Panel, 1) + "<script>" + artwork + "\n" + strings.ReplaceAll(script, "SESSION_KEY", key) + "\n" + settingsJS + "\n" + social.GaleJS + "\n;" + valheimJS + "\n" + dedicatedJS + "\n" + friendsJS + "\n" + social.Script + extras + "\ninitializeDashboard();" + "</script></body></html>")
 	done := make(chan struct{})
 	go a.nightLoop(done)
 	view.Run()

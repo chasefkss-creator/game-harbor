@@ -31,6 +31,9 @@ type Client struct {
 	beat      context.CancelFunc
 }
 type Screen struct {
+	Comparison        *ModComparison `json:",omitempty"`
+	pendingComparison func() (ModComparison, error)
+
 	PackJob      *PackProgress
 	Profiles     []Installation
 	SteamStatus  string            `json:",omitempty"`
@@ -250,7 +253,7 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 	}
 	result.LocalOnly = homeCode(l.Address)
 	local := q
-	if steamOp(local.Op) || local.Op == "play" || local.Op == "matches" || localPackOp(local.Op) {
+	if local.Op == "compareInvite" || steamOp(local.Op) || local.Op == "play" || local.Op == "matches" || localPackOp(local.Op) {
 		q = Request{Op: "poll"}
 	}
 	q.Active = nil
@@ -380,6 +383,10 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 		if err := c.syncPack(local, &result); err != nil {
 			return result, err
 		}
+	}
+	if local.Op == "compareInvite" {
+		result.pendingComparison, e = c.PrepareInviteComparison(local, &result)
+		return result, e
 	}
 	if local.Op == "play" || local.Op == "matches" {
 		return result, c.playLocal(local, &result)

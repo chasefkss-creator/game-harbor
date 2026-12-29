@@ -286,6 +286,10 @@ function startCommunity(rpc, phone=null, getPrism=null){
      const manual=details===c?bar:row(details);
      joinCopies(manual,r);
      if(phone)manual.append(button('Save server',()=>phone.save(i.From,r)));
+     if(local&&(!pinned||reviewed)&&window.harborProfileCheck){
+       const checkPanel=node("div");c.append(checkPanel);
+       window.harborProfileCheck(checkPanel,async data=>(await rpc({Op:"compareInvite",ID:i.ID,Name:data.Profile})).Comparison,true);
+     }
      if(local&&loader&&(!pinned||job.Loader!=='vanilla')){
       const required='Minecraft '+r.Version+' · '+loader;
       const feedback=node('p');feedback.setAttribute('role','status');

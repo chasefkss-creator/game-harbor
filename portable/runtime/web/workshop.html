@@ -145,6 +145,7 @@ dialog input[type=checkbox]{vertical-align:middle;min-height:0;height:20px;width
   </div>
   <div class="content">
     <noscript>Enable JavaScript to see your local instances.</noscript>
+    <div id="profileCheck"></div>
     <fieldset id="tools">
       <label for="instance">Your Prism instance</label>
       <div id="pick"><select id="instance" disabled></select><button id="reload">Refresh</button></div>
@@ -292,6 +293,7 @@ dialog input[type=checkbox]{vertical-align:middle;min-height:0;height:20px;width
     <div class="row"><button type="button" id="cancel">Cancel</button><button id="proceed" class="primary">Confirm</button></div>
   </form>
 </dialog>
+<script src="/profile-check.js"></script>
 <script>
 (() => {
   'use strict';
@@ -304,6 +306,8 @@ dialog input[type=checkbox]{vertical-align:middle;min-height:0;height:20px;width
   if (typeof landscape === 'function') landscape($('scene'), 0);
   let instances = [], current, inspected, pending, result, locked, busy = false;
   let items = [], overrides = new Map();
+
+  window.harborProfileCheck?.($('profileCheck'), data => api(data, '/api/profile-check'));
 
   async function api(body, url = '/api/workshop') {
     const response = await fetch(url, {mode:'same-origin',redirect:'error',cache:'no-store',

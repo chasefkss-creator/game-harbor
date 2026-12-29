@@ -49,6 +49,11 @@ function showMods(tab){
     detail.hidden=detail.dataset.part!==(tab==="inspect"?"prism":tab);
     detail.open=!detail.hidden;
   }
+  const compare=el("profileCheck");
+  if(compare&&window.harborProfileCheck){
+    compare.hidden=!(tab==="inspect"||tab==="prism");
+    if(!compare.hidden&&!compare.childElementCount)window.harborProfileCheck(compare,data=>communityRequest(data,"profileCheck"));
+  }
   if(!dialog.open)dialog.showModal();
   dialog.scrollTop=0;
 }

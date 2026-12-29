@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+ <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+ <title>Launch troubleshooter · Game Harbor</title><link rel="icon" href="beacon.svg"><link rel="stylesheet" href="app.css">
+ <script defer src="app.js"></script>
+</head>
+<body>
+ <header>
+  <div class="identity"><img alt="" src="beacon.svg" width="44" height="44"><div><strong>Game Harbor</strong><small>Launch troubleshooter</small></div></div>
+  <nav><button id="settings">Settings</button><button id="exit">Close</button></nav>
+ </header>
+ <main>
+  <p id="status" role="status">Loading games…</p>
+  <section id="tools" hidden>
+   <div class="eyebrow"><i></i> On this PC only</div>
+   <h1 id="heading">Which game needs help?</h1>
+   <div id="selector" hidden>
+    <label for="games">Installed game</label>
+    <div class="bar"><select id="games"></select><button id="start" class="primary">Start check →</button></div>
+    <p id="hint">Start a check before you play. Only you can confirm whether the game worked.</p>
+   </div>
+   <article id="record" hidden>
+    <h2>Play the game, then come back</h2>
+    <p>Keep this tab open. Launch the selected game as usual, then tell us what happened.</p>
+    <div class="bar"><button class="primary" id="worked">I could play</button><button id="failed">It failed</button><button id="cancel">Cancel</button></div>
+   </article>
+   <section id="report" hidden aria-live="polite">
+    <article class="result">
+     <div id="when" class="eyebrow"></div><h2 id="cause"></h2><p id="reason"></p>
+     <div class="advice"><strong>Next step</strong><p id="step"></p></div>
+    </article>
+    <h2>What changed?</h2>
+    <p id="difference"></p>
+    <table>
+     <thead><tr><th>Detail</th><th>Last working</th><th>Latest check</th></tr></thead>
+     <tbody id="facts"></tbody>
+    </table>
+    <p id="evidence"></p>
+    <button id="clear">Delete this game's history</button>
+   </section>
+  </section>
+  <footer>Nothing is sent to the internet. Your game files and settings stay untouched.</footer>
+ </main>
+ <dialog id="dialog" aria-labelledby="preferences">
+  <h2 id="preferences">Local settings</h2>
+  <label><input type="checkbox" id="logging"> Read this game's new log entries</label>
+  <p>Only short findings and version details are saved, up to 20 checks per game. Raw logs, paths and command lines stay out of history.</p>
+  <p>Changing log access ends the current check.</p>
+  <div class="bar"><button id="forget">Delete all history</button><button class="primary" id="done">Done</button></div>
+ </dialog>
+</body>
+</html>

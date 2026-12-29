@@ -29,12 +29,13 @@ ROOT = Path(__file__).resolve().parent
 HOME = Path.home()/".local/share/game-harbor/data"
 PAGES = {route: ROOT/name for route, name in {
     "/harbor":"web/host.html", "/art.js":"preview/art.js", "/approvals":"web/approvals.html",
+    "/gale.js":"web/gale.js", "/profile-check.js":"web/profile-check.js", "/troubleshoot.js":"web/troubleshoot.js",
     "/harbor.js":"web/harbor.js", "/valheim.js":"web/valheim.js", "/dedicated.js":"web/dedicated.js",
     "/game-night.js":"web/game-night.js", "/share.js":"web/share.js", "/play":"web/play.html",
     "/safe-copy":"web/safe-copy.html", "/story":"web/story.html", "/friends":"web/people.html", "/invite":"access.html", "/help":"connection.html", "/minecraft":"minecraft.html",
     "/terraria":"terraria.html", "/games":"games.html", "/packs":"web/packs.html", "/workshop":"web/workshop.html",
     "/integrations":"web/integrations.html", "/bedrock":"bedrock.html"}.items()}
-GUEST_PAGES = {"/story", "/friends", "/harbor", "/art.js", "/harbor.js", "/valheim.js", "/dedicated.js", "/game-night.js", "/share.js", "/play"}
+GUEST_PAGES = {"/story", "/friends", "/harbor", "/art.js", "/harbor.js", "/gale.js", "/valheim.js", "/dedicated.js", "/game-night.js", "/share.js", "/play"}
 
 
 class UnknownRoute(ValueError):
@@ -105,6 +106,36 @@ class Community:
         self.lock = threading.Lock()
         self.proc = self.feeder = self.ending = None
         self.url = ""
+
+    _checks = threading.BoundedSemaphore(2)
+
+    def compare_profile(self, body):
+        """Pass local selections directly to the bundled read-only Prism reader."""
+        if (not isinstance(body, dict) or set(body) - {"Profile", "Archive"}
+                or not isinstance(body.get("Profile"), str) or len(body["Profile"]) > 256
+                or not isinstance(body.get("Archive", ""), str)):
+            raise ValueError("Choose a Prism profile.")
+        data = json.dumps(body, separators=(",", ":")).encode()
+        if len(data) > 5700000:
+            raise ValueError("Choose a pack file up to 4 MB.")
+        if not self.available():
+            raise ValueError("Install the full Game Harbor desktop app to check profiles.")
+        if not self._checks.acquire(blocking=False):
+            raise ValueError("Two profile checks are in progress. Try again shortly.")
+        try:
+            env = {k:os.environ[k] for k in ("HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME") if k in os.environ}
+            result = subprocess.run([str(self.BINARY), "--compare-profile"], input=data, cwd=ROOT, env=env,
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=45, check=True)
+            report = json.loads(result.stdout)
+            if not isinstance(report, dict):
+                raise ValueError
+        except (OSError, ValueError, subprocess.SubprocessError):
+            raise ValueError("Couldn’t read this profile. Close the game, then try again.") from None
+        finally:
+            self._checks.release()
+        if report.get("error"):
+            raise ValueError(report["error"])
+        return report
 
     def available(self):
         return self.BINARY.is_file() and not self.BINARY.is_symlink() and os.access(self.BINARY, os.X_OK)

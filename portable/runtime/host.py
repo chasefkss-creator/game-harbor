@@ -193,7 +193,11 @@ class Handler(Page):
                     return self.send({"error":"This story is private or no longer shared with you."}, code=403)
         body = None
         if post:
-            body = account_portal.request_body(self, "http://" + s.authority)
+            limit = 32768
+            if path == "/api/profile-check" and local and actor == OWNER:
+                limit = 5700000
+                self.connection.settimeout(15)
+            body = account_portal.request_body(self, "http://" + s.authority, limit=limit)
             if path == "/api/open" and local:
                 return self.send({"ok": True}, cookie=s.owner.redeem(body.get("token")))
             if path == "/api/pair" and not local and set(body) == {"token"}:
@@ -232,6 +236,15 @@ class Handler(Page):
             return self.send({"error": "Page not found."}, code=404)
         if path == "/api/prepare-minecraft" and local:
             return self.send(prepare_minecraft(body))
+        if path == "/api/profile-check":
+            if not local or actor != OWNER or not post:
+                raise PermissionError
+            return self.send(app.community.compare_profile(body))
+        if path == "/api/troubleshoot":
+            if not local or actor != OWNER:
+                raise PermissionError
+            from troubleshoot import handle
+            return self.send(handle(body if post else None))
         if path == "/api/game-addresses" and local:
             return self.send(remote_games.settings(BASE / "games.json", body))
         if path == "/api/invite" and (not local or not post or body.get("local") is not True):

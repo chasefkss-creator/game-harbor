@@ -21,6 +21,11 @@ class ReleaseTests(unittest.TestCase):
         shutil.copytree(release.ROOT / "portable", self.source, symlinks=True)
         self.dist = root / "dist"
 
+    def test_shared_mod_readers_are_identical(self):
+        for name in ("profile-check.js", "gale.js"):
+            self.assertEqual((release.ROOT / "windows/internal/social" / name).read_bytes(),
+                             (self.source / "runtime/web" / name).read_bytes())
+
     def test_no_partial_release_without_companion(self):
         os.environ.pop("HARBOR_LINUX_CLIENT", None)
         os.environ["GO_BIN"] = str(self.dist.parent / "missing-go-tool")
