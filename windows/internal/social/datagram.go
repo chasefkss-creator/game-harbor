@@ -151,7 +151,7 @@ func (b *bridge) udpSession(ctx context.Context, l login, id string, first *data
 	b.dialling()
 	remote, explains, refused := l.stream(ctx, id)
 	if remote == nil {
-		b.set(refused)
+		b.refused(refused)
 		return true
 	}
 	defer remote.Close()
@@ -214,7 +214,7 @@ func (b *bridge) udpSession(ctx context.Context, l login, id string, first *data
 			}
 		}
 	})
-	b.receive(remote, func() {
+	lost := b.receive(remote, func() {
 		last.Store(int64(time.Since(opened)))
 		if !heard.Swap(true) {
 			b.set(linkReady)
@@ -226,7 +226,7 @@ func (b *bridge) udpSession(ctx context.Context, l login, id string, first *data
 	switch {
 	case ctx.Err() != nil:
 		return false
-	case gone.Load():
+	case lost || gone.Load():
 		b.set(linkOffline)
 		return true
 	case heard.Load() || quiet.Load():
@@ -236,20 +236,22 @@ func (b *bridge) udpSession(ctx context.Context, l login, id string, first *data
 	return b.unpaired(opened, explains)
 }
 
-// receive delivers the friend's packets until the relay connection ends.
-func (b *bridge) receive(remote net.Conn, arrived func()) {
+// receive delivers the friend's packets until the relay connection ends. It
+// returns true if the host's game is not there: a write can collect the error
+// that pump would otherwise see.
+func (b *bridge) receive(remote net.Conn, arrived func()) bool {
 	buf := make([]byte, 65507)
 	for {
 		var header [3]byte
 		if _, e := io.ReadFull(remote, header[:]); e != nil || int(header[0]) >= len(b.ports) {
-			return
+			return false
 		}
 		n := int(binary.BigEndian.Uint16(header[1:]))
 		if n > len(buf) {
-			return
+			return false
 		}
 		if _, e := io.ReadFull(remote, buf[:n]); e != nil {
-			return
+			return false
 		}
 		arrived()
 		p := b.ports[header[0]]
@@ -260,8 +262,8 @@ func (b *bridge) receive(remote net.Conn, arrived func()) {
 			if peer != nil {
 				p.sock.WriteToUDP(buf[:n], peer)
 			}
-		} else {
-			p.sock.Write(buf[:n])
+		} else if _, e := p.sock.Write(buf[:n]); e != nil {
+			return true
 		}
 	}
 }

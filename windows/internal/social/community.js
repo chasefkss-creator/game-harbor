@@ -78,9 +78,10 @@ function startCommunity(rpc, phone=null, getPrism=null){
   unreachable:'Can’t reach Game Harbor. Check your internet connection and try again.',
   offline:'Your friend’s game is unavailable. Ask them to check that it’s running.',
   ended:'This invitation has ended. Ask your friend for a new one.',
+  failed:'Couldn’t connect to your friend’s game. Ask them to check that it’s running, or try again in a minute.',
   denied:'Game Harbor couldn’t verify the connection. Try again later.'
  };
- const hostText={ready:'Connected through Game Harbor.',offline:'Your game is unavailable. Check that it’s running.',ended:'This invitation has ended.'};
+ const hostText={ready:'Connected through Game Harbor.',offline:'Your game is unavailable. Check that it’s running.',failed:'Couldn’t connect to your friend. Check that your game is running, or try again in a minute.',ended:'This invitation has ended.'};
  const testText={
   ok:'Game Harbor is reachable. There’s room right now. Try joining.',
   backup:'Game Harbor is reachable using the backup connection. Try joining.',

@@ -142,7 +142,7 @@ func TestRealGameGetsPastIdleHosts(t *testing.T) {
 	h.idleHosts()
 	h.invite("game", "alex", "sam", "Minecraft")
 	h.refused("127.0.2.1", "alex", "game", linkBusy)
-	h.waitLink("alex", "game", linkBusy)
+	h.waitLink("alex", "game", linkWaiting) // nobody is shut out yet
 
 	guest := h.admitted("127.0.2.2", "sam", "game")
 	io.WriteString(guest, "hello")
@@ -152,7 +152,22 @@ func TestRealGameGetsPastIdleHosts(t *testing.T) {
 	send(t, host, guest, "welcome")
 	h.waitLink("sam", "game", linkReady)
 	h.waitLink("h1", "idle1", linkWaiting)
-	h.waitLink("h0", "idle0", linkBusy)
+	h.waitLink("h0", "idle0", linkWaiting)
+}
+
+// New apps connect only when the game sends a packet, for UDP games too.
+func TestUDPPlayerGetsPastIdleHosts(t *testing.T) {
+	h := newHarbor(t, "")
+	h.idleHosts()
+	h.invite("game", "alex", "sam", "Project Zomboid")
+	guest := h.admitted("127.0.2.2", "sam", "game")
+	io.WriteString(guest, "hello")
+	expect(t, h.admitted("127.0.2.1", "alex", "game"), "hello")
+	h.admitted("127.0.1.1", "h0", "idle0") // full again
+	h.invite("other", "kim", "lee", "Project Zomboid")
+	if _, got := h.stream("127.0.2.3", "lee", "other", false); got != "false" {
+		t.Fatal("an older app connects before anyone plays", got)
+	}
 }
 
 func TestEveryRefusalKeepsTheOldReply(t *testing.T) {
@@ -170,7 +185,7 @@ func TestEveryRefusalKeepsTheOldReply(t *testing.T) {
 	h.hub.db.Invites["late"].Until = 0
 	h.hub.mu.Unlock()
 	cases := []struct{ token, id, reason string }{
-		{"a1", "full", linkBusy}, {"b1", "full", linkBusy}, {"a2", "month", linkMonth}, {"b2", "month", linkMonth},
+		{"a1", "full", linkBusy}, {"a2", "month", linkMonth}, {"b2", "month", linkMonth},
 		{"b3", "away", linkOffline}, {"h3", "idle3", linkBusy}, {"a4", "pending", linkDenied}, {"b4", "pending", linkDenied},
 		{"a5", "late", linkDenied}, {"a1", "month", linkDenied}, {"a1", "unknown", linkDenied}, {"nobody", "month", linkDenied},
 	}
@@ -399,10 +414,15 @@ func TestLinkFollowsTheRelayAndIsNeverSaved(t *testing.T) {
 	h.waitLink("sam", "game", linkWaiting) // its socket is proof enough
 	h.waitLink("alex", "game", linkWaiting)
 	guest := h.admitted("127.0.2.1", "sam", "game")
+	h.waitLink("alex", "game", linkWaiting) // paired, but no game has used it
+	send(t, host, guest, "first")
 	h.waitLink("alex", "game", linkReady)
 	h.waitLink("sam", "game", linkReady)
 
 	// A quiet game that cannot get its slot back ends as busy.
+	h.hub.relay.mu.Lock()
+	h.hub.relay.pairs["game"].lastPacket = time.Now().Add(-time.Hour)
+	h.hub.relay.mu.Unlock()
 	for i := range publicPairs {
 		id := fmt.Sprint("busy", i)
 		h.invite(id, fmt.Sprint("x", i), fmt.Sprint("y", i), "Minecraft")

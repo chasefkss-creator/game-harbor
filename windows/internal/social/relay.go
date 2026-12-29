@@ -17,6 +17,7 @@ const (
 	maxPairs     = 256       // waiting and active invites combined
 	maxPending   = 64 * 1024 // bytes held per side before the peer arrives
 	copyBuffer   = 32 * 1024
+	unusedPair   = 30 * time.Second // a joining game sends data long before this
 )
 
 var (
@@ -25,6 +26,7 @@ var (
 	ErrFull        = errors.New("social: relay is full")
 	ErrPairTimeout = errors.New("social: peer did not connect in time")
 	ErrRevoked     = errors.New("social: invite closed")
+	errDisplaced   = errors.New("social: place given to a player who is joining")
 	errSilent      = errors.New("social: host left without an answer")
 )
 
@@ -256,13 +258,15 @@ func (r *Relay) sample(now time.Time) {
 // roomLocked decides whether owner may take a place. p is the waiting pair it
 // would complete, or nil. Completing a pair ignores the waiting limits. A guest
 // whose game is already connecting (join) may displace the longest-waiting host
-// that has no guest, but only if that frees the limit in its way. Nothing with
-// two sides is ever displaced.
+// that has no guest, but only if that frees the limit in its way. After those
+// come pairs that no game has ever used: Preview 15 and older open both sides
+// of a UDP invite at once. A pair that carried a packet is never displaced.
 func (r *Relay) roomLocked(p *pair, owner, peer string, join bool) (victim *pair, ok bool) {
 	if owner == "" {
 		return nil, false
 	}
-	n := r.tallyLocked(time.Now(), owner)
+	now := time.Now()
+	n := r.tallyLocked(now, owner)
 	full := r.fullLocked(owner, peer)
 	if p != nil && full {
 		return nil, false
@@ -275,14 +279,30 @@ func (r *Relay) roomLocked(p *pair, owner, peer string, join bool) (victim *pair
 		return nil, false
 	}
 	for _, q := range r.pairs {
-		if q == p || q.conns[0] == nil || q.conns[1] != nil || personal && q.owners[0] != owner {
+		if q == p || q.conns[0] == nil || personal && q.owners[0] != owner && q.owners[1] != owner {
 			continue
 		}
-		if victim == nil || q.since[0].Before(victim.since[0]) {
+		if q.conns[1] != nil && !q.unused(now) {
+			continue
+		}
+		if victim == nil || q.idler(victim) {
 			victim = q
 		}
 	}
 	return victim, victim != nil
+}
+
+// unused reports a pair that had time to start a game and never did.
+func (p *pair) unused(now time.Time) bool {
+	return p.lastPacket.IsZero() && now.Sub(p.since[0]) > unusedPair && now.Sub(p.since[1]) > unusedPair
+}
+
+// idler orders candidates: hosts alone first, then the longest wait.
+func (p *pair) idler(q *pair) bool {
+	if alone := p.conns[1] == nil; alone != (q.conns[1] == nil) {
+		return alone
+	}
+	return p.since[0].Before(q.since[0])
 }
 
 // room reports whether a game joined by owner would be admitted right now.
@@ -318,12 +338,18 @@ func (r *Relay) reserve(id string, side int, conn net.Conn, owner, peer string, 
 	if r.limit > 0 {
 		victim, ok := r.roomLocked(p, owner, peer, join)
 		if !ok {
-			r.failLocked(id, linkBusy)
+			// An idle app without a place is no problem while a player who
+			// joins would still get one, so do not call that busy.
+			if join || r.fullLocked(owner, peer) {
+				r.failLocked(id, linkBusy)
+			} else if r.failures[id] == linkBusy {
+				delete(r.failures, id)
+			}
 			return nil, ErrFull
 		}
 		if victim != nil {
 			r.stats.refuse(statDisplaced)
-			r.endLocked(victim, ErrFull)
+			r.endLocked(victim, errDisplaced)
 		}
 	}
 	if p == nil {
@@ -391,13 +417,13 @@ func (r *Relay) failLocked(id, reason string) {
 	r.failures[id] = reason
 }
 
-// status describes one invite: both sides joined, the host's side is here, and
-// the latest failure if nothing was admitted since.
+// status describes one invite: both sides joined and data passed, the host's
+// side is here, and the latest failure if nothing was admitted since.
 func (r *Relay) status(id string) (ready, host bool, failure string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if p := r.pairs[id]; p != nil {
-		ready = p.told[0] && p.told[1]
+		ready = p.told[0] && p.told[1] && p.sent[0].Load()+p.sent[1].Load() > 0
 		host = p.conns[0] != nil
 	}
 	return ready, host, r.failures[id]

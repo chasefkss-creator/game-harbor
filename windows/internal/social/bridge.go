@@ -102,6 +102,16 @@ func (b *bridge) relayed(state string) {
 	}
 }
 
+// refused records why there is no relay connection. A host without a place can
+// still be joined: the service makes room for a guest, and says so if it can't.
+func (b *bridge) refused(state string) {
+	if !b.guest && state == linkBusy {
+		b.relayed(linkWaiting)
+		return
+	}
+	b.set(state)
+}
+
 // link combines what this PC saw with the service's view, asked for at asked.
 func (b *bridge) link(server string, asked time.Time) string {
 	b.mu.Lock()
@@ -109,7 +119,7 @@ func (b *bridge) link(server string, asked time.Time) string {
 	b.mu.Unlock()
 	if b.guest && time.Since(since) > b.pace.notice {
 		switch state {
-		case linkBusy, linkUnreachable, linkOffline, linkDenied:
+		case linkBusy, linkUnreachable, linkOffline, linkFailed, linkDenied:
 			state = linkWaiting // nobody has tried since, so try again
 		}
 	}
@@ -247,7 +257,7 @@ func (l login) stream(ctx context.Context, id string) (_ net.Conn, explains bool
 		}
 	} else if refused = linkUnreachable; e == io.EOF || e == denied {
 		// An older service hangs up without a word when it refuses.
-		refused = linkDenied
+		refused = linkFailed
 	}
 	remote.Close()
 	return nil, explains, refused
@@ -257,13 +267,13 @@ func (l login) stream(ctx context.Context, id string) (_ net.Conn, explains bool
 func streamAnswer(raw []byte) (ok, explains bool, refused string) {
 	if json.Unmarshal(raw, &ok) == nil && string(raw) != "null" {
 		if !ok {
-			refused = linkDenied
+			refused = linkFailed
 		}
 		return ok, false, refused
 	}
 	var reply streamReply
 	if json.Unmarshal(raw, &reply) != nil {
-		return false, true, linkDenied
+		return false, true, linkFailed
 	}
 	if reply.OK {
 		return true, true, ""
@@ -272,7 +282,7 @@ func streamAnswer(raw []byte) (ok, explains bool, refused string) {
 	case linkBusy, linkMonth, linkOffline, linkEnded:
 		return false, true, reply.Reason
 	}
-	return false, true, linkDenied
+	return false, true, linkFailed
 }
 
 // unpaired explains a relay connection that closed before the friend's side
@@ -287,7 +297,7 @@ func (b *bridge) unpaired(opened time.Time, explains bool) bool {
 	case waited || explains:
 		b.set(linkOffline)
 	default:
-		b.set(linkDenied)
+		b.set(linkFailed) // an older service gives no reason
 	}
 	return true
 }
@@ -327,7 +337,7 @@ func (b *bridge) connectGame(ctx context.Context, l login, id, dest string, loca
 	b.dialling()
 	remote, explains, refused := l.stream(ctx, id)
 	if remote == nil {
-		b.set(refused)
+		b.refused(refused)
 		return true
 	}
 	defer remote.Close()

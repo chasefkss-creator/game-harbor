@@ -12,7 +12,8 @@ const (
 	linkUnreachable = "unreachable"
 	linkOffline     = "offline" // the host or its game cannot be reached
 	linkEnded       = "ended"
-	linkDenied      = "denied" // anything an outsider may be told
+	linkFailed      = "failed" // refused or dropped without a known reason
+	linkDenied      = "denied" // anything an outsider may be told. On screen: a wrong certificate
 )
 
 // streamReply answers a stream request that set Request.Reasons. Without it the

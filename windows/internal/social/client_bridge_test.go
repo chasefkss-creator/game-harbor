@@ -64,18 +64,18 @@ func TestStreamAnswers(t *testing.T) {
 		refused      string
 	}{
 		`true`:                            {true, false, ""},
-		`false`:                           {false, false, linkDenied},
+		`false`:                           {false, false, linkFailed},
 		`{"OK":true}`:                     {true, true, ""},
 		`{"OK":false,"Reason":"busy"}`:    {false, true, linkBusy},
 		`{"OK":false,"Reason":"month"}`:   {false, true, linkMonth},
 		`{"OK":false,"Reason":"offline"}`: {false, true, linkOffline},
 		`{"OK":false,"Reason":"ended"}`:   {false, true, linkEnded},
-		`{"OK":false,"Reason":"denied"}`:  {false, true, linkDenied},
-		`{"OK":false,"Reason":"ready"}`:   {false, true, linkDenied},
-		`{"OK":false,"Reason":"<b>"}`:     {false, true, linkDenied},
-		`{}`:                              {false, true, linkDenied},
-		`null`:                            {false, true, linkDenied},
-		`"yes"`:                           {false, true, linkDenied},
+		`{"OK":false,"Reason":"denied"}`:  {false, true, linkFailed},
+		`{"OK":false,"Reason":"ready"}`:   {false, true, linkFailed},
+		`{"OK":false,"Reason":"<b>"}`:     {false, true, linkFailed},
+		`{}`:                              {false, true, linkFailed},
+		`null`:                            {false, true, linkFailed},
+		`"yes"`:                           {false, true, linkFailed},
 	} {
 		if ok, explains, refused := streamAnswer([]byte(raw)); ok != want.ok || explains != want.explains || refused != want.refused {
 			t.Error(raw, ok, explains, refused)
@@ -92,8 +92,8 @@ func TestStreamRefusals(t *testing.T) {
 		}
 	})
 	for reply, want := range map[string]string{
-		"": linkDenied, "false": linkDenied, `{"Reason":"busy"}`: linkBusy,
-		`{"Reason":"` + strings.Repeat("x", 300) + `"}`: linkDenied,
+		"": linkFailed, "false": linkFailed, `{"Reason":"busy"}`: linkBusy,
+		`{"Reason":"` + strings.Repeat("x", 300) + `"}`: linkFailed,
 	} {
 		answer.Store(reply)
 		if c, _, refused := f.login("t").stream(t.Context(), "invite"); c != nil || refused != want {
@@ -133,11 +133,11 @@ func TestRetryBounds(t *testing.T) {
 }
 func TestCloseDuringBackoff(t *testing.T) {
 	var calls atomic.Int32
-	f := newFake(t, func(c net.Conn, p packet) { calls.Add(1); frame(c, streamReply{Reason: linkBusy}) })
+	f := newFake(t, func(c net.Conn, p packet) { calls.Add(1); frame(c, streamReply{Reason: linkMonth}) })
 	p := quickPace
 	p.first, p.most = time.Hour, time.Hour
 	b := begin(t, f.login("t"), "Minecraft", "127.0.0.1:1", p)
-	eventually(t, "busy", b.shows(linkBusy))
+	eventually(t, "month", b.shows(linkMonth))
 	finish(t, b)
 	if calls.Load() != 1 {
 		t.Fatal("redialled", calls.Load())
@@ -422,6 +422,49 @@ func TestUDPHostGameDown(t *testing.T) {
 	gone.Close()
 	b := begin(t, f.login("t"), "Palworld", dest, quickPace)
 	eventually(t, "offline", b.shows(linkOffline))
+}
+
+// A burst can meet the closed port on the write, where pump never sees it.
+func TestUDPHostNoticesFailedWrite(t *testing.T) {
+	gone, e := net.ListenPacket("udp4", "127.0.0.1:0")
+	if e != nil {
+		t.Fatal(e)
+	}
+	dest := gone.LocalAddr().String()
+	gone.Close()
+	b := &bridge{pace: quickPace}
+	if e := b.openPorts("Palworld", dest); e != nil {
+		t.Fatal(e)
+	}
+	defer b.ports[0].sock.Close()
+	friend, remote := net.Pipe()
+	defer remote.Close()
+	go func() {
+		defer friend.Close()
+		for range 20 {
+			friend.Write([]byte{0, 0, 1, 'x'})
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	if !b.receive(remote, func() {}) {
+		t.Fatal("a dead game went unnoticed")
+	}
+}
+
+// A host without a place can still be joined, so its page must not say busy.
+func TestBusyHostKeepsWaiting(t *testing.T) {
+	b := &bridge{pace: normalPace}
+	b.refused(linkBusy)
+	if !b.shows(linkWaiting)() {
+		t.Fatal(b.state)
+	}
+	if got := b.link(linkBusy, time.Now()); got != linkBusy {
+		t.Fatal("the service said it is full", got)
+	}
+	b.refused(linkMonth)
+	if !b.shows(linkMonth)() {
+		t.Fatal(b.state)
+	}
 }
 
 // Both people's screens, over the real service in this tree.

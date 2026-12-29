@@ -84,12 +84,13 @@ const realNow=Date.now;let skip=0;Date.now=()=>realNow()+skip;
  const guest={
   connecting:'Connecting through Game Harbor…',ready:'Connected. You can join the game.',busy:results.busy,month:results.month,
   unreachable:results.unreachable,offline:'Your friend’s game is unavailable. Ask them to check that it’s running.',
-  ended:'This invitation has ended. Ask your friend for a new one.',denied:results.identity
+  ended:'This invitation has ended. Ask your friend for a new one.',denied:results.identity,
+  failed:'Couldn’t connect to your friend’s game. Ask them to check that it’s running, or try again in a minute.'
  };
  for(const code in guest){
   state.Links={a:code,mine:code};await poll();
   assert(shown(0)===guest[code],code+' '+shown(0));
-  assert(!!find(0,'Test my connection')===['busy','month','unreachable','offline','denied'].includes(code),'test button '+code);
+  assert(!!find(0,'Test my connection')===['busy','month','unreachable','offline','failed','denied'].includes(code),'test button '+code);
   assert(picker.isConnected,'picker closed by '+code);usable();
  }
  state.Links={a:'offline',mine:'offline'};await poll();

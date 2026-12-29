@@ -110,8 +110,11 @@ func TestJoiningGuestTakesLongestWaitingHost(t *testing.T) {
 		if _, err := seat(t, &r, "new", 1, "newguest", "newhost", false); !errors.Is(err, ErrFull) {
 			t.Fatal("an idle UDP guest displaced someone", err)
 		}
-		if _, _, failure := r.status("new"); failure != linkBusy {
-			t.Fatal("refusal not remembered", failure)
+		if _, _, failure := r.status("new"); failure != "" {
+			t.Fatal("idle apps reported as a problem while a player could still join", failure)
+		}
+		if !r.room("newguest") {
+			t.Fatal("no room for a player who would get one")
 		}
 		if _, err := seat(t, &r, "new", 1, "newguest", "newhost", true); err != nil {
 			t.Fatal(err)
@@ -121,8 +124,8 @@ func TestJoiningGuestTakesLongestWaitingHost(t *testing.T) {
 				t.Fatalf("host %d ended = %v", i, p.ended)
 			}
 		}
-		if _, _, failure := r.status("idle1"); failure != linkBusy {
-			t.Fatal("displaced host not told", failure)
+		if _, _, failure := r.status("idle1"); failure != "" {
+			t.Fatal("an invite that still works was reported busy", failure)
 		}
 		// The displaced host redials first and must not undo the exchange.
 		if _, err := seat(t, &r, "idle1", 0, "host1", "", false); !errors.Is(err, ErrFull) {
@@ -153,6 +156,56 @@ func TestAccountLimitReclaimsOnlyOwnHosts(t *testing.T) {
 		own := seated(t, &r, "own", 0, "alex")
 		if _, err := seat(t, &r, "join", 1, "alex", "sam", true); err != nil || !own.ended || r.pairs["stranger"] == nil {
 			t.Fatal("own idle host not reclaimed", err)
+		}
+	})
+}
+
+// Preview 15 opens both sides of a UDP invite as soon as it is accepted.
+func TestJoiningGuestPassesUnusedPairs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := Relay{limit: publicPairs}
+		pairs := map[int]*pair{}
+		for i := range publicWaiting/2 - 1 {
+			seated(t, &r, fmt.Sprint(i), 0, fmt.Sprint("h", i))
+			pairs[i] = seated(t, &r, fmt.Sprint(i), 1, fmt.Sprint("g", i))
+			time.Sleep(time.Second)
+		}
+		pairs[0].admitPacket() // this one is a real game that went quiet
+		time.Sleep(time.Hour)
+		alone := []*pair{seated(t, &r, "alone0", 0, "a0"), seated(t, &r, "alone1", 0, "a1")}
+		join := func(id string) error {
+			_, err := seat(t, &r, id, 1, "guest"+id, "host"+id, true)
+			return err
+		}
+		for _, id := range []string{"x", "y", "z"} {
+			if err := join(id); err != nil {
+				t.Fatal(id, err)
+			}
+		}
+		if !alone[0].ended || !alone[1].ended {
+			t.Fatal("hosts alone must go first")
+		}
+		for i, p := range pairs {
+			if p.ended != (i == 1) {
+				t.Fatalf("pair %d ended = %v", i, p.ended)
+			}
+		}
+
+		// A pair that has only just met is a game about to start.
+		r = Relay{limit: publicPairs}
+		for i := range publicWaiting / 2 {
+			seated(t, &r, fmt.Sprint(i), 0, fmt.Sprint("h", i))
+			seated(t, &r, fmt.Sprint(i), 1, fmt.Sprint("g", i))
+		}
+		if err := join("early"); !errors.Is(err, ErrFull) {
+			t.Fatal("displaced a game that was starting", err)
+		}
+		if _, _, failure := r.status("early"); failure != linkBusy {
+			t.Fatal("a player who was refused must be told", failure)
+		}
+		time.Sleep(unusedPair + time.Second)
+		if err := join("early"); err != nil {
+			t.Fatal(err)
 		}
 	})
 }

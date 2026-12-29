@@ -397,9 +397,9 @@ func (h *Hub) admitStream(p packet, c net.Conn) (place *pair, side int, d device
 	if d.ID != i.Source {
 		side, peer = 1, i.From
 	}
-	// A TCP game dials only when someone is joining. UDP apps up to Preview 15
-	// connect as soon as the invite is accepted.
-	join := side == 1 && !udpGame(i.Room.Game)
+	// A guest dials only when someone is joining, except for UDP games in apps
+	// up to Preview 15. Those connect as soon as the invite is accepted.
+	join := side == 1 && (p.Request.Reasons || !udpGame(i.Room.Game))
 	place, err = h.relay.reserve(i.ID, side, c, d.Owner, peer, join)
 	if err != nil {
 		// This includes a second connection for a side that is already here.
