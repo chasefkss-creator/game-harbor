@@ -126,41 +126,35 @@ func matchingProfiles(dir, version string) []Installation {
 	return result
 }
 func (c *Client) playLocal(q Request, s *Screen) error {
-	for _, invite := range s.Invites {
-		if invite.ID != q.ID || !invite.Accepted || invite.Room.Game != "Minecraft" || !invite.Room.Relay || invite.Recipient == "" || invite.To != s.Me.Name {
-			continue
-		}
-		bridge := c.streams[invite.ID]
-		if bridge == nil || bridge.listener == nil {
-			return errors.New("Accept the invite on this computer first.")
-		}
-		exe, dir := prismLocation()
-		if exe == "" {
-			return errors.New("Install Prism Launcher on this computer first.")
-		}
-		s.Profiles = matchingProfiles(dir, invite.Room.Version)
-		if q.Op == "matches" {
+	invite, dest, err := c.localGame(s, q.ID)
+	if err != nil {
+		return err
+	}
+	exe, dir := prismLocation()
+	if exe == "" {
+		return errors.New("Install Prism Launcher on this computer first.")
+	}
+	s.Profiles = matchingProfiles(dir, invite.Room.Version)
+	if q.Op == "matches" {
+		return nil
+	}
+	for _, p := range s.Profiles {
+		if p.ID == q.Name {
+			// Ignore every caller-supplied address. Only use our own relay listener.
+			cmd := exec.Command(exe, "--launch", p.ID, "--server", dest)
+			cmd.Env = []string{}
+			for _, item := range os.Environ() {
+				key, _, _ := strings.Cut(item, "=")
+				if !strings.EqualFold(key, "GAME_HARBOR_CURSEFORGE_KEY") {
+					cmd.Env = append(cmd.Env, item)
+				}
+			}
+			if err := cmd.Start(); err != nil {
+				return errors.New("Unable to open Prism Launcher.")
+			}
+			go cmd.Wait()
 			return nil
 		}
-		for _, p := range s.Profiles {
-			if p.ID == q.Name {
-				// Ignore every caller-supplied address. Only use our own relay listener.
-				cmd := exec.Command(exe, "--launch", p.ID, "--server", bridge.listener.Addr().String())
-				cmd.Env = []string{}
-				for _, item := range os.Environ() {
-					key, _, _ := strings.Cut(item, "=")
-					if !strings.EqualFold(key, "GAME_HARBOR_CURSEFORGE_KEY") {
-						cmd.Env = append(cmd.Env, item)
-					}
-				}
-				if err := cmd.Start(); err != nil {
-					return errors.New("Unable to open Prism Launcher.")
-				}
-				go cmd.Wait()
-				return nil
-			}
-		}
-		return errors.New("Choose a matching profile installed on this PC.")
 	}
-	return errors.New("The invitation has closed or belongs to another device.")
+	return errors.New("Choose a matching profile installed on this PC.")
 }

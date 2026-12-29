@@ -14,6 +14,7 @@ import (
 )
 
 type Client struct {
+	pack *localPack
 	// Companion disables all local hosting, game launch and relay listeners.
 	// Set it before the first Handle call and leave it fixed for the client's lifetime.
 	Companion bool
@@ -25,6 +26,7 @@ type Client struct {
 	beat      context.CancelFunc
 }
 type Screen struct {
+	PackJob  *PackProgress
 	Profiles []Installation
 	View
 	Rooms  []Room
@@ -42,6 +44,7 @@ func (c *Client) Close() {
 	}
 }
 func (c *Client) stop() {
+	c.dropPack()
 	if c.beat != nil {
 		c.beat()
 		c.beat = nil
@@ -173,7 +176,7 @@ func (c *Client) Handle(q Request, rooms []Room) (Screen, error) {
 		return result, expired
 	}
 	local := q
-	if local.Op == "play" || local.Op == "matches" {
+	if local.Op == "play" || local.Op == "matches" || localPackOp(local.Op) {
 		q = Request{Op: "poll"}
 	}
 	q.Active = nil
@@ -203,8 +206,8 @@ func (c *Client) Handle(q Request, rooms []Room) (Screen, error) {
 		found := false
 		for _, invite := range inbox.Invites {
 			if invite.ID == q.ID && invite.To == inbox.Me.Name && !invite.Accepted {
-				if invite.Room.Relay {
-					return result, errors.New("Accept this relay invitation on your gaming PC.")
+				if invite.Room.Relay || (invite.Room.Game == "Minecraft" && sessionPin.MatchString(invite.Room.Session)) {
+					return result, errors.New("Accept this invitation on the gaming PC that will install and play.")
 				}
 				found = true
 				break
@@ -260,6 +263,9 @@ func (c *Client) Handle(q Request, rooms []Room) (Screen, error) {
 	result.Rooms = rooms
 	if !c.Companion {
 		c.syncBridges(l, &result)
+		if err := c.syncPack(local, &result); err != nil {
+			return result, err
+		}
 	}
 	if local.Op == "play" || local.Op == "matches" {
 		return result, c.playLocal(local, &result)

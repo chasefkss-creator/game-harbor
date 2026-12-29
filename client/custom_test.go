@@ -6,6 +6,7 @@ import (
 	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
+	"gameharbor.local/pack-helper/internal/packverify"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -29,7 +30,7 @@ func fakeJar(t *testing.T, id string) []byte {
 	}
 	return buf.Bytes()
 }
-func customFile(t *testing.T, m manifest, missing []extraMod) ([]byte, string) {
+func customFile(t *testing.T, m packverify.Manifest, missing []extraMod) ([]byte, string) {
 	var b bytes.Buffer
 	z := zip.NewWriter(&b)
 	write := func(key string, value any) {
@@ -156,7 +157,7 @@ func TestLocalLimitsAndConsent(t *testing.T) {
 			case "files":
 				source.Files = append(source.Files, m.Files[0])
 			case "size":
-				source.Files[0].Size = maxPack + 1
+				source.Files[0].Size = packverify.MaxPack + 1
 			case "name":
 				source.Files[0].Path = "mods/../x.jar"
 			case "sha":
@@ -188,7 +189,7 @@ func TestLocalLimitsAndConsent(t *testing.T) {
 		t.Fatal(first)
 	}
 	jar := fakeJar(t, "manual")
-	m.Files = []entry{}
+	m.Files = []packverify.Entry{}
 	b, c = customFile(t, m, []extraMod{{Name: "manual.jar", SHA512: digestOf(jar), Side: "both", Size: int64(len(jar))}})
 	r := s.dispatch("custom", c, "", bytes.NewReader(b))
 	if r["upload"] == "" || s.action("import", "", first["approval"])["error"] == "" {

@@ -1,0 +1,838 @@
+package social
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha1"
+	"crypto/sha512"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"gameharbor.local/pack-helper/packcheck"
+)
+
+var invalidPack = errors.New("The checked client pack is incomplete or contains unsafe paths. Review the invitation again.")
+
+var packHashFormat = regexp.MustCompile("^[0-9a-f]{128}$")
+var packIDSuffix = regexp.MustCompile("^[A-Z2-7]{26,64}$")
+
+type packFile struct {
+	data   []byte
+	remote *packcheck.Entry
+}
+
+type packPlan map[string]packFile
+
+func prismLabel(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune(" .+-_()", r) {
+			return r
+		}
+		return ' '
+	}, s)
+	label := []rune(strings.Join(strings.Fields(s), " "))
+	return string(label[:min(len(label), 90)])
+}
+
+func packSettingsPath(name string) bool {
+	// Review has already applied the publisher policy. Also restrict destinations
+	// here, so a config can never overwrite a launcher file or a mod.
+	if !fs.ValidPath(name) || !filepath.IsLocal(name) || strings.ContainsAny(name, "\\:\x00") {
+		return false
+	}
+	lower := strings.ToLower(name)
+	for _, part := range strings.Split(lower, "/") {
+		if strings.Trim(part, " .") != part || part == "scripts" || part == "hooks" {
+			return false
+		}
+	}
+	switch lower {
+	case "options.txt", "optionsof.txt", "optionsshaders.txt", "data/fabric_default_resource_packs.json", "data/serilum/cache/config/mod_toggles.json", "config/punchy_moves/tutorial_seen_v1":
+		return true
+	}
+	if strings.HasPrefix(lower, "shaderpacks/") {
+		return strings.Count(lower, "/") == 1 && strings.HasSuffix(lower, ".zip.txt")
+	}
+	return strings.HasPrefix(lower, "config/") && slices.Contains([]string{".json", ".json5", ".jsonc", ".properties", ".toml", ".conf", ".cfg", ".ini", ".yml", ".yaml", ".txt"}, path.Ext(lower))
+}
+
+func planClientPack(game string, info *packcheck.ReviewInfo) (packPlan, error) {
+	if info == nil || len(info.Files) == 0 || len(info.Files) > 1500 || len(info.Data) > 32<<20 || !packHashFormat.MatchString(info.Digest) {
+		return nil, invalidPack
+	}
+	z, err := zip.NewReader(bytes.NewReader(info.Data), int64(len(info.Data)))
+	if err != nil || len(z.File) > 2000 {
+		return nil, invalidPack
+	}
+	files := packPlan{}
+	seen := map[string]bool{}
+	indexed := false
+	var expanded uint64
+	for _, f := range z.File {
+		key := strings.ToLower(f.Name)
+		if seen[key] || !f.Mode().IsRegular() || f.UncompressedSize64 > 8<<20 {
+			return nil, invalidPack
+		}
+		seen[key] = true
+		expanded += f.UncompressedSize64
+		if expanded > 24<<20 {
+			return nil, invalidPack
+		}
+		r, e := f.Open()
+		if e != nil {
+			return nil, invalidPack
+		}
+		b, e := io.ReadAll(io.LimitReader(r, int64(f.UncompressedSize64)+1))
+		r.Close()
+		if e != nil || uint64(len(b)) != f.UncompressedSize64 || !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0 {
+			return nil, invalidPack
+		}
+		if f.Name == "modrinth.index.json" {
+			var m struct {
+				Dependencies map[string]string
+				Files        []packcheck.Entry
+			}
+			if json.Unmarshal(b, &m) != nil || game == "" || info.Fabric == "" || len(m.Dependencies) != 2 || m.Dependencies["minecraft"] != game || m.Dependencies["fabric-loader"] != info.Fabric || !reflect.DeepEqual(info.Files, m.Files) {
+				return nil, invalidPack
+			}
+			indexed = true
+			continue
+		}
+		prefix, name, _ := strings.Cut(f.Name, "/")
+		if (prefix != "overrides" && prefix != "client-overrides") || !packSettingsPath(name) || len(b) > 2<<20 {
+			return nil, invalidPack
+		}
+		dest := "minecraft/" + name
+		if seen[strings.ToLower(dest)] {
+			return nil, invalidPack
+		}
+		seen[strings.ToLower(dest)] = true
+		files[dest] = packFile{data: b}
+	}
+	if !indexed {
+		return nil, invalidPack
+	}
+	var size int64
+	for i := range info.Files {
+		f := &info.Files[i]
+		if f.Env["client"] == "optional" || f.Env["client"] == "unsupported" {
+			continue
+		}
+		if !fs.ValidPath(f.Path) || !filepath.IsLocal(f.Path) || strings.ContainsAny(f.Path, "\\:\x00") || strings.Count(f.Path, "/") != 1 || len(f.Downloads) != 1 || f.Size <= 0 || f.Size > 256<<20 {
+			return nil, invalidPack
+		}
+		name := strings.ToLower(f.Path)
+		target := strings.TrimSuffix(name, ".disabled")
+		if !(strings.HasPrefix(name, "mods/") && strings.HasSuffix(target, ".jar") || (strings.HasPrefix(name, "shaderpacks/") || strings.HasPrefix(name, "resourcepacks/")) && strings.HasSuffix(name, ".zip")) || seen[target] {
+			return nil, invalidPack
+		}
+		seen[target] = true
+		u, e := url.Parse(f.Downloads[0])
+		if e != nil || u.Scheme != "https" || u.Host != "cdn.modrinth.com" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || !strings.HasPrefix(u.Path, "/data/") || !fs.ValidPath(strings.TrimPrefix(u.Path, "/")) {
+			return nil, invalidPack
+		}
+		size += f.Size
+		if size > 2<<30 {
+			return nil, invalidPack
+		}
+		files["minecraft/"+f.Path] = packFile{remote: f}
+	}
+	components := []map[string]string{{"uid": "net.minecraft", "version": game}, {"uid": "net.fabricmc.fabric-loader", "version": info.Fabric}}
+	mmc, _ := json.Marshal(map[string]any{"formatVersion": 1, "components": components})
+	files["mmc-pack.json"] = packFile{data: mmc}
+	cfg := "[General]\nConfigVersion=1.3\nInstanceType=OneSix\nOverrideCommands=true\nPreLaunchCommand=\nPostExitCommand=\nWrapperCommand=\nname=Game Harbor - " + prismLabel(info.Title) + " " + prismLabel(info.Version) + "\n"
+	files["instance.cfg"] = packFile{data: []byte(cfg)}
+	files["harbor.sha512"] = packFile{data: []byte(info.Digest)}
+	return files, nil
+}
+
+// The normalized manifest, never the candidate instance, supplies both hashes.
+func verifyPackStream(ctx context.Context, e *packcheck.Entry, src io.Reader, dst io.Writer) error {
+	a, b := sha1.New(), sha512.New()
+	writer := io.MultiWriter(dst, a, b)
+	src = io.LimitReader(src, e.Size+1)
+	var size int64
+	buf := make([]byte, min(e.Size+1, 128<<10))
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		n, err := src.Read(buf)
+		if n > 0 {
+			if _, we := writer.Write(buf[:n]); we != nil {
+				return we
+			}
+			size += int64(n)
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if size != e.Size || !strings.EqualFold(hex.EncodeToString(a.Sum(nil)), e.Hashes.SHA1) || !strings.EqualFold(hex.EncodeToString(b.Sum(nil)), e.Hashes.SHA512) {
+		return errors.New("The file does not match the size or checksums published on Modrinth.")
+	}
+	return nil
+}
+
+func copyPackLocal(ctx context.Context, root *os.Root, name string, e *packcheck.Entry, dst io.Writer) bool {
+	for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
+		st, err := root.Lstat(dir)
+		if err != nil || !st.IsDir() {
+			return false
+		}
+	}
+	st, err := root.Lstat(name)
+	if err != nil || !st.Mode().IsRegular() || st.Size() != e.Size {
+		return false
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	return verifyPackStream(ctx, e, f, dst) == nil
+}
+
+// Prism records the resolved managed runtime after launching. An arbitrary
+// JavaPath, executable symlink or custom runtime must never be inherited.
+func managedPrismHome() string {
+	if runtime.GOOS == "windows" {
+		base, e := os.UserConfigDir()
+		if e != nil {
+			return ""
+		}
+		return filepath.Join(base, "PrismLauncher")
+	}
+	base := os.Getenv("XDG_DATA_HOME")
+	if base == "" {
+		home, e := os.UserHomeDir()
+		if e != nil {
+			return ""
+		}
+		base = filepath.Join(home, ".local", "share")
+	}
+	if !filepath.IsAbs(base) {
+		return ""
+	}
+	return filepath.Join(base, "PrismLauncher")
+}
+
+var managedRuntime = regexp.MustCompile("^java-runtime-[a-z]+$")
+
+func managedPackJava(raw string) bool {
+	base := filepath.Join(managedPrismHome(), "java")
+	if !filepath.IsAbs(base) {
+		return false
+	}
+	exe := "java"
+	if runtime.GOOS == "windows" {
+		exe = "java.exe"
+		if filepath.Base(filepath.FromSlash(raw)) == "javaw.exe" {
+			exe = "javaw.exe"
+		}
+		raw = strings.ReplaceAll(raw, "\\\\", "\\")
+	}
+	version := filepath.Base(filepath.Dir(filepath.Dir(filepath.FromSlash(raw))))
+	if managedRuntime.MatchString(version) {
+		expected := filepath.Join(base, version, "bin", exe)
+		if filepath.FromSlash(raw) != expected {
+			return false
+		}
+		resolved, e := filepath.EvalSymlinks(expected)
+		st, err := os.Stat(expected)
+		return e == nil && err == nil && resolved == expected && st.Mode().IsRegular()
+	}
+	return false
+}
+
+// Only benign UI, play counters and inactive Prism defaults are accepted.
+func defaultPackField(k, v string) bool {
+	switch k {
+	case "lastLaunchTime", "lastTimePlayed", "totalTimePlayed", "lastLaunchTimestamp", "MaxMemAlloc", "MinMemAlloc", "PermGen", "MinecraftWinHeight", "MinecraftWinWidth":
+		return len(v) > 0 && len(v) <= 20 && strings.Trim(v, "0123456789") == ""
+	case "uuid":
+		return len(v) <= 38 && strings.Trim(v, "0123456789abcdefABCDEF-{}") == ""
+	case "JavaPath":
+		return v == "" || managedPackJava(v)
+	case "CustomGLFWPath", "CustomOpenALPath", "CustomSDLPath", "ExportAuthor", "ExportName", "ExportSummary", "GlobalDataPacksPath", "InstanceAccountId", "JoinServerOnLaunchAddress", "JoinWorldOnLaunch", "JvmArgs", "ManagedPackID", "ManagedPackName", "ManagedPackType", "ManagedPackURL", "ManagedPackVersionID", "ManagedPackVersionName", "PreLoadCommand", "Profiler", "notes", "shortcuts":
+		return v == ""
+	case "Env":
+		return v == "{}"
+	case "linkedInstances", "ModDownloadLoaders":
+		return v == "[]"
+	case "iconKey":
+		return v == "default"
+	case "UseLatestMinecraftVersionType":
+		return v == "release"
+	case "ExportVersion":
+		return v == "1.0.0"
+	case "OverrideJavaLocation", "AutoCloseConsole", "CloseAfterLaunch", "CountGameTime", "ExportOptionalFiles", "LaunchMaximized", "LogPrePostOutput", "LowMemWarning", "QuitAfterGameStop", "RecordGameTime", "ShowConsole", "ShowConsoleOnError", "ShowGameTime":
+		return v == "true" || v == "false"
+	case "AutomaticJava":
+		return v == "true"
+	case "EnableFeralGamemode", "EnableMangoHud", "GlobalDataPacksEnabled", "IgnoreJavaCompatibility", "JoinServerOnLaunch", "ManagedPack", "OnlineFixes", "OverrideConsole", "OverrideEnv", "OverrideGameTime", "OverrideJavaArgs", "OverrideLegacySettings", "OverrideMemory", "OverrideMiscellaneous", "OverrideModDownloadLoaders", "OverrideNativeWorkarounds", "OverridePerformance", "OverrideWindow", "UseAccountForInstance", "UseDiscreteGpu", "UseLatestMinecraftVersion", "UseNativeGLFW", "UseNativeOpenAL", "UseNativeSDL", "UseZink":
+		return v == "false"
+	}
+	return false
+}
+
+func samePackComponents(got, want []byte) bool {
+	var actual, base map[string]any
+	if json.Unmarshal(got, &actual) != nil || json.Unmarshal(want, &base) != nil {
+		return false
+	}
+	parts, _ := actual["components"].([]any)
+	if len(parts) != 2 && len(parts) != 4 {
+		return false
+	}
+	expected, ok := base["components"].([]any)
+	if !ok || len(expected) != 2 {
+		return false
+	}
+	var game, lwjgl string
+	for _, part := range parts {
+		c, ok := part.(map[string]any)
+		if !ok {
+			return false
+		}
+		version, ok := c["version"].(string)
+		if !ok {
+			return false
+		}
+		if cached, exists := c["cachedVersion"]; exists && cached != version {
+			return false
+		}
+		if raw, present := c["cachedRequires"]; present {
+			deps, ok := raw.([]any)
+			if !ok || len(deps) > 1 {
+				return false
+			}
+			for _, row := range deps {
+				dep, _ := row.(map[string]any)
+				switch c["uid"] {
+				case "net.minecraft":
+					if dep["uid"] != "org.lwjgl3" {
+						return false
+					}
+				case "net.fabricmc.intermediary":
+					if dep["uid"] != "net.minecraft" || dep["equals"] != version {
+						return false
+					}
+				case "net.fabricmc.fabric-loader":
+					if dep["uid"] != "net.fabricmc.intermediary" {
+						return false
+					}
+				default:
+					return false
+				}
+			}
+		}
+		if c["uid"] == "net.minecraft" {
+			game = version
+			requires, _ := c["cachedRequires"].([]any)
+			for _, dep := range requires {
+				row, _ := dep.(map[string]any)
+				if row["uid"] == "org.lwjgl3" {
+					lwjgl, _ = row["suggests"].(string)
+				}
+			}
+		}
+		for _, k := range []string{"cachedName", "cachedVersion", "cachedRequires", "cachedVolatile", "cachedConflicts", "cachedOrder", "cachedImportant"} {
+			delete(c, k)
+		}
+	}
+	if len(parts) == 4 {
+		if !lwjglVersion.MatchString(lwjgl) {
+			return false
+		}
+		base["components"] = []any{
+			map[string]any{"uid": "org.lwjgl3", "version": lwjgl, "dependencyOnly": true}, expected[0],
+			map[string]any{"uid": "net.fabricmc.intermediary", "version": game, "dependencyOnly": true}, expected[1],
+		}
+	}
+	return reflect.DeepEqual(actual, base)
+}
+
+var lwjglVersion = regexp.MustCompile("^3[.][0-9]{1,2}[.][0-9]{1,2}(-mojang)?$")
+
+func samePackMetadata(name string, got, want []byte) bool {
+	if bytes.Equal(got, want) {
+		return true
+	}
+	if name == "mmc-pack.json" {
+		return samePackComponents(got, want)
+	}
+	if name != "instance.cfg" {
+		return false
+	}
+	expected := map[string]string{}
+	for _, line := range strings.Split(string(want), "\n") {
+		if k, v, ok := strings.Cut(line, "="); ok {
+			expected[k] = v
+		}
+	}
+	fields := map[string]string{}
+	lines := strings.Split(strings.ReplaceAll(string(got), "\r\n", "\n"), "\n")
+	if lines[0] != "[General]" {
+		return false
+	}
+	for _, line := range lines[1:] {
+		if line == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if _, duplicate := fields[k]; duplicate || !ok {
+			return false
+		}
+		fields[k] = v
+		if val, exists := expected[k]; exists {
+			if v != val {
+				return false
+			}
+			delete(expected, k)
+		} else if !defaultPackField(k, v) {
+			return false
+		}
+	}
+	if fields["OverrideJavaLocation"] == "true" && (fields["JavaPath"] == "" || fields["AutomaticJava"] != "true") {
+		return false
+	}
+	return len(expected) == 0
+}
+
+// Processed Fabric JARs must be byte copies of nested dependencies in the
+// verified mods, or of the bundled MixinExtras in the matching Fabric loader.
+func cacheDigest(r io.Reader, n int64) string {
+	h := sha512.New()
+	if size, e := io.Copy(h, io.LimitReader(r, n+1)); e != nil || size != n {
+		return ""
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func verifyPackCache(ctx context.Context, root *os.Root, plan packPlan, cache map[string]bool) bool {
+	if len(cache) == 0 {
+		return true
+	}
+	budget := int64(512 << 20)
+	// Some mod libraries themselves bundle dependencies and native files.
+	// Match extracted bytes against already verified inputs, with one shared
+	// expansion budget for the entire tree, never extract or run nested code.
+	var embedded func(io.ReaderAt, int64, int) bool
+	embedded = func(src io.ReaderAt, size int64, depth int) bool {
+		z, e := zip.NewReader(src, size)
+		if e != nil {
+			return false
+		}
+		for _, item := range z.File {
+			if len(cache) == 0 {
+				return true
+			}
+			jar := strings.HasSuffix(item.Name, ".jar")
+			if !jar && path.Base(item.Name) != "gpu-detect-jni.dll" {
+				continue
+			}
+			if ctx.Err() != nil || item.UncompressedSize64 > uint64(budget) {
+				return false
+			}
+			n := int64(item.UncompressedSize64)
+			budget -= n
+			r, err := item.Open()
+			if err != nil {
+				return false
+			}
+			nested := jar && depth < 4 && n <= 64<<20
+			var buf bytes.Buffer
+			var reader io.Reader = r
+			if nested {
+				reader = io.TeeReader(r, &buf)
+			}
+			digest := cacheDigest(reader, n)
+			r.Close()
+			if digest == "" {
+				return false
+			}
+			delete(cache, digest)
+			if nested && len(cache) != 0 && !embedded(bytes.NewReader(buf.Bytes()), n, depth+1) {
+				return false
+			}
+		}
+		return true
+	}
+	checkJar := func(src *os.File, size int64) bool {
+		defer src.Close()
+		return embedded(src, size, 0)
+	}
+	for name, f := range plan {
+		if len(cache) == 0 {
+			return true
+		}
+		if f.remote == nil || !strings.HasPrefix(name, "minecraft/mods/") || !strings.HasSuffix(name, ".jar") {
+			continue
+		}
+		delete(cache, strings.ToLower(f.remote.Hashes.SHA512))
+		src, e := root.Open(name)
+		if e != nil || !checkJar(src, f.remote.Size) {
+			return false
+		}
+	}
+	if len(cache) == 0 {
+		return true
+	}
+	// Use the same launcher-managed loader Prism will run. Never search an
+	// instance directory for libraries or let an instance select the version.
+	var mmc struct{ Components []struct{ Version string } }
+	if json.Unmarshal(plan["mmc-pack.json"].data, &mmc) != nil || len(mmc.Components) != 2 {
+		return false
+	}
+	loader := mmc.Components[1].Version
+	if !regexp.MustCompile("^0[.][0-9]{1,3}[.][0-9]{1,3}$").MatchString(loader) {
+		return false
+	}
+	file := filepath.Join(managedPrismHome(), "libraries", "net", "fabricmc", "fabric-loader", loader, "fabric-loader-"+loader+".jar")
+	if !filepath.IsAbs(file) {
+		return false
+	}
+	st, e := os.Lstat(file)
+	if e != nil || !st.Mode().IsRegular() || st.Size() > 32<<20 {
+		return false
+	}
+	src, e := os.Open(file)
+	return e == nil && checkJar(src, st.Size()) && len(cache) == 0
+}
+
+var crashCache = regexp.MustCompile("^minecraft/local/crash_assistant/[0-9]+_[0-9]+_((app|mod)[.]jar|gpu-detect-jni[.]dll)$")
+
+func packRuntimeState(name string) bool {
+	switch name {
+	case "minecraft/config/crash_assistant/crash_assistant_localization_overrides/README.md", "minecraft/local/crash_assistant/gpu-detect-jni-README.MD", "minecraft/icon.png", "minecraft/servers.dat", "minecraft/servers.dat_old", "minecraft/usercache.json", "minecraft/downloads/log.json":
+		return true
+	}
+	if strings.HasPrefix(name, "minecraft/local/crash_assistant/") {
+		return path.Ext(name) == ".tmp" || path.Ext(name) == ".info"
+	}
+	if strings.HasPrefix(name, "minecraft/.mixin.out/class/") {
+		return path.Ext(name) == ".class"
+	}
+	return false
+}
+
+func reusablePack(ctx context.Context, dir *os.Root, plan packPlan) bool {
+	matched := 0
+	cache := map[string]bool{}
+	var cached int64
+	err := fs.WalkDir(dir.FS(), ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if e := ctx.Err(); e != nil {
+			return e
+		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			return invalidPack
+		}
+		if d.IsDir() {
+			if name == "." || name == "minecraft" || strings.HasPrefix(name, "minecraft/") {
+				return nil
+			}
+			return invalidPack
+		}
+		st, e := d.Info()
+		if e != nil || !st.Mode().IsRegular() {
+			return invalidPack
+		}
+		file, ok := plan[name]
+		if !ok {
+			if packRuntimeState(name) {
+				return nil
+			}
+			if (path.Dir(name) == "minecraft/.fabric/processedMods" && path.Ext(name) == ".jar") || crashCache.MatchString(name) {
+				if st.Size() > 256<<20 || len(cache) > 2000 {
+					return invalidPack
+				}
+				cached += st.Size()
+				if cached > 512<<20 {
+					return invalidPack
+				}
+				f, e := dir.Open(name)
+				if e != nil {
+					return e
+				}
+				digest := cacheDigest(f, st.Size())
+				f.Close()
+				if digest == "" {
+					return invalidPack
+				}
+				cache[digest] = true
+				return nil
+			}
+			if strings.HasSuffix(strings.ToLower(name), ".jar") || strings.HasSuffix(strings.ToLower(name), ".jar.disabled") {
+				return invalidPack
+			}
+			if strings.HasPrefix(name, "minecraft/logs/") || strings.HasPrefix(name, "minecraft/screenshots/") || strings.HasPrefix(name, "minecraft/saves/") {
+				return nil
+			}
+			if !strings.HasPrefix(name, "minecraft/") || !packSettingsPath(strings.TrimPrefix(name, "minecraft/")) {
+				return invalidPack
+			}
+		} else {
+			matched++
+		}
+		if file.remote != nil {
+			if !copyPackLocal(ctx, dir, name, file.remote, io.Discard) {
+				return invalidPack
+			}
+			return nil
+		}
+		if st.Size() > 2<<20 {
+			return invalidPack
+		}
+		f, e := dir.Open(name)
+		if e != nil {
+			return e
+		}
+		defer f.Close()
+		b, e := io.ReadAll(io.LimitReader(f, (2<<20)+1))
+		if e != nil || int64(len(b)) != st.Size() {
+			return invalidPack
+		}
+		if strings.HasPrefix(name, "minecraft/") && packSettingsPath(strings.TrimPrefix(name, "minecraft/")) && utf8.Valid(b) && bytes.IndexByte(b, 0) < 0 {
+			return nil
+		}
+		if !samePackMetadata(name, b, file.data) {
+			return invalidPack
+		}
+		return nil
+	})
+	return err == nil && matched == len(plan) && verifyPackCache(ctx, dir, plan, cache)
+}
+
+func fetchPackFile(ctx context.Context, client *http.Client, e *packcheck.Entry, dst io.Writer) (bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, e.Downloads[0], nil)
+	if err != nil {
+		return false, invalidPack
+	}
+	req.Header.Set("User-Agent", "GameHarbor/0.1 (https://github.com/chasefkss-creator/game-harbor)")
+	res, err := client.Do(req)
+	if err != nil {
+		return true, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK || res.ContentLength >= 0 && res.ContentLength != e.Size {
+		code := res.StatusCode
+		retry := code == 200 || code == 408 || code == 429 || code >= 500 && code < 600
+		return retry, fmt.Errorf("Modrinth did not return the expected file (HTTP %d).", res.StatusCode)
+	}
+	err = verifyPackStream(ctx, e, res.Body, dst)
+	var disk *os.PathError
+	return !errors.As(err, &disk), err
+}
+
+func stagePackFile(ctx context.Context, client *http.Client, stage, root *os.Root, candidates []string, name string, e *packcheck.Entry) (err error) {
+	dst, err := stage.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, dst.Close()) }()
+	for _, id := range candidates {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if copyPackLocal(ctx, root, id+"/"+name, e, dst) {
+			return nil
+		}
+		if err = dst.Truncate(0); err != nil {
+			return err
+		}
+		if _, err = dst.Seek(0, 0); err != nil {
+			return err
+		}
+	}
+	// Retry only this file, from byte zero and with fresh hashes. Never retry a
+	// redirect, a permanent HTTP failure, a disk failure, or a cancelled job.
+	for attempt := 0; ; attempt++ {
+		retry, downloadErr := fetchPackFile(ctx, client, e, dst)
+		if downloadErr == nil || !retry || attempt == 2 {
+			return downloadErr
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After((250 * time.Millisecond) << (2 * attempt)):
+		}
+		if err = dst.Truncate(0); err != nil {
+			return err
+		}
+		if _, err = dst.Seek(0, 0); err != nil {
+			return err
+		}
+	}
+}
+
+func installClientPack(ctx context.Context, client *http.Client, instances, game string, info *packcheck.ReviewInfo, progress func(int, int)) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if client == nil || !filepath.IsAbs(instances) {
+		return "", invalidPack
+	}
+	plan, err := planClientPack(game, info)
+	if err != nil {
+		return "", err
+	}
+	var downloads []string
+	for name, f := range plan {
+		if f.remote != nil {
+			downloads = append(downloads, name)
+		}
+	}
+	if progress == nil {
+		progress = func(int, int) {}
+	}
+	if len(downloads) == 0 {
+		return "", invalidPack
+	}
+	progress(0, len(downloads))
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if err = os.MkdirAll(instances, 0700); err != nil {
+		return "", err
+	}
+	root, err := os.OpenRoot(instances)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	prefix := "GameHarbor-" + info.Digest[:16] + "-"
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return "", err
+	}
+	var candidates []string
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), prefix) || !packIDSuffix.MatchString(entry.Name()[len(prefix):]) {
+			continue
+		}
+		dir, e := root.OpenRoot(entry.Name())
+		if e != nil {
+			continue
+		}
+		ok := reusablePack(ctx, dir, plan)
+		dir.Close()
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if ok {
+			progress(len(downloads), len(downloads))
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			return entry.Name(), nil
+		}
+		candidates = append(candidates, entry.Name())
+	}
+	suffix := rand.Text()
+	staging := ".harbor-stage-" + suffix
+	id := prefix + suffix
+	// Write new files only. Older profiles are strictly read-only, even
+	// when an unsafe setting causes us to rebuild from verified payloads.
+	if err = root.Mkdir(staging, 0700); err != nil {
+		return "", err
+	}
+	defer root.RemoveAll(staging)
+	stage, err := root.OpenRoot(staging)
+	if err != nil {
+		return "", err
+	}
+	defer stage.Close()
+	for name, f := range plan {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if dir := path.Dir(name); dir != "." {
+			if err = stage.MkdirAll(dir, 0700); err != nil {
+				return "", err
+			}
+		}
+		if f.remote == nil && name != "instance.cfg" {
+			if err = stage.WriteFile(name, f.data, 0600); err != nil {
+				return "", err
+			}
+		}
+	}
+	pinned := &http.Client{Transport: client.Transport, Timeout: client.Timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	done := 0
+	jobs := make(chan string, len(downloads))
+	for _, name := range downloads {
+		jobs <- name
+	}
+	close(jobs)
+	for range min(5, len(downloads)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for name := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				if e := stagePackFile(ctx, pinned, stage, root, candidates, name, plan[name].remote); e != nil {
+					cancel(fmt.Errorf("%s: %w", path.Base(name), e))
+					return
+				}
+				mu.Lock()
+				done++
+				progress(done, len(downloads))
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if err = context.Cause(ctx); err != nil {
+		return "", err
+	}
+	// Add Prism's discoverable configuration only once every payload is verified.
+	if err = stage.WriteFile("instance.cfg", plan["instance.cfg"].data, 0600); err != nil {
+		return "", err
+	}
+	if err = stage.Close(); err != nil {
+		return "", err
+	}
+	if _, e := root.Lstat(id); !os.IsNotExist(e) {
+		return "", fs.ErrExist
+	}
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if err = root.Rename(staging, id); err != nil {
+		return "", err
+	}
+	return id, nil
+}

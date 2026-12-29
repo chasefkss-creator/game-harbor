@@ -8,10 +8,11 @@ function initMods() {
       <summary>Mods and modpacks</summary>
       <details data-part="packs"><summary>Minecraft packs from Modrinth</summary>
         <form class="row" data-form="search">
-          <input name="query" maxlength="120" placeholder="Search Fabric modpacks" aria-label="Search Fabric modpacks">
+          <input name="query" maxlength="120" placeholder="Search all modpacks" aria-label="Search all modpacks">
           <select name="game" aria-label="Minecraft version"></select>
           <button class="nightButton">Search</button>
         </form>
+        <p data-pack-notice aria-live="polite"></p>
         <div data-list="packs"></div>
       </details>
       <details data-part="prism"><summary>Prism Launcher profiles</summary>
@@ -54,15 +55,24 @@ function initMods() {
     }
     return result;
   }
-  async function run(message, action) {
+  async function run(message, action, feedback) {
     if (busy) return;
     busy = true;
     alertLine.textContent = "";
-    status.textContent = message;
-    const buttons = [...root.querySelectorAll("button")].filter(b => !b.disabled);
+    function update(text, failed=false) {
+      status.textContent = failed || feedback ? "" : text;
+      alertLine.textContent = failed ? text : "";
+      if (feedback) {
+        feedback.textContent = text;
+        feedback.style.color = failed ? "#ffbda9" : "";
+        if (text && el("modCentre").open && !el("packReady")?.contains(document.activeElement)) feedback.scrollIntoView({block:"nearest"});
+      }
+    }
+    update(message);
+    const buttons = [...root.querySelectorAll("button, [data-list=packs] select, [data-form=search] select")].filter(b => !b.disabled);
     for (const button of buttons) button.disabled = true;
-    try { status.textContent = await action() || ""; }
-    catch (error) { status.textContent = ""; alertLine.textContent = String(error); }
+    try { update(await action() || ""); }
+    catch (error) { update(String(error), true); }
     finally {
       busy = false;
       for (const button of buttons) button.disabled = false;
@@ -71,7 +81,7 @@ function initMods() {
   function button(label, message, action, primary = false) {
     const node = make("button", label, "nightButton" + (primary ? " primary" : ""));
     node.type = "button";
-    node.onclick = () => run(message, action);
+    node.onclick = () => run(message, action, node.closest("[data-list=packs] > .panel")?.querySelector("[data-pack-feedback]"));
     return node;
   }
   const page = (Kind, ID) => button("Open page", "", () => rpc("open", {Kind, ID}));
@@ -84,35 +94,76 @@ function initMods() {
   }
 
   // Modrinth
+  const notice = find("[data-pack-notice]");
   form("search").onsubmit = event => {
     event.preventDefault();
-    const fields = form("search").elements, Game = fields.game.value;
+    const fields = form("search").elements;
+    const Game = fields.game.value, Query = fields.query.value.trim();
     run("Searching Modrinth…", async () => {
-      const {results} = await rpc("search", {Query:fields.query.value, Game});
-      list("packs").replaceChildren(...results.map(pack => packCard(pack, Game)));
-      return results.length ? "" : "No Fabric packs found for Minecraft " + Game + ".";
-    });
+      const area = list("packs");
+      area.replaceChildren();
+      const other = button("Browse CurseForge", "", async () => {
+        await rpc("open", {Kind:"curseforge",Query});
+      });
+      area.append(other);
+      const {results,game} = await rpc("search", {Query, Game});
+      area.replaceChildren(...results.map(pack => packCard(pack, game)),other);
+      if (!results.length) return "No Modrinth packs found. Try another name or browse CurseForge.";
+      if (Game && !game) return "No matches for Minecraft " + Game + ". Showing all Minecraft versions instead.";
+      return "";
+    }, notice);
   };
   function packCard(pack, Game) {
-    const node = card(pack.title, "By " + pack.author + " · " + pack.downloads.toLocaleString() + " downloads", pack.description);
+    const node = card(pack.title, "By " + pack.author + " · " + pack.downloads.toLocaleString() + " downloads",
+      [pack.games && "Minecraft "+pack.games, pack.loaders, pack.clientOnly && "Client only"].filter(Boolean).join(" · "),
+      pack.description);
     const row = make("div", "", "row");
+    const feedback = make("p");
+    feedback.dataset.packFeedback = "";
+    feedback.setAttribute("aria-live","polite");
+    feedback.style.overflowWrap = "anywhere";
     const choose = button("Choose version", "Loading versions…", async () => {
       const {versions} = await rpc("versions", {Project:pack.project, Game});
-      if (!versions.length) return "No supported downloads for Minecraft " + Game + ".";
+      if (!versions.length) return "No verified .mrpack download up to 256 MiB for this selection. Open the Modrinth page for other options.";
       const select = document.createElement("select");
       select.setAttribute("aria-label", "Version of " + pack.title);
-      for (const v of versions) select.add(new Option([v.name || v.number, v.type, megabytes(v.size)].join(" · "), v.version));
-      const add = button("Download and add", "Downloading and verifying…", async () => {
-        const result = await rpc("import", {Project:pack.project, Version:select.value, Game});
-        return usePack(result);
+      select.style.maxWidth = "100%";
+      for (const v of versions) select.add(new Option([v.name || v.number, "Minecraft "+(v.game || v.games), v.loaders, v.type, megabytes(v.size)].filter(Boolean).join(" · "), v.version));
+      const preferred = versions.find(v => !pack.clientOnly && !v.clientOnly && v.fabric && v.supported && !v.oversize);
+      if (preferred) select.value = preferred.version;
+      const selection = () => versions[select.selectedIndex];
+      const compatibility = make("p");
+      const add = button("Use this pack", "Downloading and checking server files…", async () => {
+        const v = selection();
+        const result = await rpc("import", {Project:pack.project, Version:v.version, Game});
+        return finishPack(result);
       }, true);
-      choose.replaceWith(select, add);
+      const download = button("Save pack file", "Downloading and verifying the archive…", async () => {
+        const result = await rpc("download", {Project:pack.project, Version:selection().version});
+        return "Saved to " + result.path + ". Import it into a new instance in a compatible launcher only if you trust the author.";
+      });
+      select.onchange = () => {
+        const v = selection();
+        const reasons = [];
+        if (pack.clientOnly || v.clientOnly) reasons.push("Client only");
+        if (!v.fabric) reasons.push("Game Harbor hosts Fabric servers only");
+        if (!v.supported) reasons.push("Unsupported Minecraft version for hosting");
+        if (v.oversize) reasons.push("Over the 64 MiB server pack limit");
+        add.hidden = !!reasons.length;
+        download.classList.toggle("primary",add.hidden);
+        const label = [v.games && "Minecraft "+v.games, v.loaders].filter(Boolean).join(" · ");
+        compatibility.textContent = label + (add.hidden ? " — " + reasons.join(". ") + ". Save the file to Downloads for manual import, or open the official page." :
+          ". Choose Use this pack to verify the download and select " + (v.game ? "Minecraft " + v.game : "the Minecraft version in the pack") + " for a new server. Save pack file only downloads the archive.");
+        feedback.textContent = "";
+      };
+      choose.replaceWith(select,add,download);
+      node.insertBefore(compatibility,row);
+      select.onchange();
     });
     row.append(choose, page("modpack", pack.project));
-    node.append(row);
+    node.append(row,feedback);
     return node;
   }
-  async function usePack(result) { return finishPack(result); }
 
   // Prism
   async function loadPrism() {
@@ -227,8 +278,7 @@ function initMods() {
     try {
       const {versions} = library || await call("library");
       if (select.options.length) return;
-      select.replaceChildren(...versions.map(v => new Option(v.Version, v.Version)));
-      if (el("version").value) select.value = el("version").value;
+      select.replaceChildren(new Option("All Minecraft versions", ""), ...versions.map(v => new Option(v.Version, v.Version)));
     } catch (error) { alertLine.textContent = String(error); }
   });
   let prismLoaded = false;

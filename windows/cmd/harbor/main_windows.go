@@ -199,6 +199,13 @@ func (a *app) handle(r request) (any, error) {
 	case "library":
 		worlds, warning := minecraft.Library(a.home)
 		conf, _ := preflight.Load(a.home)
+		downloads, downloadErr := minecraft.DownloadedPacks(a.home)
+		if downloadErr != nil {
+			warning = downloadErr
+		}
+		for _, p := range downloads {
+			a.packIndex(p)
+		}
 		profiles, profileErr := minecraft.Profiles(a.home)
 		if profileErr != nil {
 			warning = profileErr
@@ -207,16 +214,20 @@ func (a *app) handle(r request) (any, error) {
 		for i, w := range worlds {
 			o := w.Settings(a.home)
 			worlds[i].Options = &o
+			a.packIndex(w.Pack)
 			generated[w.ID] = w.Generated(a.home)
 		}
-		for _, profile := range profiles {
-			a.packIndex(profile.Pack)
+		for n, profile := range profiles {
+			profiles[n].Pack.SyncCode = profile.Pack.ClientCode()
+			a.packIndex(profiles[n].Pack)
 		}
 		result := map[string]any{"profiles": profiles, "defaults": minecraft.Defaults(), "generated": generated, "worlds": worlds, "network": conf.Network, "packs": a.packs, "versions": minecraft.Releases}
 		if warning != nil {
 			result["warning"] = warning.Error()
 		}
 		return result, nil
+	case "getPrism":
+		return nil, a.open("https://prismlauncher.org/download/")
 	case "java":
 		return nil, a.open("https://adoptium.net/temurin/releases/")
 	case "eula":
@@ -258,8 +269,10 @@ func (a *app) handle(r request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		a.packs = append(a.packs, p)
-		return p, nil
+		if err := minecraft.SaveDownloadedPack(a.home, p); err != nil {
+			return nil, err
+		}
+		return map[string]any{"pack": p, "index": a.packIndex(p)}, nil
 	case "removeProfile":
 		return nil, minecraft.SaveProfile(a.home, minecraft.Profile{Name: r.Profile}, true)
 	case "saveProfile", "create":
@@ -327,6 +340,7 @@ func (a *app) packIndex(p minecraft.Pack) int {
 	if p.Name == "Vanilla" && p.Loader == "" {
 		return 0
 	}
+	p.SyncCode = p.ClientCode()
 	for i, existing := range a.packs {
 		if reflect.DeepEqual(existing, p) {
 			return i
@@ -375,6 +389,6 @@ func (a *app) startApproved(w minecraft.World, players string, anyone, approved 
 		return fmt.Errorf("Minecraft %s requires Java %d or newer. Install Java with the PATH option and reopen Game Harbor.", release.Version, release.Java)
 	}
 	a.world = w
-	a.live = social.Room{Game: "Minecraft", Session: rand.Text(), Version: w.Pack.Game, Pack: w.Pack.Name}
+	a.live = social.Room{Game: "Minecraft", Session: social.PackSession(rand.Text(), w.Pack.Game, w.Pack.ClientCode()), Version: w.Pack.Game, Pack: w.Pack.Name}
 	return a.host.Start(minecraft.Launch{DataDirectory: a.home, World: w, Java: java, Address: conf.Network.Address.String(), Port: conf.Port, Name: w.Name, Players: w.Players})
 }

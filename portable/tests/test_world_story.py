@@ -243,7 +243,10 @@ class Story(AccountHarness):
             self.photo(photo["photo"])
             self.story(None,"sharing",allow=False)
             self.assertFalse(self.story()["story"]["shared"])
-        self.assertFalse(host.STORY_ACTIVE)
+        # A response can reach this client just before the handler exits its slot.
+        with host.STORY_SLOTS:
+            self.assertTrue(host.STORY_SLOTS.wait_for(lambda: not host.STORY_ACTIVE, timeout=2),
+                            host.STORY_ACTIVE)
 
     def test_captions_keep_emoji_but_reject_direction_controls(self):
         self.assertEqual(world_story._caption("  New\xa0pets 🐾 👨‍👩‍👧  "), "New pets 🐾 👨‍👩‍👧")

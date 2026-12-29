@@ -32,7 +32,10 @@ func stubMods(t *testing.T, f modTransport) {
 // runMods follows the same job polling as mods.js and returns decoded JSON.
 func runMods(t *testing.T, a *app, operation string, q modRequest) (map[string]any, error) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(20 * time.Second)
+	if operation == "download" {
+		deadline = time.Now().Add(5 * time.Minute)
+	}
 	for {
 		payload, _ := json.Marshal(q)
 		value, err := a.mods(operation, string(payload))
@@ -82,6 +85,7 @@ func TestModrinthImport(t *testing.T) {
 		"downloads":["https://cdn.modrinth.com/data/AAAAAAAA/versions/BBBBBBBB/a.jar"],"fileSize":10}]}`
 	pack := modArchive(t, "modrinth.index.json", index)
 	body := pack
+	var manualRows string
 	release := fmt.Sprintf(`{"id":"VVVVVVVV","project_id":"PPPPPPPP","name":"One","version_number":"1","status":"listed",
 		"version_type":"release","game_versions":["26.3"],"loaders":["fabric"],"files":[{"primary":true,"filename":"test 1.mrpack",
 		"url":"https://cdn.modrinth.com/data/PPPPPPPP/versions/VVVVVVVV/test%%201.mrpack","size":%d,"hashes":{"sha512":"%x"}}]}`,
@@ -95,7 +99,7 @@ func TestModrinthImport(t *testing.T) {
 		case "api.modrinth.com/v2/project/PPPPPPPP":
 			return 200, `{"id":"PPPPPPPP","status":"approved","project_type":"modpack"}`
 		case "api.modrinth.com/v2/project/PPPPPPPP/version":
-			return 200, "[" + release + "]"
+			return 200, "[" + manualRows + release + "]"
 		case "api.modrinth.com/v2/version/VVVVVVVV":
 			return 200, release
 		case "cdn.modrinth.com/data/PPPPPPPP/versions/VVVVVVVV/test 1.mrpack":
@@ -103,9 +107,9 @@ func TestModrinthImport(t *testing.T) {
 		}
 		return 404, ""
 	})
-	a := &app{packs: []minecraft.Pack{minecraft.Vanilla("")}}
+	a := &app{home: t.TempDir(), packs: []minecraft.Pack{minecraft.Vanilla("")}}
 	found, err := runMods(t, a, "search", modRequest{Game: "26.3"})
-	if err != nil || len(found["results"].([]any)) != 1 {
+	if err != nil || len(found["results"].([]any)) != 2 {
 		t.Fatal(found, err)
 	}
 	q := modRequest{Game: "26.3", Project: "PPPPPPPP", Version: "VVVVVVVV"}
@@ -118,6 +122,54 @@ func TestModrinthImport(t *testing.T) {
 		if err != nil || result["index"] != float64(1) || len(a.packs) != 2 || a.packs[1].Name != "Test pack" {
 			t.Fatal(result, err, a.packs)
 		}
+	}
+	saved, err := minecraft.DownloadedPacks(a.home)
+	if err != nil || len(saved) != 1 || saved[0].SyncCode != fmt.Sprintf("GH1.PPPPPPPP.VVVVVVVV.26.3.0.20.1.%x", sha512.Sum512(pack)) {
+		t.Fatal("missing persisted pack or sync code", err)
+	}
+	// A multi-tag release can target the second listed version.
+	single := release
+	release = strings.Replace(single, `["26.3"]`, `["26.4.1","26.3"]`, 1)
+	auto := q
+	auto.Game = ""
+	listed, err := runMods(t, a, "versions", auto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	choice := listed["versions"].([]any)[0].(map[string]any)
+	if choice["game"] != "" || choice["supported"] != true {
+		t.Fatal(choice)
+	}
+	multi := &app{}
+	if _, err := runMods(t, multi, "import", auto); err != nil || len(multi.packs) != 1 || multi.packs[0].Game != "26.3" || multi.packs[0].SyncCode != saved[0].SyncCode {
+		t.Fatal("manifest not selected", err, multi.packs)
+	}
+	strict := q
+	strict.Game = "26.4.1"
+	if _, err := runMods(t, multi, "import", strict); err == nil {
+		t.Fatal("ignored explicit filter")
+	}
+	release = strings.Replace(single, `["26.3"]`, `["26.4.1"]`, 1)
+	if _, err := runMods(t, multi, "import", auto); err == nil {
+		t.Fatal("accepted unlisted manifest target")
+	}
+	release = single
+	// The newest compatible download stays selectable beyond the page limit.
+	for i := 0; i < 51; i++ {
+		manual := strings.ReplaceAll(single, "VVVVVVVV", fmt.Sprintf("M%07d", i))
+		manualRows += strings.Replace(manual, `["fabric"]`, `["forge"]`, 1) + ","
+	}
+	listed, err = runMods(t, a, "versions", auto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := listed["versions"].([]any)
+	if len(rows) != 50 || rows[49].(map[string]any)["version"] != q.Version {
+		t.Fatal("hostable release cut off")
+	}
+	broken := &app{home: filepath.Join(t.TempDir(), "missing")}
+	if _, err := runMods(t, broken, "import", q); err == nil || len(broken.packs) != 0 {
+		t.Fatal("exposed a pack after failed persistence")
 	}
 	body = bytes.Clone(pack)
 	body[len(body)/2] ^= 1
@@ -232,5 +284,123 @@ func TestWorkshopLookup(t *testing.T) {
 	item := items[0].(map[string]any)
 	if fmt.Sprint(item["ids"]) != "[Town]" || fmt.Sprint(item["maps"]) != "[Town & Lake]" || len(item["warnings"].([]any)) != 1 {
 		t.Fatal(item)
+	}
+}
+
+func TestModrinthManualDownload(t *testing.T) {
+	folder := t.TempDir()
+	old := modDownloads
+	modDownloads = func() (string, error) { return folder, nil }
+	t.Cleanup(func() { modDownloads = old })
+	body := "synthetic client archive"
+	original := body
+	release := fmt.Sprintf(`{"id":"oGMvaNza","project_id":"IiVeusYY","status":"listed","name":"DreamcraftRPG","loaders":["forge"],"game_versions":["1.20.1"],"environment":"client_only","files":[{"primary":true,"filename":"Dreamcraft 1.mrpack","size":%d,"hashes":{"sha512":"%x"},"url":"https://cdn.modrinth.com/data/IiVeusYY/versions/oGMvaNza/Dreamcraft%%201.mrpack"}]}`, len(body), sha512.Sum512([]byte(body)))
+	stubMods(t, func(r *http.Request) (int, string) {
+		switch r.URL.Host + r.URL.Path {
+		case "api.modrinth.com/v2/search":
+			facets := r.URL.Query().Get("facets")
+			if strings.Contains(facets, "categories:") {
+				return 400, ""
+			}
+			if strings.Contains(facets, "versions:26.3") {
+				return 200, `{"hits":[]}`
+			}
+			return 200, `{"hits":[{"project_type":"modpack","project_id":"IiVeusYY","title":"DreamcraftRPG","categories":["forge"],"versions":["1.20.1"],"server_side":"unsupported"}]}`
+		case "api.modrinth.com/v2/project/IiVeusYY":
+			return 200, `{"id":"IiVeusYY","status":"approved","project_type":"modpack","server_side":"unsupported"}`
+		case "api.modrinth.com/v2/project/IiVeusYY/version":
+			if r.URL.Query().Has("loaders") {
+				return 400, ""
+			}
+			return 200, "[" + release + "]"
+		case "api.modrinth.com/v2/version/oGMvaNza":
+			return 200, release
+		case "cdn.modrinth.com/data/IiVeusYY/versions/oGMvaNza/Dreamcraft 1.mrpack":
+			return 200, body
+		}
+		return 404, ""
+	})
+	a := &app{home: t.TempDir()}
+	for _, game := range []string{"", "26.3"} {
+		res, err := runMods(t, a, "search", modRequest{Query: "dreamcraft", Game: game})
+		if err != nil || res["game"] != "" || len(res["results"].([]any)) != 1 {
+			t.Fatal(res, err)
+		}
+	}
+	q := modRequest{Project: "IiVeusYY", Version: "oGMvaNza"}
+	rows, err := runMods(t, a, "versions", q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := rows["versions"].([]any)[0].(map[string]any)
+	if first["fabric"] != false || first["clientOnly"] != true || first["games"] != "1.20.1" {
+		t.Fatal(first)
+	}
+	q.Game = "26.3"
+	if _, err = runMods(t, a, "import", q); err == nil {
+		t.Fatal("client-only project staged")
+	}
+	var previous string
+	for range 2 {
+		res, err := runMods(t, a, "download", q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := res["path"].(string)
+		data, err := os.ReadFile(path)
+		if err != nil || string(data) != original || filepath.Dir(filepath.Dir(path)) != folder || filepath.Ext(path) != ".mrpack" || path == previous {
+			t.Fatal(path, err)
+		}
+		previous = path
+	}
+	body = strings.ToUpper(original)
+	if _, err = runMods(t, a, "download", q); err == nil {
+		t.Fatal("bad checksum saved")
+	}
+	if files, _ := os.ReadDir(folder); len(files) != 2 || len(a.packs) != 0 {
+		t.Fatal("incomplete download or server modification")
+	}
+	if !strings.HasSuffix(cursePackSearch("a&b #+"), "?class=modpacks&search=a%26b+%23%2B") {
+		t.Fatal("unsafe search link")
+	}
+}
+
+func TestModrinthDreamcraftLive(t *testing.T) {
+	if os.Getenv("GH_MODRINTH_LIVE_TEST") != "1" {
+		t.Skip("opt-in public Modrinth search and download")
+	}
+	folder := t.TempDir()
+	old := modDownloads
+	modDownloads = func() (string, error) { return folder, nil }
+	t.Cleanup(func() { modDownloads = old })
+	a := &app{home: t.TempDir()}
+	for _, game := range []string{"", "26.3"} {
+		res, err := runMods(t, a, "search", modRequest{Query: "dreamcraft", Game: game})
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, hit := range res["results"].([]any) {
+			if hit.(map[string]any)["project"] == "IiVeusYY" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("missing DreamcraftRPG")
+		}
+	}
+	q := modRequest{Project: "IiVeusYY", Version: "oGMvaNza"}
+	rows, err := runMods(t, a, "versions", q)
+	if err != nil || len(rows["versions"].([]any)) == 0 {
+		t.Fatal(rows, err)
+	}
+	t.Log(rows)
+	saved, err := runMods(t, a, "download", q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(saved["path"].(string))
+	if err != nil || info.Size() != 154088960 || len(a.packs) != 0 {
+		t.Fatal("manual archive unavailable", err)
 	}
 }

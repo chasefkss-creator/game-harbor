@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"gameharbor.local/pack-helper/internal/packverify"
 	"io"
 	"math"
 	"net/http"
@@ -73,7 +74,7 @@ func (s *session) curseGet(endpoint string, limit int64, timeout time.Duration) 
 }
 
 func (s *session) curseDownload(mod extraMod, game string) []byte {
-	if !mod.hasCurseIDs() || mod.Size <= 0 || mod.Size > maxPack {
+	if !mod.hasCurseIDs() || mod.Size <= 0 || mod.Size > packverify.MaxPack {
 		return nil
 	}
 	const minecraftID, modsClass = 432, 6
@@ -103,7 +104,7 @@ func (s *session) curseDownload(mod extraMod, game string) []byte {
 	if json.Unmarshal(s.curseGet(release, 2<<20, 20*time.Second), &meta) != nil ||
 		!f.IsAvailable || f.ID != mod.CurseFile || f.GameID != minecraftID || f.ModID != mod.CurseProject ||
 		f.FileLength != mod.Size || !slices.Contains(f.GameVersions, game) || !slices.Contains(f.GameVersions, "Fabric") ||
-		!localName(f.FileName) || strings.Contains(f.FileName, "/") || !strings.HasSuffix(strings.ToLower(f.FileName), ".jar") {
+		!packverify.LocalName(f.FileName) || strings.Contains(f.FileName, "/") || !strings.HasSuffix(strings.ToLower(f.FileName), ".jar") {
 		return nil
 	}
 	// Require an actual provider-supplied download URL. Never derive a

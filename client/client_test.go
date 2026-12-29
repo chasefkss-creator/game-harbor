@@ -6,6 +6,7 @@ import (
 	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
+	"gameharbor.local/pack-helper/internal/packverify"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -20,13 +21,13 @@ import (
 type mockTransport func(*http.Request) (*http.Response, error)
 
 func (f mockTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-func fixture() manifest {
-	return manifest{Format: 1, Game: "minecraft", Name: "Fictional", Version: "release", Dependencies: map[string]string{"minecraft": "1.21.4", "fabric-loader": "0.16.10"}, Files: []entry{{
+func fixture() packverify.Manifest {
+	return packverify.Manifest{Format: 1, Game: "minecraft", Name: "Fictional", Version: "release", Dependencies: map[string]string{"minecraft": "1.21.4", "fabric-loader": "0.16.10"}, Files: []packverify.Entry{{
 		Path: "mods/test.jar", Downloads: []string{"https://cdn.modrinth.com/data/aaaaaaaa/versions/bbbbbbbb/test.jar"},
-		Size: 300, Hashes: hashPair{strings.Repeat("1", 40), strings.Repeat("2", 128)},
+		Size: 300, Hashes: packverify.HashPair{SHA1: strings.Repeat("1", 40), SHA512: strings.Repeat("2", 128)},
 	}}}
 }
-func pack(t *testing.T, m manifest, names ...string) []byte {
+func pack(t *testing.T, m packverify.Manifest, names ...string) []byte {
 	var buf bytes.Buffer
 	z := zip.NewWriter(&buf)
 	w, err := z.Create("modrinth.index.json")
@@ -58,8 +59,8 @@ func fake(t *testing.T) (string, *http.Client, map[string][]byte) {
 		"id": "a1234567", "project_id": "ABCDefgh", "status": "listed", "game_versions": []string{"1.21.1", "1.21.4"}, "loaders": []string{"fabric"},
 		"files": []any{map[string]any{"url": location, "filename": "test.mrpack", "primary": true, "hashes": map[string]string{"sha512": digest}, "size": len(raw)}}})
 	requests := map[string][]byte{
-		api + "project/ABCDefgh": []byte("{\"id\":\"ABCDefgh\",\"status\":\"approved\",\"project_type\":\"modpack\",\"title\":\"Test\"}"),
-		api + "version/a1234567": version, location: raw,
+		packverify.API + "project/ABCDefgh": []byte("{\"id\":\"ABCDefgh\",\"status\":\"approved\",\"project_type\":\"modpack\",\"title\":\"Test\"}"),
+		packverify.API + "version/a1234567": version, location: raw,
 	}
 	client := &http.Client{Transport: mockTransport(func(r *http.Request) (*http.Response, error) {
 		b, ok := requests[r.URL.String()]
@@ -74,13 +75,13 @@ func fake(t *testing.T) (string, *http.Client, map[string][]byte) {
 func TestCodes(t *testing.T) {
 	code, _, _ := fake(t)
 	for _, v := range []string{"1.21.4", "1.21", "26.3", "26.1.2"} {
-		c, err := parse("Join my world!\n" + strings.Replace(code, "1.21.4", v, 1) + "\nSee you there.")
+		c, err := packverify.Parse("Join my world!\n" + strings.Replace(code, "1.21.4", v, 1) + "\nSee you there.")
 		if err != nil || c.Minecraft != v || c.Fabric != "0.16.10" {
 			t.Fatal(c, err)
 		}
 	}
 	for _, s := range []string{"", code + "a", code + " " + code, code[1:], code[:len(code)-1], strings.Replace(code, ".1.21.4.", ".latest.", 1)} {
-		if _, err := parse(s); err == nil {
+		if _, err := packverify.Parse(s); err == nil {
 			t.Fatal("accepted invalid code")
 		}
 	}
@@ -127,12 +128,12 @@ func TestWrongMetadataAndBytes(t *testing.T) {
 	for _, change := range []string{"status", "project", "primary", "size", "hash", "cdn", "archive"} {
 		t.Run(change, func(t *testing.T) {
 			code, client, reqs := fake(t)
-			c, _ := parse(code)
-			key := api + "version/a1234567"
+			c, _ := packverify.Parse(code)
+			key := packverify.API + "version/a1234567"
 			update := func(a, b string) { reqs[key] = bytes.ReplaceAll(reqs[key], []byte(a), []byte(b)) }
 			switch change {
 			case "status":
-				key = api + "project/ABCDefgh"
+				key = packverify.API + "project/ABCDefgh"
 				update("approved", "draft")
 			case "project":
 				update("ABCDefgh", "deadbeef")
@@ -147,7 +148,7 @@ func TestWrongMetadataAndBytes(t *testing.T) {
 			case "archive":
 				reqs["https://cdn.modrinth.com/data/ABCDefgh/versions/a1234567/test.mrpack"][1]++
 			}
-			if _, _, err := c.check(client); err == nil {
+			if _, _, err := c.Check(client); err == nil {
 				t.Fatal("accepted changed data")
 			}
 		})
@@ -155,9 +156,9 @@ func TestWrongMetadataAndBytes(t *testing.T) {
 }
 func TestUnsupportedFiles(t *testing.T) {
 	code, _, _ := fake(t)
-	c, _ := parse(code)
+	c, _ := packverify.Parse(code)
 	for _, name := range []string{"overrides/../hook", "client-overrides/config/secret.exe", "overrides/instance.cfg", "overrides/config/nul.txt", "overrides/config/hello.ps1", "overrides/config/scripts/hello.json", "modrinth.index.json", "overrides/config/.hidden.json"} {
-		if _, err := c.normalize(pack(t, fixture(), name)); err == nil {
+		if _, err := c.Normalize(pack(t, fixture(), name)); err == nil {
 			t.Fatal(name)
 		}
 	}
@@ -183,7 +184,7 @@ func TestUnsupportedFiles(t *testing.T) {
 		case "otherLoader":
 			m.Dependencies["forge"] = "1"
 		}
-		if _, err := c.normalize(pack(t, m)); err == nil {
+		if _, err := c.Normalize(pack(t, m)); err == nil {
 			t.Fatal(change)
 		}
 	}
@@ -211,14 +212,14 @@ func TestOnlyLocalBrowser(t *testing.T) {
 	}
 }
 
-func entries(t *testing.T, data []byte) (manifest, map[string][]byte) {
+func entries(t *testing.T, data []byte) (packverify.Manifest, map[string][]byte) {
 	t.Helper()
 	z, e := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if e != nil {
 		t.Fatal(e)
 	}
 	files := map[string][]byte{}
-	var m manifest
+	var m packverify.Manifest
 	for _, entry := range z.File {
 		if entry.FileInfo().IsDir() {
 			continue
@@ -243,7 +244,7 @@ func entries(t *testing.T, data []byte) (manifest, map[string][]byte) {
 	return m, files
 }
 func TestOmissionsRequireReview(t *testing.T) {
-	c := invitation{Project: "1KVo5zza", Release: "TB8JallB", Minecraft: "1.21.4", Fabric: "0.16.10"}
+	c := packverify.Invitation{Project: "1KVo5zza", Release: "TB8JallB", Minecraft: "1.21.4", Fabric: "0.16.10"}
 	m := fixture()
 	first := m.Files[0]
 	first.Path = "mods/server.jar"
@@ -252,28 +253,28 @@ func TestOmissionsRequireReview(t *testing.T) {
 	const script = "overrides/config/crash_assistant/scripts/log_analysis/blame-mods.jexl"
 	const resource = "overrides/resourcepacks/ModMenuHelper.zip"
 	raw := pack(t, m, script, resource, "overrides/config/settings.toml")
-	clean, err := c.normalize(raw)
+	clean, err := c.Normalize(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
-	index, configs := entries(t, clean.data)
-	if clean.serverOnly != 1 || len(index.Files) != 1 || index.Files[0].Path != "mods/test.jar" || len(configs) != 1 || string(configs["overrides/config/settings.toml"]) != "{}" {
+	index, configs := entries(t, clean.Data)
+	if clean.ServerOnly != 1 || len(index.Files) != 1 || index.Files[0].Path != "mods/test.jar" || len(configs) != 1 || string(configs["overrides/config/settings.toml"]) != "{}" {
 		t.Fatal("wrong client contents")
 	}
 	for _, name := range []string{"server only (1)", script, resource} {
-		if !strings.Contains(clean.omissions(), name) {
+		if !strings.Contains(clean.Omissions(), name) {
 			t.Fatal("missing notice", name)
 		}
 	}
-	if _, err = c.normalize(pack(t, m, script+".jexl")); err == nil {
+	if _, err = c.Normalize(pack(t, m, script+".jexl")); err == nil {
 		t.Fatal("unexpected script")
 	}
 	c.Release = "other123"
-	if _, err = c.normalize(raw); err == nil {
+	if _, err = c.Normalize(raw); err == nil {
 		t.Fatal("unreviewed version")
 	}
-	m.Files = []entry{first}
-	if _, err = c.normalize(pack(t, m)); err == nil {
+	m.Files = []packverify.Entry{first}
+	if _, err = c.Normalize(pack(t, m)); err == nil {
 		t.Fatal("server-only pack")
 	}
 }
@@ -294,13 +295,13 @@ func TestFabulouslyOptimized15(t *testing.T) {
 	raw := read("fo.mrpack")
 	meta := read("fo.json")
 	hash := sha512.Sum512(raw)
-	c := invitation{"1KVo5zza", "TB8JallB", "26.3", "0.20.1", hex.EncodeToString(hash[:])}
+	c := packverify.Invitation{Project: "1KVo5zza", Release: "TB8JallB", Minecraft: "26.3", Fabric: "0.20.1", Digest: hex.EncodeToString(hash[:])}
 	client := &http.Client{Transport: mockTransport(func(r *http.Request) (*http.Response, error) {
 		var data []byte
 		switch r.URL.String() {
-		case api + "project/1KVo5zza":
+		case packverify.API + "project/1KVo5zza":
 			data = []byte("{\"id\":\"1KVo5zza\",\"status\":\"approved\",\"project_type\":\"modpack\",\"title\":\"Fabulously Optimized\"}")
-		case api + "version/TB8JallB":
+		case packverify.API + "version/TB8JallB":
 			data = meta
 		case "https://cdn.modrinth.com/data/1KVo5zza/versions/TB8JallB/Fabulously.Optimized-v15.0.0.mrpack":
 			data = raw
@@ -309,14 +310,14 @@ func TestFabulouslyOptimized15(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, ContentLength: int64(len(data)), Body: io.NopCloser(bytes.NewReader(data))}, nil
 	})}
-	_, clean, err := c.check(client)
+	_, clean, err := c.Check(client)
 	if err != nil {
 		t.Fatal(err)
 	}
 	before, original := entries(t, raw)
-	after, copied := entries(t, clean.data)
-	for _, name := range clean.skipped {
-		if !c.skipExtra(name) || !strings.Contains(clean.omissions(), name) {
+	after, copied := entries(t, clean.Data)
+	for _, name := range clean.Skipped {
+		if !c.SkipExtra(name) || !strings.Contains(clean.Omissions(), name) {
 			t.Fatal("undisclosed omission")
 		}
 		delete(original, name)
@@ -324,8 +325,8 @@ func TestFabulouslyOptimized15(t *testing.T) {
 	if !reflect.DeepEqual(before.Files, after.Files) || !reflect.DeepEqual(before.Dependencies, after.Dependencies) || len(after.Files) != 50 {
 		t.Fatal("client files or dependency changes")
 	}
-	if len(clean.skipped) != 3 || len(copied) != 46 || !reflect.DeepEqual(original, copied) {
-		t.Fatal("wrong override files", len(clean.skipped), len(copied))
+	if len(clean.Skipped) != 3 || len(copied) != 46 || !reflect.DeepEqual(original, copied) {
+		t.Fatal("wrong override files", len(clean.Skipped), len(copied))
 	}
 	t.Log("50 client entries preserved, 46 text overrides byte-for-byte, 3 disclosed omissions")
 }

@@ -4,9 +4,9 @@ Host and join game servers with friends. Game Harbor is a standalone tool for ho
 
 ## Download Game Harbor
 
-Choose a game under the lighthouse or open an existing server under **My servers**. For Minecraft, choose **Game settings → Modpack** to select a pack and match its Minecraft version. **Manage mods** opens the mod tools. **World tools** holds Game Night, World Story and backups.
+Choose a game under the lighthouse or open a saved server. For Minecraft, use **Find a modpack** and search by name. Game Harbor sets the Minecraft version from the pack. Search covers all versions and loaders by default. Some results are available only as files for a separate launcher.
 
-### [Download Game Harbor for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.11/Game-Harbor-Lighthouse-Setup-x64.exe)
+### [Download Game Harbor for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.12/Game-Harbor-Lighthouse-Setup-x64.exe)
 
 Run **Game-Harbor-Lighthouse-Setup-x64.exe** on Windows 10 or 11. Choose your trusted home network and click **Install Game Harbor**. The installer opens the lighthouse dashboard and adds Game Harbor to Start. Setup installs Microsoft WebView2 if needed.
 
@@ -20,13 +20,21 @@ Minecraft Java 26.3 players joined in both directions through an internet relay 
 
 [Windows setup and supported packs](windows/README.md) · [Connection help](docs/windows-host.md)
 
-### [Download Game Harbor for Linux (.zip)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.11/Game-Harbor-Lighthouse-Preview-11-linux-x64.zip)
+### [Download Game Harbor for Linux (.zip)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.12/Game-Harbor-Lighthouse-Preview-12-linux-x64.zip)
 
-Extract the ZIP and run `Install Game Harbor.sh`. [Pack Helper for Linux](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.11/Game-Harbor-Pack-Helper-linux-amd64) is optional. Windows includes Pack Helper.
+Extract the ZIP and run `Install Game Harbor.sh`. [Pack Helper for Linux](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.12/Game-Harbor-Pack-Helper-linux-amd64) is optional. Windows includes Pack Helper.
 
-### [Game Harbor for Android · Companion Preview 1](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.11/Game-Harbor-Android-Preview-1.apk)
+### [Game Harbor for Android · Companion Preview 2](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.12/Game-Harbor-Android-Preview-2.apk)
 
 Use the Android companion for friends, chat, invitations and saved server addresses. Open the guest controls your host shared in your browser. Use the gaming PC for hosting, mod installation and accepting relay invitations. [Phone setup and limitations](android/README.md).
+
+## Join with a modpack
+
+For a supported Minecraft pack, open **Friends & chat → Invitations** on your gaming PC. Choose **Accept & check pack** to check the exact Modrinth release. Review the publisher’s pack, version, size and any skipped extras. Choose **Install & join** only if you trust it. The mods run with your permissions. Sign in to [Prism Launcher](https://prismlauncher.org/download/) first and leave Game Harbor open. A matching Game Harbor profile can be reused. Otherwise, the app creates a separate profile and checks each file. Your existing profiles remain intact.
+
+Both players need Preview 12 for automatic setup. It works with supported published Modrinth Fabric packs selected in the catalog and the Fabulously Optimized 15.0.0 preset. Custom packs, old saves that lack a release reference, local file imports, manually added mods and packs requiring unsupported files still need manual setup. You can use **Play in Prism** to choose an existing matching profile. A Minecraft version alone cannot guarantee that mods match.
+
+Older Fabric versions can generate files that Game Harbor cannot verify for reuse. In that case another installation may create a full second profile. Settings, screenshots and saves remain in the original.
 
 ## Linux host features
 

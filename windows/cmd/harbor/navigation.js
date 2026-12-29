@@ -33,6 +33,7 @@ function visit(page,title=""){
 function showMods(tab){
   const dialog=el("modCentre");
   const workshop=tab==="workshop";
+  el("packReady").hidden=true;
   el("modTitle").textContent=workshop?"Steam Workshop · Project Zomboid":"Minecraft mods & packs";
   dialog.querySelector(".modTabs").hidden=workshop;
   for(const button of dialog.querySelectorAll("[data-tab]")){
@@ -51,20 +52,44 @@ function showMods(tab){
   if(!dialog.open)dialog.showModal();
   dialog.scrollTop=0;
 }
-function finishPack(result) {
-  if(active || selectedWorld()){
-    if(library)library.packs[result.index]=result.pack;
-    return "Pack prepared. Choose New world to use it. Existing worlds keep their original packs.";
-  }
-  const {index,pack}=result;
+function finishPack({index,pack}) {
   library.packs[index]=pack;
-  populatePacks(library.packs);
-  el("pack").selectedIndex=index;
-  describePack();
-  el("modCentre").close();
-  el("pack").focus();
-  el("profileStatus").textContent=pack.Name+" selected for this new server.";
-  return "Pack selected.";
+  const saved=pack.Name+" is saved in Game settings → Modpack.";
+  if(active)return saved+" Stop the running server before creating another world.";
+  function use(){
+    if(active){report("Stop the running server before creating another world.");return}
+    if(selectedWorld()){
+      el("world").value="";
+      el("name").value="";
+      showWorld();
+    }
+    populatePacks(library.packs);
+    el("pack").selectedIndex=index;
+    describePack();
+    if(el("modCentre").open)el("modCentre").close();
+    el("packResult").hidden=false;
+    el("packResult").textContent="Saved to your library. "+(el("name").value.trim()?"Ready to create your server.":"Give your server a name to continue.");
+    if(!el("name").value.trim())el("name").focus();else el("submit").focus();
+  }
+  if(selectedWorld()){
+    const target=el("packReady");
+    target.replaceChildren();
+    const detail=document.createElement("p");
+    detail.textContent=saved+" Your current world stays unchanged.";
+    const next=document.createElement("button");
+    next.className="nightButton primary";
+    next.textContent="Create new world with this pack";
+    next.onclick=use;
+    target.append(detail,next);target.hidden=false;next.focus();
+    return saved;
+  }
+  use();
+  return saved;
+}
+function findPack(){
+  showMods("packs");
+  const query=el("modsPanel").querySelector("[name=query]");
+  if(query){query.focus();query.select()}
 }
 function setupNavigation(){
   el("myServers").onclick=el("backHome").onclick=()=>visit("serverHome");
@@ -77,7 +102,8 @@ function setupNavigation(){
       el("toolNav").querySelector("summary").focus();
     }
   });
-  el("manageMods").onclick=()=>showMods("packs");
+  el("manageMods").onclick=el("findPack").onclick=findPack;
+  el("differentPack").onclick=()=>{if(active)return;el("world").value="";el("name").value="";showWorld();findPack()};
   el("closeMods").onclick=()=>el("modCentre").close();
   for(const button of document.querySelectorAll("[data-tab]"))button.onclick=()=>showMods(button.dataset.tab);
   setInterval(()=>{if(home()&&!document.hidden)refreshSaved()},10000);

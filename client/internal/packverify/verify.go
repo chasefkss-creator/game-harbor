@@ -1,5 +1,5 @@
-// Verify the invitation against the publisher before giving a clean archive to Prism.
-package main
+// Package packverify shares the helper and desktop archive policy.
+package packverify
 
 import (
 	"archive/zip"
@@ -19,30 +19,36 @@ import (
 	"unicode/utf8"
 )
 
-const api = "https://api.modrinth.com/v2/"
-const maxPack = 256 << 20
+const API = "https://api.modrinth.com/v2/"
+const MaxPack = 256 << 20
+
+const gamePattern = `1\.20\.[56]|1\.21(?:\.[1-9][0-9]?)?|26\.[1-9][0-9]?(?:\.[1-9][0-9]?)?`
+const loaderPattern = `0\.[0-9]{1,3}\.[0-9]{1,3}`
 
 var (
-	codePattern = regexp.MustCompile(`(?:^|[^A-Za-z0-9_])GH1\.([A-Za-z0-9]{8})\.([A-Za-z0-9]{8})\.(1\.20\.[56]|1\.21(?:\.[1-9][0-9]?)?|26\.[1-9][0-9]?(?:\.[1-9][0-9]?)?)\.(0\.[0-9]{1,3}\.[0-9]{1,3})\.([0-9a-f]{128})(?:$|[^a-zA-Z0-9_])`)
+	Game        = regexp.MustCompile("^(?:" + gamePattern + ")$")
+	Loader      = regexp.MustCompile("^" + loaderPattern + "$")
+	id          = regexp.MustCompile("^[a-zA-Z0-9]{8}$")
+	codePattern = regexp.MustCompile(`(?:^|[^A-Za-z0-9_])GH1\.([A-Za-z0-9]{8})\.([A-Za-z0-9]{8})\.(` + gamePattern + `)\.(` + loaderPattern + `)\.([0-9a-f]{128})(?:$|[^a-zA-Z0-9_])`)
 	cdnPath     = regexp.MustCompile("^/data/[A-Za-z0-9]{8}/versions/(?:[A-Za-z0-9]{8}|[0-9]{1,10}(?:[.][0-9]{1,10}){1,6}(?:[+][0-9]{1,10}(?:[.][0-9]{1,10}){0,6})?)/[^/]+$")
 	safePart    = regexp.MustCompile("^[a-zA-Z0-9_+@() .\\[\\],!~&'§-]{1,160}$")
 	hash1       = regexp.MustCompile("^[0-9a-fA-F]{40}$")
-	hash512     = regexp.MustCompile("^[0-9a-fA-F]{128}$")
-	unsupported = errors.New("This release contains unsupported files or settings. Review its exact release on Modrinth before deciding whether to import manually.")
-	mismatch    = errors.New("The pack does not match the invite. Ask the host for a fresh code.")
+	Hash512     = regexp.MustCompile("^[0-9a-fA-F]{128}$")
+	Unsupported = errors.New("This release contains unsupported files or settings. Review its exact release on Modrinth before deciding whether to import manually.")
+	Mismatch    = errors.New("The pack does not match the invite. Ask the host for a fresh code.")
 	unavailable = errors.New("Could not check the pack with Modrinth. Check your connection and try again.")
 )
 
-type invitation struct{ Project, Release, Minecraft, Fabric, Digest string }
+type Invitation struct{ Project, Release, Minecraft, Fabric, Digest string }
 
-func parse(text string) (invitation, error) {
+func Parse(text string) (Invitation, error) {
 	m := codePattern.FindStringSubmatch(text)
 	if len(m) != 6 || strings.Count(text, "GH1.") != 1 || strings.Contains(text, "GH2.") {
-		return invitation{}, errors.New("Paste one complete Game Harbor code beginning with GH1.")
+		return Invitation{}, errors.New("Paste one complete Game Harbor code beginning with GH1.")
 	}
-	return invitation{m[1], m[2], m[3], m[4], m[5]}, nil
+	return Invitation{m[1], m[2], m[3], m[4], m[5]}, nil
 }
-func (c invitation) page() string {
+func (c Invitation) Page() string {
 	return "https://modrinth.com/modpack/" + c.Project + "/version/" + c.Release
 }
 func download(client *http.Client, endpoint string, max int64) ([]byte, error) {
@@ -65,7 +71,7 @@ func download(client *http.Client, endpoint string, max int64) ([]byte, error) {
 	}
 	return data, nil
 }
-func localName(name string) bool {
+func LocalName(name string) bool {
 	if len(name) > 220 || !filepath.IsLocal(name) {
 		return false
 	}
@@ -82,55 +88,75 @@ func localName(name string) bool {
 }
 func cdn(raw string) string {
 	u, e := url.Parse(raw)
-	if e != nil || strings.ContainsAny(raw, "#\\") || u.Scheme != "https" || u.Host != "cdn.modrinth.com" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || !cdnPath.MatchString(u.Path) || !localName(u.Path[1:]) {
+	if e != nil || strings.ContainsAny(raw, "#\\") || u.Scheme != "https" || u.Host != "cdn.modrinth.com" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || !cdnPath.MatchString(u.Path) || !LocalName(u.Path[1:]) {
 		return ""
 	}
 	return u.Path
 }
 
-type hashPair struct {
+type HashPair struct {
 	SHA1   string `json:"sha1"`
 	SHA512 string `json:"sha512"`
 }
-type entry struct {
+type Entry struct {
 	Path      string            `json:"path"`
 	Downloads []string          `json:"downloads"`
-	Hashes    hashPair          `json:"hashes"`
+	Hashes    HashPair          `json:"hashes"`
 	Size      int64             `json:"fileSize"`
 	Env       map[string]string `json:"env,omitempty"`
 }
-type manifest struct {
+type Manifest struct {
 	Format       int               `json:"formatVersion"`
 	Game         string            `json:"game"`
 	Name         string            `json:"name"`
 	Version      string            `json:"versionId"`
 	Dependencies map[string]string `json:"dependencies"`
-	Files        []entry           `json:"files"`
+	Files        []Entry           `json:"files"`
 }
 
-type prepared struct {
-	data       []byte
-	skipped    []string
-	serverOnly int
-	count      int
+type Prepared struct {
+	Data                    []byte
+	Skipped                 []string
+	ServerOnly              int
+	Files                   []Entry
+	Fabric, Version, Digest string
 }
 
-func (p *prepared) omissions() string {
+func (p *Prepared) Omissions() string {
 	var lines []string
-	if p.serverOnly > 0 {
-		lines = append(lines, fmt.Sprintf("Files for the server only (%d).", p.serverOnly))
+	if p.ServerOnly > 0 {
+		lines = append(lines, fmt.Sprintf("Files for the server only (%d).", p.ServerOnly))
 	}
-	if len(p.skipped) > 0 {
+	if len(p.Skipped) > 0 {
 		lines = append(lines, "These bundled extras are excluded. Crash reports or menu artwork may look different.")
-		for _, name := range p.skipped {
+		for _, name := range p.Skipped {
 			lines = append(lines, "• "+name)
 		}
 	}
 	return strings.Join(lines, "\n")
 }
 
-func (c invitation) check(client *http.Client) (string, *prepared, error) {
-	data, err := download(client, api+"project/"+c.Project, 2<<20)
+func (c Invitation) Check(client *http.Client) (string, *Prepared, error) {
+	if client == nil || !id.MatchString(c.Project) || !id.MatchString(c.Release) || !Game.MatchString(c.Minecraft) || !Loader.MatchString(c.Fabric) || !Hash512.MatchString(c.Digest) {
+		return "", nil, Mismatch
+	}
+	return c.verify(client)
+}
+
+// CheckPrefix is for compact desktop invites only. GH1 always pins all 64 bytes and the loader.
+func CheckPrefix(client *http.Client, project, release, game string, prefix []byte) (string, *Prepared, error) {
+	if client == nil || !id.MatchString(project) || !id.MatchString(release) || !Game.MatchString(game) || len(prefix) != 18 {
+		return "", nil, Mismatch
+	}
+	c := Invitation{Project: project, Release: release, Minecraft: game, Digest: hex.EncodeToString(prefix)}
+	return c.verify(client)
+}
+
+func (c Invitation) verify(client *http.Client) (string, *Prepared, error) {
+	// Pin both API and CDN hosts even if the caller normally follows redirects.
+	pinned := &http.Client{Transport: client.Transport, Timeout: client.Timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client = pinned
+	data, err := download(client, API+"project/"+c.Project, 2<<20)
 	if err != nil {
 		return "", nil, err
 	}
@@ -139,14 +165,15 @@ func (c invitation) check(client *http.Client) (string, *prepared, error) {
 		Type              string `json:"project_type"`
 	}
 	if json.Unmarshal(data, &p) != nil || p.ID != c.Project || p.Type != "modpack" || p.Status != "approved" || p.Title == "" || len(p.Title) > 512 {
-		return "", nil, mismatch
+		return "", nil, Mismatch
 	}
-	data, err = download(client, api+"version/"+c.Release, 4<<20)
+	data, err = download(client, API+"version/"+c.Release, 4<<20)
 	if err != nil {
 		return "", nil, err
 	}
 	var v struct {
 		ID, Status string
+		Version    string   `json:"version_number"`
 		Project    string   `json:"project_id"`
 		Minecraft  []string `json:"game_versions"`
 		Loaders    []string
@@ -154,11 +181,14 @@ func (c invitation) check(client *http.Client) (string, *prepared, error) {
 			URL, Filename string
 			Size          int64
 			Primary       bool
-			Hashes        hashPair
+			Hashes        HashPair
 		}
 	}
 	if json.Unmarshal(data, &v) != nil || v.ID != c.Release || v.Project != c.Project || v.Status != "listed" || !slices.Contains(v.Minecraft, c.Minecraft) || !slices.Contains(v.Loaders, "fabric") {
-		return "", nil, mismatch
+		return "", nil, Mismatch
+	}
+	if c.Fabric == "" && (strings.TrimSpace(v.Version) == "" || len(v.Version) > 512) {
+		return "", nil, Mismatch
 	}
 	var path string
 	var size int64
@@ -166,14 +196,15 @@ func (c invitation) check(client *http.Client) (string, *prepared, error) {
 		if !f.Primary {
 			continue
 		}
-		if path != "" || !strings.HasSuffix(f.Filename, ".mrpack") || cdn(f.URL) != "/data/"+c.Project+"/versions/"+c.Release+"/"+f.Filename || f.Size <= 0 || f.Size > maxPack || strings.ToLower(f.Hashes.SHA512) != c.Digest {
-			return "", nil, mismatch
+		if path != "" || !strings.HasSuffix(f.Filename, ".mrpack") || cdn(f.URL) != "/data/"+c.Project+"/versions/"+c.Release+"/"+f.Filename || f.Size <= 0 || f.Size > MaxPack || !Hash512.MatchString(f.Hashes.SHA512) || !strings.HasPrefix(strings.ToLower(f.Hashes.SHA512), c.Digest) {
+			return "", nil, Mismatch
 		}
+		c.Digest = strings.ToLower(f.Hashes.SHA512)
 		path = f.URL
 		size = f.Size
 	}
 	if path == "" {
-		return "", nil, mismatch
+		return "", nil, Mismatch
 	}
 	raw, err := download(client, path, size)
 	if err != nil {
@@ -181,10 +212,15 @@ func (c invitation) check(client *http.Client) (string, *prepared, error) {
 	}
 	sum := sha512.Sum512(raw)
 	if int64(len(raw)) != size || hex.EncodeToString(sum[:]) != c.Digest {
-		return "", nil, mismatch
+		return "", nil, Mismatch
 	}
-	clean, err := c.normalize(raw)
-	return p.Title, clean, err
+	clean, err := c.Normalize(raw)
+	if err != nil {
+		return "", nil, err
+	}
+	clean.Version = v.Version
+	clean.Digest = c.Digest
+	return p.Title, clean, nil
 }
 func option(name string) bool {
 	prefix, key, _ := strings.Cut(name, "/")
@@ -211,20 +247,20 @@ func option(name string) bool {
 	}
 	return false
 }
-func (c invitation) index(raw []byte, info *prepared, allowEmpty bool) ([]byte, error) {
-	var m manifest
-	if json.Unmarshal(raw, &m) != nil || m.Format != 1 || m.Game != "minecraft" || len(m.Dependencies) != 2 || m.Dependencies["minecraft"] != c.Minecraft || m.Dependencies["fabric-loader"] != c.Fabric {
-		return nil, mismatch
+func (c Invitation) Index(raw []byte, info *Prepared, allowEmpty bool) ([]byte, error) {
+	var m Manifest
+	if json.Unmarshal(raw, &m) != nil || m.Format != 1 || m.Game != "minecraft" || len(m.Dependencies) != 2 || m.Dependencies["minecraft"] != c.Minecraft || !Loader.MatchString(m.Dependencies["fabric-loader"]) || (c.Fabric != "" && m.Dependencies["fabric-loader"] != c.Fabric) {
+		return nil, Mismatch
 	}
 	if m.Files == nil || len(m.Files) > 1500 {
-		return nil, unsupported
+		return nil, Unsupported
 	}
 	// Normalize the display name as well. Only IDs from the invitation enter Prism.
 	m.Name = "Game Harbor " + c.Project
 	m.Version = c.Release
 	paths := map[string]bool{}
 	var total int64
-	needed := make([]entry, 0, len(m.Files))
+	needed := make([]Entry, 0, len(m.Files))
 	for _, f := range m.Files {
 		dest := strings.ToLower(f.Path)
 		// Preserve the publisher's disabled marker even if the manifest marks
@@ -234,45 +270,46 @@ func (c invitation) index(raw []byte, info *prepared, allowEmpty bool) ([]byte, 
 		if strings.HasPrefix(dest, "mods/") && strings.HasSuffix(dest, ".jar.disabled") {
 			target = strings.TrimSuffix(dest, ".disabled")
 		}
-		if paths[target] || !localName(f.Path) || strings.Count(f.Path, "/") != 1 || f.Size <= 0 || f.Size > maxPack || !hash1.MatchString(f.Hashes.SHA1) || !hash512.MatchString(f.Hashes.SHA512) || len(f.Downloads) != 1 {
-			return nil, unsupported
+		if paths[target] || !LocalName(f.Path) || strings.Count(f.Path, "/") != 1 || f.Size <= 0 || f.Size > MaxPack || !hash1.MatchString(f.Hashes.SHA1) || !Hash512.MatchString(f.Hashes.SHA512) || len(f.Downloads) != 1 {
+			return nil, Unsupported
 		}
 		paths[target] = true
 		total += f.Size
 		if total > 2<<30 {
-			return nil, unsupported
+			return nil, Unsupported
 		}
 		ext := ".jar"
 		if strings.HasPrefix(dest, "resourcepacks/") || strings.HasPrefix(dest, "shaderpacks/") {
 			ext = ".zip"
 		} else if !strings.HasPrefix(dest, "mods/") {
-			return nil, unsupported
+			return nil, Unsupported
 		}
 		if !strings.HasSuffix(target, ext) || !strings.HasSuffix(strings.ToLower(cdn(f.Downloads[0])), ext) {
-			return nil, unsupported
+			return nil, Unsupported
 		}
 		for side, rule := range f.Env {
 			if (side != "client" && side != "server") || (rule != "required" && rule != "optional" && rule != "unsupported") {
-				return nil, unsupported
+				return nil, Unsupported
 			}
 		}
 		if f.Env["client"] == "unsupported" {
-			info.serverOnly++
+			info.ServerOnly++
 			continue
 		}
 		needed = append(needed, f)
 	}
 	if len(needed) == 0 && !allowEmpty {
-		return nil, unsupported
+		return nil, Unsupported
 	}
 	m.Files = needed
-	info.count = len(needed)
+	info.Files = needed
+	info.Fabric = m.Dependencies["fabric-loader"]
 	return json.Marshal(m)
 }
 
 // Only the three extras reviewed for these two releases may be omitted. Other
 // unexpected entries still stop the import instead of silently changing a pack.
-func (c invitation) skipExtra(name string) bool {
+func (c Invitation) SkipExtra(name string) bool {
 	if c.Project != "1KVo5zza" || (c.Release != "TB8JallB" && c.Release != "WeBjFcra") {
 		return false
 	}
@@ -284,15 +321,15 @@ func (c invitation) skipExtra(name string) bool {
 	}
 	return false
 }
-func (c invitation) normalize(raw []byte) (*prepared, error) {
-	result := new(prepared)
+func (c Invitation) Normalize(raw []byte) (*Prepared, error) {
+	result := new(Prepared)
 	// Bound central directory records before archive/zip indexes the input.
 	if bytes.Count(raw, []byte("PK\x01\x02")) > 2000 {
-		return nil, unsupported
+		return nil, Unsupported
 	}
 	z, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil || len(z.File) > 2000 {
-		return nil, unsupported
+		return nil, Unsupported
 	}
 	var out bytes.Buffer
 	target := zip.NewWriter(&out)
@@ -302,8 +339,8 @@ func (c invitation) normalize(raw []byte) (*prepared, error) {
 	for _, f := range z.File {
 		name := strings.TrimSuffix(f.Name, "/")
 		key := strings.ToLower(name)
-		if !localName(name) || seen[key] || f.Flags&1 != 0 {
-			return nil, unsupported
+		if !LocalName(name) || seen[key] || f.Flags&1 != 0 {
+			return nil, Unsupported
 		}
 		seen[key] = true
 		if f.FileInfo().IsDir() {
@@ -315,30 +352,30 @@ func (c invitation) normalize(raw []byte) (*prepared, error) {
 			max = 8 << 20
 		}
 		if !f.Mode().IsRegular() || f.UncompressedSize64 > uint64(max) {
-			return nil, unsupported
+			return nil, Unsupported
 		}
 		total += int64(f.UncompressedSize64)
 		if total > 24<<20 {
-			return nil, unsupported
+			return nil, Unsupported
 		}
-		if c.skipExtra(name) {
-			result.skipped = append(result.skipped, name)
+		if c.SkipExtra(name) {
+			result.Skipped = append(result.Skipped, name)
 			continue
 		}
 		if !index && !option(key) {
-			return nil, unsupported
+			return nil, Unsupported
 		}
 		r, err := f.Open()
 		if err != nil {
-			return nil, unsupported
+			return nil, Unsupported
 		}
 		b, err := io.ReadAll(io.LimitReader(r, max+1))
 		r.Close()
 		if err != nil || uint64(len(b)) != f.UncompressedSize64 || !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0 {
-			return nil, unsupported
+			return nil, Unsupported
 		}
 		if index {
-			b, err = c.index(b, result, false)
+			b, err = c.Index(b, result, false)
 			if err != nil {
 				return nil, err
 			}
@@ -346,15 +383,15 @@ func (c invitation) normalize(raw []byte) (*prepared, error) {
 		}
 		writer, err := target.Create(name)
 		if err != nil {
-			return nil, unsupported
+			return nil, Unsupported
 		}
 		if _, err = writer.Write(b); err != nil {
-			return nil, unsupported
+			return nil, Unsupported
 		}
 	}
 	if !indexed || target.Close() != nil {
-		return nil, unsupported
+		return nil, Unsupported
 	}
-	result.data = out.Bytes()
+	result.Data = out.Bytes()
 	return result, nil
 }

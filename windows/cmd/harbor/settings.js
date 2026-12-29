@@ -30,7 +30,8 @@ function fillSettings(options){
   }
 }
 function profileChoices(){
-  el("serverProfile").replaceChildren(new Option("Use world settings",""),
+  el("presetPicker").hidden=!library.profiles.length;
+  el("serverProfile").replaceChildren(new Option(selectedWorld()?"Original settings for this world":"Default rules and performance",""),
     ...library.profiles.map(p=>new Option(p.Name,p.Name)));
   el("profileRemove").hidden=true;
   el("profileName").value="";
@@ -90,7 +91,7 @@ on("profileSave",async()=>{
   el("serverProfile").value=name;
   el("profileName").value=name;
   el("profileRemove").hidden=false;
-  el("profileStatus").textContent="Profile saved on this PC.";
+  el("profileStatus").textContent="Settings saved on this PC for future servers.";
 });
 on("profileRemove",async()=>{
   const name=el("serverProfile").value;

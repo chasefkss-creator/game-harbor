@@ -44,3 +44,31 @@ func TestDashboardNewPC(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestDownloadedPackAvailableAfterRestart(t *testing.T) {
+	home := t.TempDir()
+	p := minecraft.Presets()[1]
+	p.Name = "Downloaded from Modrinth"
+	for range 2 {
+		if e := minecraft.SaveDownloadedPack(home, p); e != nil {
+			t.Fatal(e)
+		}
+	}
+	for n := range 2 {
+		a := &app{home: home, host: minecraft.New(), packs: append([]minecraft.Pack{minecraft.Vanilla("")}, minecraft.Presets()...)}
+		result, e := a.handle(request{Action: "library"})
+		if e != nil {
+			t.Fatal(e)
+		}
+		packs := result.(map[string]any)["packs"].([]minecraft.Pack)
+		if len(packs) != 4 || packs[3].Name != p.Name {
+			t.Fatal("download not retained or duplicated")
+		}
+		if _, e := a.handle(request{Action: "create", Pack: 3, Version: "26.4.1", Name: []string{"First", "Second"}[n], Options: minecraft.Defaults()}); e != nil {
+			t.Fatal(e)
+		}
+		if worlds, _ := minecraft.Library(home); len(worlds) == 0 || worlds[0].Pack.Game != p.Game {
+			t.Fatal("pack should choose game")
+		}
+	}
+}

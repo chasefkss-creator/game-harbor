@@ -1,4 +1,4 @@
-"""Owner-only Fabric pack selection. Preparation and launching are separate decisions.
+"""Owner-only pack browsing and Fabric server preparation. Preparation and launching are separate decisions.
 
 The host route must authorize the local owner before calling handle(). A Modrinth
 version ID selects the download. Only a verified local revision can start a world.
@@ -8,25 +8,32 @@ import catalog
 import client_packs
 import runtimes
 
-_FIELDS = {"search": {"query"}, "versions": {"project"}, "prepare": {"project", "version"},
+_FIELDS = {"search": {"query"}, "versions": {"project"}, "download": {"project", "version"}, "prepare": {"project", "version"},
            "installed": set(), "prepare_installed": {"id"}, "status": {"job"}, "start": {"revision"}}
 
 
 def _catalog(body):
-    # Catalog tags are a browsing aid. The verified .mrpack index ultimately
-    # supplies the exact Minecraft and Fabric versions, even on multi-version hits.
-    data = catalog.handle(dict(body, loader="fabric"))
-    key = "results" if body["action"] == "search" else "versions"
-    found = []
-    for item in data[key]:
-        if (not isinstance(item["loaders"], list) or "fabric" not in item["loaders"]
-                or not isinstance(item["minecraft"], list)
-                or item.get("environment") == "singleplayer_only"):
-            continue
-        versions = [v for v in item["minecraft"] if isinstance(v, str) and runtimes.MC.fullmatch(v)]
-        if versions:
-            found.append(dict(item, minecraft=versions, loaders=["fabric"]))
-    return {key: found}
+    data = catalog.handle(body)
+    if body["action"] == "search":
+        if not data["results"] and (body.get("loader") or body.get("minecraft")):
+            data = catalog.handle(dict(action="search", query=body["query"]))
+            data["broadened"] = True
+        return data
+
+    # Metadata is only a hint. Preparation still checks the actual archive.
+    for release in data["versions"]:
+        if not isinstance(release["loaders"], list) or not isinstance(release["minecraft"], list):
+            raise ValueError("Modrinth returned incomplete release information.")
+        if release["environment"] == "singleplayer_only":
+            reason = "This release is for single-player games only."
+        elif "fabric" not in release["loaders"]:
+            reason = "Game Harbor can only prepare Fabric packs for hosting."
+        elif not any(isinstance(v, str) and runtimes.MC.fullmatch(v) for v in release["minecraft"]):
+            reason = "Game Harbor cannot host this Minecraft version."
+        else:
+            reason = ""
+        release["hostingIssue"] = reason
+    return data
 
 
 def _source(h, row):
@@ -67,10 +74,15 @@ def handle(h, body):
         return result
 
     action = body.get("action") if isinstance(body, dict) else None
-    if not isinstance(action, str) or action not in _FIELDS or set(body) != _FIELDS[action] | {"action"}:
+    fields = set(body) if isinstance(body, dict) else set()
+    if action == "search":
+        fields -= {"loader", "minecraft"}
+    if not isinstance(action, str) or action not in _FIELDS or fields != _FIELDS[action] | {"action"}:
         raise ValueError("Choose a modpack action and try again.")
     if action in ("search", "versions"):
         return _catalog(body)
+    if action == "download":
+        return catalog.handle(dict(body, action="save"))
     if action == "installed":
         return dict(instances=client_packs.installed())
     if action == "prepare_installed":

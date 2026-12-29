@@ -24,6 +24,7 @@ type World struct {
 	Options  *Options
 }
 type Pack struct {
+	SyncCode           string `json:",omitempty"`
 	Name, Game, Loader string
 	Mods               []Mod
 	ServerDefaults     bool `json:",omitempty"`

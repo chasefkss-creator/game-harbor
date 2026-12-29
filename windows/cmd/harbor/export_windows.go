@@ -1182,7 +1182,7 @@ func publishedExport(ctx context.Context, p *exportProfile) (any, error) {
 		if f.Size > maxModpack {
 			return nil, errors.New("This published pack is larger than 64 MB. Save the pack for friends instead.")
 		}
-		file = packDownload{f.URL, hash, f.Size}
+		file = packDownload{URL: f.URL, SHA512: hash, Size: f.Size}
 	}
 	if file.URL == "" {
 		return nil, invalid

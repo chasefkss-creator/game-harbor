@@ -72,7 +72,7 @@ def minecraft_rooms(harbor):
     players = [str(entry["name"]) for entry in json.loads(allowed.read_text())] if restricted else []
     pack = item.get("pack_title") or item["loader"]
     return [dict(Game="Minecraft", Session=row["id"], Version=item["version"], Address=item["address"],
-                 Pack=pack.encode()[:120].decode(errors="ignore"), Restricted=restricted, Players=players)]
+                 SyncCode=item.get("syncCode", ""), Pack=pack.encode()[:120].decode(errors="ignore"), Restricted=restricted, Players=players)]
 
 
 class Community:

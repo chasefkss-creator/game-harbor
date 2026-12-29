@@ -850,7 +850,7 @@ Game Harbor</div>
 </div>
 <label class="field" id="javaVersionField" hidden><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 10h16M10 10v10"/></svg>Version<span class="pick"><select id="javaVersion" aria-label="Minecraft Java version"></select><svg><use href="#drop"/></svg></span></label>
     <nav class="editionLinks" id="editionLinks" aria-label="Minecraft options" hidden>
-      <a href="/packs">Browse packs</a>
+      <a href="/packs">Find a modpack</a>
       <a href="/workshop">Manage mods</a>
       <button class="nightLink" type="button" id="pickVanilla" aria-haspopup="dialog">Java versions</button>
       <a href="/bedrock">Bedrock invites</a>
@@ -1069,9 +1069,9 @@ function packChoices() {
   const picker = $('modpack');
   const profiles = packProfiles.map(p => {
     const duplicate = packProfiles.some(other => other !== p && other.title === p.title);
-    return new Option(p.title + (duplicate ? ' · ' + p.version + ' · ' + p.revision.slice(0,7) : ''), p.revision);
+    return new Option(p.title + ' · ' + p.version + (duplicate ? ' · ' + p.revision.slice(0,7) : ''), p.revision);
   });
-  picker.replaceChildren(new Option('Vanilla',''), ...profiles, new Option('Browse more packs…','browse'),
+  picker.replaceChildren(new Option('Vanilla',''), ...profiles, new Option('Find a modpack…','browse'),
     new Option('Manage my mods…','mods'));
   picker.value = packRevision;
 }
@@ -1093,7 +1093,7 @@ function updatePackVersion() {
   field.value = version;
   const missing = packRevision && !pack ? 'This pack is no longer prepared. Choose another pack.' :
     !field.value ? 'Select an available Minecraft version.' : '';
-  const details = pack ? (pack.message || (pack.clientOnly ? 'Client pack only. Your server will use matching vanilla Minecraft.' : pack.loader)) :
+  const details = pack ? 'Minecraft ' + pack.version + ' selected automatically. ' + (pack.message || (pack.clientOnly ? 'Client pack only. Your server will use matching vanilla Minecraft.' : pack.loader)) :
     copy ? 'A saved world keeps its original Minecraft version.' : versionError;
   const launches = !missing && (pack || (!copy && javaRelease && javaRelease !== minecraftDefault()));
   info.textContent = [missing, packError, details].filter(Boolean).join(' ');

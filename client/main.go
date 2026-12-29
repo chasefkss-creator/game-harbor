@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"gameharbor.local/pack-helper/internal/packverify"
 	"io"
 	"net"
 	"net/http"
@@ -121,28 +122,28 @@ func (s *session) dispatch(command, code, approval string, reader io.Reader) res
 		return s.fromCurseForge(code, approval)
 	case "check":
 		s.reset()
-		c, err := parse(code)
+		c, err := packverify.Parse(code)
 		if err != nil {
 			return result{"error": err.Error()}
 		}
 		if s.launcher == "" {
-			return result{"error": "Install Prism Launcher in its standard location and reopen this helper, or review the release manually.", "url": c.page()}
+			return result{"error": "Install Prism Launcher in its standard location and reopen this helper, or review the release manually.", "url": c.Page()}
 		}
-		title, data, err := c.check(s.client)
+		title, data, err := c.Check(s.client)
 		if err != nil {
 			response := result{"error": err.Error()}
-			if err == unsupported {
-				response["url"] = c.page()
+			if err == packverify.Unsupported {
+				response["url"] = c.Page()
 			}
 			return response
 		}
-		s.pack = data.data
+		s.pack = data.Data
 		s.approval = ticket()
 		return result{
-			"omissions": data.omissions(),
-			"summary":   fmt.Sprintf("Prism will see %d client files in this pack.", data.count),
+			"omissions": data.Omissions(),
+			"summary":   fmt.Sprintf("Prism will see %d client files in this pack.", len(data.Files)),
 			"title":     title, "minecraft": c.Minecraft, "fabric": c.Fabric,
-			"release": c.Release, "url": c.page(), "approval": s.approval,
+			"release": c.Release, "url": c.Page(), "approval": s.approval,
 		}
 	case "import":
 		if approval == "" || approval != s.approval || (len(s.pack) == 0 && s.custom == nil) {
@@ -206,7 +207,7 @@ func (s *session) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if (r.URL.Path == "/custom" || r.URL.Path == "/extra") && r.Header.Get("Content-Type") == "application/octet-stream" {
 		w.Header().Set("Content-Type", "application/json")
-		result := s.dispatch(r.URL.Path[1:], r.Header.Get("X-Pack-Code"), r.Header.Get("X-File-Check"), http.MaxBytesReader(w, r.Body, maxPack))
+		result := s.dispatch(r.URL.Path[1:], r.Header.Get("X-Pack-Code"), r.Header.Get("X-File-Check"), http.MaxBytesReader(w, r.Body, packverify.MaxPack))
 		json.NewEncoder(w).Encode(result)
 		return
 	}

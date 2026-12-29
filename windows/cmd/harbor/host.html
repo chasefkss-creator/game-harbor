@@ -80,6 +80,15 @@ main details[open]>summary,dialog details[open]>summary{color:#f9f7ff}
 #notice:not(:empty){margin-bottom:15px;border-radius:12px;padding:12px 16px;background:#412839;color:#ffd0bd;white-space:pre-wrap}
 .config{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start}
 .config h2{margin-bottom:18px}
+#findPack{width:100%;text-align:center}
+#newPack p,#packResult,#chosenVersion{margin:8px 0 14px}
+#packResult,#chosenVersion,#savedPackTitle{color:#b8f5df;overflow-wrap:anywhere}
+#packResult:empty{display:none}
+#savedPackTitle{font-size:17px;font-weight:650;margin-bottom:18px}
+#lockedPack .link{display:block;margin-top:6px;text-align:left}
+#profileTools{margin:15px 0}
+#profileTools label{margin-top:12px}
+#packField select{max-width:100%}
 .config p,.gameTools p{font-size:14px}
 .config .inlineActions{justify-content:space-between;margin:-6px 0 14px}
 .settingGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
@@ -292,6 +301,45 @@ Game Harbor</div>
 <section class="workArea" id="trialsPanel" hidden></section>
 <section id="editor" hidden>
 <section class="config" id="minecraft">
+<div><h2>Game settings</h2>
+ <div id="newPack">
+  <button class="nightButton primary" id="findPack">Find a modpack</button>
+  <p id="packHint">Search by name. Game Harbor sets the Minecraft version automatically.</p>
+ </div>
+ <label id="packField">Modpack<select id="pack"></select></label>
+ <p id="savedPackTitle" hidden></p>
+ <p id="packResult" role="status" hidden></p>
+ <div class="row inlineActions"><button class="link" id="manageMods"><svg class="pack" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7ZM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5"/></svg>Manage mods</button><button class="link" id="import">Import .mrpack</button></div>
+ <label id="versionField">Minecraft Java version<select id="version"></select></label>
+ <p id="chosenVersion" hidden></p>
+ <p id="requirements"></p>
+ <p id="lockedPack" hidden>This world keeps its original pack. <button class="link" id="differentPack">Create a new world with another pack</button></p>
+ <details><summary>World rules &amp; performance</summary> <div id="options">
+  <div class="settingGrid">
+   <label>World type<select id="Mode"><option value="survival">Survival</option><option value="creative">Creative</option><option value="flat">Creative flat</option></select></label>
+   <label>Difficulty<select id="Difficulty"><option value="peaceful">Peaceful</option><option value="easy">Easy</option><option value="normal">Normal</option><option value="hard">Hard</option></select></label>
+   <label>Player limit<select id="Players"></select></label>
+   <label>Duration<select id="Hours"></select></label>
+  </div>
+  <label>World seed<input id="Seed" maxlength="64" placeholder="Random"></label>
+  <p id="generatedHelp" hidden>World type and seed are set when the world is first generated.</p>
+  <div class="row"><label><input type="checkbox" id="PVP"> Player vs. player</label><label><input type="checkbox" id="Monsters"> Monsters</label></div>
+  <details><summary>Performance</summary>
+   <label>Memory budget<select id="RAM"></select></label>
+   <p>Game Harbor leaves 1 GB of this budget for Java overhead.</p>
+   <div class="settingGrid"><label>View distance<select id="View"></select></label><label>Simulation distance<select id="Simulation"></select></label></div>
+  </details>
+  <details id="profileTools"><summary>Saved settings (optional)</summary>
+  <p>Save your pack, Minecraft version, rules and performance settings to reuse on another server. Your world and player list stay separate.</p>
+  <label id="presetPicker">Apply saved settings<select id="serverProfile"></select></label>
+  <label>Save these settings as<input id="profileName" placeholder="For example, Weekend survival" maxlength="60"></label>
+  <div class="row"><button class="nightButton" id="profileSave">Save these settings</button><button id="profileRemove" class="link" hidden>Remove preset</button></div>
+ </details>
+ <div class="row"><button class="link" id="resetSettings">Reset to defaults</button></div>
+ </div>
+</details>
+ <p id="profileStatus" role="status"></p>
+</div>
 <div><h2>Your world</h2>
  <label>World<select id="world"></select></label>
  <label id="nameRow">Server name<input id="name" maxlength="60" placeholder="My home server"></label>
@@ -309,35 +357,7 @@ Game Harbor</div>
  </div>
  <details id="worldActions"><summary>Copy this world</summary><div class="row"><input id="copyName" maxlength="60" placeholder="Name for the copy" aria-label="Name for the copy"><button class="nightButton" id="copyWorld">Copy world</button></div></details>
 </div>
-<div><h2>Game settings</h2>
- <label>Modpack<select id="pack"></select></label>
- <div class="row inlineActions"><button class="link" id="manageMods"><svg class="pack" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7ZM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5"/></svg>Manage mods</button><button class="link" id="import">Import .mrpack</button></div>
- <label>Minecraft Java<select id="version"></select></label>
- <p id="requirements"></p>
- <p id="lockedPack" hidden>Saved worlds keep their original pack. Select New world to use another pack.</p>
- <details id="profileTools"><summary>Server profiles</summary> <label>Server profile<select id="serverProfile"></select></label>
- <div class="row profileEdit"><input id="profileName" placeholder="Profile name" aria-label="Profile name" maxlength="60"><button class="nightButton" id="profileSave">Save profile</button><button id="profileRemove" class="link" hidden>Remove</button></div>
-</details>
- <details><summary>World rules &amp; performance</summary> <div id="options">
-  <div class="settingGrid">
-   <label>World type<select id="Mode"><option value="survival">Survival</option><option value="creative">Creative</option><option value="flat">Creative flat</option></select></label>
-   <label>Difficulty<select id="Difficulty"><option value="peaceful">Peaceful</option><option value="easy">Easy</option><option value="normal">Normal</option><option value="hard">Hard</option></select></label>
-   <label>Player limit<select id="Players"></select></label>
-   <label>Duration<select id="Hours"></select></label>
-  </div>
-  <label>World seed<input id="Seed" maxlength="64" placeholder="Random"></label>
-  <p id="generatedHelp" hidden>World type and seed are set when the world is first generated.</p>
-  <div class="row"><label><input type="checkbox" id="PVP"> Player vs. player</label><label><input type="checkbox" id="Monsters"> Monsters</label></div>
-  <details><summary>Performance</summary>
-   <label>Memory budget<select id="RAM"></select></label>
-   <p>Game Harbor leaves 1 GB of this budget for Java overhead.</p>
-   <div class="settingGrid"><label>View distance<select id="View"></select></label><label>Simulation distance<select id="Simulation"></select></label></div>
-  </details>
-  <div class="row"><button class="link" id="resetSettings">Reset to defaults</button></div>
- </div>
-</details>
- <p id="profileStatus" role="status"></p>
-</div></section>
+</section>
 <div id="mcFoot" class="row"><button class="link" id="java">Get Java</button><button class="nightButton" id="saveSettings">Save settings</button><button class="nightButton primary" id="submit">Create server</button></div>
 <section class="panel gameTools" id="valheimPanel" hidden></section>
 <section class="panel gameTools" id="zomboidPanel" hidden></section>
@@ -355,6 +375,6 @@ Game Harbor</div>
 <nav class="modTabs" aria-label="Mod options">
 <button data-tab="packs">Find packs</button><button data-tab="sources">Add mods</button><button data-tab="prism">My profiles</button><button data-tab="inspect">Review mods</button><button data-tab="export">Prepare &amp; share</button><button data-tab="helper">Use a code</button>
 </nav>
-<div id="modsPanel"></div><div id="prismTools"></div><div id="sourcesPanel"></div><div id="exportPanel"></div>
+<div id="packReady" role="status" hidden></div><div id="modsPanel"></div><div id="prismTools"></div><div id="sourcesPanel"></div><div id="exportPanel"></div>
 <div id="helperPanel"><h3>Use a friend’s pack</h3><p id="helperMsg" role="status">Have a GH1 or GH2 code? Open Pack Helper to review the pack and install a copy.</p><button class="nightButton primary" id="openPackHelper">Open Pack Helper</button></div>
 </dialog>

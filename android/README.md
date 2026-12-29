@@ -1,11 +1,11 @@
-# Game Harbor for Android · Companion Preview 1
+# Game Harbor for Android · Companion Preview 2
 
 Link an existing account from **Friends & chat → Profile → Link a device** on a signed-in PC. Enter the one-use device code on the phone. Alternatively, get a community code from your host and create a new account. Keep your recovery code private.
 
 - Share a private Game Harbor home invitation with the app or paste it under **Open invitation**. Only open links from people you trust, while connected to their home network. Guest access opens in the system browser. It follows the host's approval, sharing and game settings.
 - Use **Servers** to save, edit, copy or share a direct address, game version and modpack name. Saved addresses and the recent PC list are local to this phone. Clearing the recent list leaves browser sessions signed in.
 - Use **Friends & chat** to manage your profile and devices, find friends, create groups and chat. The community host can read messages. The app checks for new activity while open.
-- Use **Invites** to see incoming game invitations. Accept a direct invite to copy the address, or accept a relayed invite on the PC that will actually play. A relay connection is local to the device that accepted it.
+- Use **Invites** to see incoming invitations. Open an invitation for a relay or a matching modpack on the PC where you play. The phone leaves it available for the PC to accept.
 
 This is a phone companion. The Windows or Linux computer hosts the game, prepares modpacks, runs Java or Steam, and manages backups and administrator controls. Phones can use the guest controls that a host has shared. Guest pairing and community login are separate. The phone does not mirror the private host dashboard.
 

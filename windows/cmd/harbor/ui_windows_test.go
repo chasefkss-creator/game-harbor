@@ -59,7 +59,7 @@ func TestSocialUI(t *testing.T) {
 	}); e != nil {
 		t.Fatal(e)
 	}
-	timeout := time.AfterFunc(50*time.Second, func() {
+	timeout := time.AfterFunc(90*time.Second, func() {
 		select {
 		case done <- "timeout":
 		default:
@@ -71,7 +71,20 @@ func TestSocialUI(t *testing.T) {
 	var modrinthCheck string
 	if os.Getenv("GH_MODRINTH_UI_TEST") == "1" {
 		modrinthCheck = ` const search=el("modsPanel").querySelector("form[data-form=search]");
- await wait(()=>search.elements.game.options.length);
+ await wait(()=>search.elements.game.options.length>1);
+ if(search.elements.game.value!=="")throw Error("Expected all Minecraft versions");
+ search.elements.game.value="26.3";
+ search.elements.query.value="dreamcraft";
+ search.requestSubmit();
+ const packResults=()=>[...el("modsPanel").querySelectorAll("[data-list=packs]>.panel")];
+ const dream=()=>packResults().find(c=>c.textContent.includes("DreamcraftRPG"));
+ await wait(()=>dream());
+ if(!el("modsPanel").querySelector("[data-pack-notice]").textContent.includes("26.3"))throw Error("Missing version fallback");
+ dream().querySelector("button").click();
+ await wait(()=>dream().querySelector('option[value="oGMvaNza"]'));
+ const dreamButtons=[...dream().querySelectorAll("button")].filter(b=>!b.hidden).map(b=>b.textContent);
+ if(!dreamButtons.includes("Save pack file")||dreamButtons.includes("Use this pack")||!dream().textContent.includes("1.20.1")||!dream().textContent.toLowerCase().includes("forge"))throw Error("Dreamcraft download or compatibility");
+ if(!el("modsPanel").textContent.includes("Browse CurseForge"))throw Error("Missing CurseForge option");
  search.elements.game.value="26.4.1";
  search.elements.query.value="ultimate vanilla+";
  search.requestSubmit();
@@ -80,13 +93,22 @@ func TestSocialUI(t *testing.T) {
  card().querySelector("button").click();
  await wait(()=>card().querySelector('option[value="6aL9CY00"]'));
  card().querySelector('select').value="6aL9CY00";
- card().querySelector("select+button").click();
+ card().querySelector("select").dispatchEvent(new Event("change"));
+ const use=card().querySelector("select+button");
+ if(use.hidden||use.textContent!=="Use this pack"||!card().querySelector("select").selectedOptions[0].textContent.includes("Minecraft 26.4.1"))throw Error("Missing server selection");
+ use.click();
  await wait(()=>!el("modCentre").open||el("modsPanel").querySelector("[role=alert]").textContent);
  const picked=library.packs[el("pack").selectedIndex];
- if(el("modCentre").open||picked.Mods?.length!==75||el("version").value!=="26.4.1"||el("name").value!=="Test server")throw Error("Ultimate Vanilla+ "+el("modsPanel").querySelector("[role=alert]").textContent);
+ if(el("modCentre").open||!picked.SyncCode?.startsWith("GH1.kUSmramu.6aL9CY00.26.4.1.0.20.1.")||picked.Mods?.length!==75||el("version").value!=="26.4.1"||el("name").value!=="Test server")throw Error("Ultimate Vanilla+ "+el("modsPanel").querySelector("[role=alert]").textContent);
  el("submit").click();
  await wait(()=>selectedWorld()?.Pack?.Game==="26.4.1");
- if(selectedWorld().Pack.Mods.length!==75||!selectedWorld().Pack.ServerDefaults)throw Error("Pack did not persist");`
+ if(selectedWorld().Pack.Mods.length!==75||!selectedWorld().Pack.ServerDefaults)throw Error("Pack did not persist");
+ if(visible("pack")||!visible("savedPackTitle"))throw Error("Unclear saved pack");
+ el("manageMods").click();
+ finishPack({pack:library.packs[fo],index:fo});
+ if(!visible("packReady")||!selectedWorld())throw Error("Existing world changed silently");
+ el("packReady").querySelector("button").click();
+ if(selectedWorld()||el("pack").selectedIndex!==fo||el("version").value!=="26.3"||!visible("chosenVersion")||visible("version")||!visible("packResult"))throw Error("Start new world from the saved pack");`
 	}
 	v.SetHtml(html + "<script>window.onerror=m=>qaResult(String(m));</script><script>" + artwork + "\n" + script + "\n" + settingsJS + "\n" + valheimJS + "\n" + dedicatedJS + "\n" + friendsJS + "\n" + social.Script + extras + `
 initializeDashboard();
@@ -116,8 +138,11 @@ initializeDashboard();
    if(!el("modCentre").open||!visible(id)||el("pack").selectedIndex!==fo)throw Error("Modpack menu "+action);
    el("closeMods").click();
  }
- el("manageMods").click();
+ el("findPack").click();
  if(!el("modCentre").open||!visible("modsPanel")||el("name").value!=="Test server")throw Error("Lost server settings");
+ el("closeMods").click();
+ el("manageMods").click();
+ if(!el("modCentre").open)throw Error("Manage mods did not open");
  ` + modrinthCheck + `
  el("closeMods").click();
  el("backHome").click();

@@ -30,7 +30,7 @@ func Vanilla(v string) Pack { return Pack{Name: "Vanilla", Game: v} }
 // counterpart is the matching vanilla version. The second preset runs Fabric.
 func Presets() []Pack {
 	return []Pack{
-		{Name: "Fabulously Optimized 15.0.0 (client)", Game: "26.3"},
+		{Name: "Fabulously Optimized 15.0.0 (client)", Game: "26.3", SyncCode: optimizedCode},
 		{Name: "Fabric performance", Game: "26.3", Loader: "0.20.1", Mods: []Mod{
 			{"https://cdn.modrinth.com/data/gvQqBUqZ/versions/W9og9eYF/lithium-fabric-0.26.6%2Bmc26.3.jar", "4c607a6088867b424d3b1ada329dc073090c617f85ca4eb8311bf415e57a499d4c0b02d6fbe3a54cadbe57b36cca6e16871371982dc4316bf37075fa95558403", 924614},
 			{"https://cdn.modrinth.com/data/uXXizFIs/versions/d5ddUdiB/ferritecore-9.0.0-fabric.jar", "d81fa97e11784c19d42f89c2f433831d007603dd7193cee45fa177e4a6a9c52b384b198586e04a0f7f63cd996fed713322578bde9a8db57e1188854ae5cbe584", 72677},

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -68,7 +69,7 @@ func TestCompanion(t *testing.T) {
 		t.Fatal("registration")
 	}
 	file := filepath.Join(home, "community-login.json")
-	if fi, e := os.Stat(file); e != nil || fi.Mode().Perm() != 0600 {
+	if fi, e := os.Stat(file); e != nil || !fi.Mode().IsRegular() || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0600) {
 		t.Fatal("private credentials mode")
 	}
 	run(input{Op: "profile", Minecraft: "PhoneUser", Avatar: "🌊", Visible: true})

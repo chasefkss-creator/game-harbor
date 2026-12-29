@@ -28,13 +28,15 @@ import (
 )
 
 const (
-	maxModpack    = 64 << 20 // Same limit as minecraft.Import.
-	maxPrismJar   = 256 << 20
-	maxPrismMods  = 1000
-	workshopItems = 100
+	maxModpack       = 64 << 20  // Same limit as minecraft.Import.
+	maxManualModpack = 256 << 20 // Save only. Never extract or launch downloaded archives.
+	maxPrismJar      = 256 << 20
+	maxPrismMods     = 1000
+	workshopItems    = 100
 )
 
 var (
+	modDownloads  = downloadsFolder
 	modrinthID    = regexp.MustCompile(`^[A-Za-z0-9]{8}$`)
 	modrinthHash  = regexp.MustCompile(`^[a-f0-9]{128}$`)
 	workshopTag   = regexp.MustCompile(`(?i)\[/?(?:b|i|u|h[1-6]|code|list|quote|spoiler|table|tr|td|th)(?:=[^\]\r\n]*)?\]`)
@@ -109,6 +111,11 @@ func (a *app) pollModJob(id string) (any, error) {
 	}
 	// a.packs is only changed here, on the same thread as other pack actions.
 	if pack, ok := job.value.(minecraft.Pack); ok {
+		if a.home != "" {
+			if err := minecraft.SaveDownloadedPack(a.home, pack); err != nil {
+				return nil, err
+			}
+		}
 		return map[string]any{"pack": pack, "index": a.packIndex(pack)}, nil
 	}
 	return job.value, nil
@@ -126,17 +133,19 @@ func (a *app) mods(operation, payload string) (any, error) {
 		switch {
 		case q.Kind == "modpack" && modrinthID.MatchString(q.ID):
 			return nil, a.open("https://modrinth.com/modpack/" + q.ID)
+		case q.Kind == "curseforge" && validPackQuery(q.Query):
+			return nil, a.open(cursePackSearch(q.Query))
 		case q.Kind == "workshop" && workshopID.MatchString(q.ID):
 			return nil, a.open("https://steamcommunity.com/sharedfiles/filedetails/?id=" + q.ID)
 		}
 		return nil, errors.New("Choose an item from the list.")
-	case "search", "versions", "import":
-		if _, ok := minecraft.FindRelease(q.Game); !ok {
+	case "search", "versions", "import", "download":
+		if _, ok := minecraft.FindRelease(q.Game); !ok && q.Game != "" {
 			return nil, errors.New("Choose a supported Minecraft version.")
 		}
 		if operation == "search" {
 			query := strings.TrimSpace(q.Query)
-			if len(query) > 120 || strings.ContainsFunc(query, func(r rune) bool { return !unicode.IsPrint(r) }) {
+			if !validPackQuery(query) {
 				return nil, errors.New("Search with up to 120 characters.")
 			}
 			return startModJob(20*time.Second, func(ctx context.Context) (any, error) { return searchModpacks(ctx, query, q.Game) })
@@ -151,6 +160,9 @@ func (a *app) mods(operation, payload string) (any, error) {
 			return nil, errors.New("Choose a modpack version.")
 		}
 		return startModJob(5*time.Minute, func(ctx context.Context) (any, error) {
+			if operation == "download" {
+				return saveManualPack(ctx, q.Project, q.Version)
+			}
 			return downloadModpack(ctx, q.Project, q.Version, q.Game)
 		})
 	case "prism":
@@ -230,7 +242,19 @@ func modText(s string, limit int) string {
 	return string(runes[:min(len(runes), limit)])
 }
 
+func validPackQuery(query string) bool {
+	return len([]rune(query)) <= 120 && !strings.ContainsFunc(query, func(r rune) bool { return !unicode.IsPrint(r) })
+}
+
+func cursePackSearch(query string) string {
+	params := url.Values{"class": {"modpacks"}, "search": {strings.TrimSpace(query)}}
+	return "https://www.curseforge.com/minecraft/search?" + params.Encode()
+}
+
 type modpackHit struct {
+	ClientOnly  bool   `json:"clientOnly"`
+	Games       string `json:"games"`
+	Loaders     string `json:"loaders"`
 	Project     string `json:"project"`
 	Title       string `json:"title"`
 	Author      string `json:"author"`
@@ -239,7 +263,11 @@ type modpackHit struct {
 }
 
 func searchModpacks(ctx context.Context, query, game string) (any, error) {
-	facets, _ := json.Marshal([][]string{{"project_type:modpack"}, {"categories:fabric"}, {"versions:" + game}})
+	filters := [][]string{{"project_type:modpack"}}
+	if game != "" {
+		filters = append(filters, []string{"versions:" + game})
+	}
+	facets, _ := json.Marshal(filters)
 	index := "relevance"
 	if query == "" {
 		index = "downloads"
@@ -263,13 +291,30 @@ func searchModpacks(ctx context.Context, query, game string) (any, error) {
 	}
 	results := []modpackHit{}
 	for _, hit := range page.Hits {
-		if hit.ProjectType != "modpack" || hit.ServerSide == "unsupported" || !modrinthID.MatchString(hit.ProjectID) ||
-			!slices.Contains(hit.Categories, "fabric") || !slices.Contains(hit.Versions, game) {
+		if hit.ProjectType != "modpack" || !modrinthID.MatchString(hit.ProjectID) || (game != "" && !slices.Contains(hit.Versions, game)) {
 			continue
 		}
-		results = append(results, modpackHit{hit.ProjectID, modText(hit.Title, 128), modText(hit.Author, 80), modText(hit.Description, 300), hit.Downloads})
+		var loaders []string
+		for _, tag := range hit.Categories {
+			switch tag {
+			case "fabric", "forge", "neoforge", "quilt", "liteloader", "rift", "babric", "legacy-fabric", "ornithe":
+				loaders = append(loaders, tag)
+			}
+		}
+		versions := hit.Versions
+		if game != "" {
+			versions = []string{game}
+		} else if len(versions) > 4 {
+			versions = append(slices.Clone(versions[len(versions)-4:]), "…")
+		}
+		results = append(results, modpackHit{Project: hit.ProjectID, Title: modText(hit.Title, 128), Author: modText(hit.Author, 80),
+			Description: modText(hit.Description, 300), Downloads: hit.Downloads, ClientOnly: hit.ServerSide == "unsupported",
+			Games: modText(strings.Join(versions, ", "), 100), Loaders: modText(strings.Join(loaders, ", "), 100)})
 	}
-	return map[string]any{"results": results}, nil
+	if len(results) == 0 && game != "" && query != "" {
+		return searchModpacks(ctx, query, "")
+	}
+	return map[string]any{"results": results, "game": game}, nil
 }
 
 type modrinthRelease struct {
@@ -295,18 +340,44 @@ type modrinthRelease struct {
 type packDownload struct {
 	URL, SHA512 string
 	Size        int64
+	Games       []string
+}
+
+func (r modrinthRelease) clientOnly() bool {
+	switch r.Environment {
+	case "client_only", "client_only_server_optional", "singleplayer_only":
+		return true
+	}
+	return false
+}
+
+// Tags describe compatible versions, not necessarily the manifest target.
+// Preserve all supported candidates until the verified archive is imported.
+func (r modrinthRelease) supportedGames(filter string) []string {
+	var games []string
+	for _, game := range r.GameVersions {
+		if _, ok := minecraft.FindRelease(game); ok && (filter == "" || game == filter) {
+			games = append(games, game)
+		}
+	}
+	return games
+}
+
+// Eligibility to download an archive does not imply eligibility to run a server.
+func (r modrinthRelease) download(project, game string) (packDownload, error) {
+	games := r.supportedGames(game)
+	if len(games) == 0 || !slices.Contains(r.Loaders, "fabric") || r.clientOnly() {
+		return packDownload{}, errors.New("Choose a multiplayer Fabric pack for a supported Minecraft version.")
+	}
+	file, err := r.archive(project, maxModpack)
+	file.Games = games
+	return file, err
 }
 
 // The URL must be bound to this project, version and filename on Modrinth's CDN.
-func (r modrinthRelease) download(project, game string) (packDownload, error) {
-	invalid := errors.New("Choose a published multiplayer Fabric pack for this Minecraft version.")
-	if !modrinthID.MatchString(r.ID) || r.ProjectID != project || r.Status != "listed" ||
-		!slices.Contains(r.Loaders, "fabric") || !slices.Contains(r.GameVersions, game) {
-		return packDownload{}, invalid
-	}
-	switch r.Environment {
-	case "client_only", "client_only_server_optional", "singleplayer_only":
-		return packDownload{}, invalid
+func (r modrinthRelease) archive(project string, limit int64) (packDownload, error) {
+	if !modrinthID.MatchString(project) || !modrinthID.MatchString(r.ID) || r.ProjectID != project || r.Status != "listed" {
+		return packDownload{}, errors.New("Choose a published Modrinth release.")
 	}
 	var found []packDownload
 	for _, f := range r.Files {
@@ -320,10 +391,10 @@ func (r modrinthRelease) download(project, game string) (packDownload, error) {
 			strings.ContainsAny(decoded, "/\\%\x00\r\n") || !modrinthHash.MatchString(hash) || f.Size <= 0 {
 			return packDownload{}, errors.New("The pack link, size or checksum is invalid.")
 		}
-		if f.Size > maxModpack {
-			return packDownload{}, errors.New("This pack is larger than 64 MB. Choose a smaller pack.")
+		if f.Size > limit {
+			return packDownload{}, fmt.Errorf("This pack exceeds the %d MiB limit. Review its Modrinth page.", limit>>20)
 		}
-		found = append(found, packDownload{f.URL, hash, f.Size})
+		found = append(found, packDownload{URL: f.URL, SHA512: hash, Size: f.Size})
 	}
 	if len(found) != 1 {
 		return packDownload{}, errors.New("This version has no primary Modrinth pack.")
@@ -332,77 +403,182 @@ func (r modrinthRelease) download(project, game string) (packDownload, error) {
 }
 
 func modpackVersions(ctx context.Context, project, game string) (any, error) {
-	versions, _ := json.Marshal([]string{game})
 	var rows []modrinthRelease
-	err := modrinthAPI(ctx, "project/"+project+"/version", url.Values{
-		"loaders": {`["fabric"]`}, "game_versions": {string(versions)}, "include_changelog": {"false"}}, &rows)
-	if err != nil {
+	if err := modrinthAPI(ctx, "project/"+project+"/version", url.Values{"include_changelog": {"false"}}, &rows); err != nil {
 		return nil, err
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Published > rows[j].Published })
 	result := []map[string]any{}
+	haveHostable := false
 	for _, row := range rows {
-		file, err := row.download(project, game)
+		if game != "" && !slices.Contains(row.GameVersions, game) {
+			continue
+		}
+		file, err := row.archive(project, maxManualModpack)
 		if err != nil {
 			continue
 		}
-		result = append(result, map[string]any{"version": row.ID, "name": modText(row.Name, 128),
-			"number": modText(row.Number, 80), "type": modText(row.Type, 20), "size": file.Size})
+		games := row.supportedGames(game)
+		chosen := game
+		if len(row.GameVersions) == 1 && len(games) == 1 {
+			chosen = games[0]
+		}
+		canHost := len(games) > 0
+		// Keep the newest hostable release visible even after 50 manual-only releases.
+		if canHost && !row.clientOnly() && slices.Contains(row.Loaders, "fabric") && file.Size <= maxModpack {
+			haveHostable = true
+		} else if len(result) == 50 {
+			continue
+		}
 		if len(result) == 50 {
+			result = result[:49]
+		}
+		result = append(result, map[string]any{"version": row.ID, "name": modText(row.Name, 128),
+			"number": modText(row.Number, 80), "type": modText(row.Type, 20), "size": file.Size,
+			"games": modText(strings.Join(row.GameVersions, ", "), 100), "loaders": modText(strings.Join(row.Loaders, ", "), 80),
+			"game": chosen, "clientOnly": row.clientOnly(), "fabric": slices.Contains(row.Loaders, "fabric"),
+			"supported": canHost, "oversize": file.Size > maxModpack})
+		if len(result) == 50 && haveHostable {
 			break
 		}
 	}
 	return map[string]any{"versions": result}, nil
 }
 
-func downloadModpack(ctx context.Context, project, version, game string) (any, error) {
+// Recheck the project and release on every action. Never trust URLs, hashes,
+// filenames or eligibility flags supplied by the UI.
+func resolveModpack(ctx context.Context, project, version, game string, manual bool) (packDownload, error) {
 	var info struct {
 		ID, Status  string
 		ProjectType string `json:"project_type"`
 		ServerSide  string `json:"server_side"`
 	}
 	if err := modrinthAPI(ctx, "project/"+project, nil, &info); err != nil {
-		return nil, err
+		return packDownload{}, err
 	}
-	if info.ID != project || info.Status != "approved" || info.ProjectType != "modpack" || info.ServerSide == "unsupported" {
-		return nil, errors.New("Choose a public Modrinth modpack that supports servers.")
+	if info.ID != project || info.Status != "approved" || info.ProjectType != "modpack" {
+		return packDownload{}, errors.New("Choose a public Modrinth modpack.")
+	}
+	if !manual && info.ServerSide == "unsupported" {
+		return packDownload{}, errors.New("This is a client pack. Download it for manual import instead.")
 	}
 	var release modrinthRelease
 	if err := modrinthAPI(ctx, "version/"+version, nil, &release); err != nil {
-		return nil, err
+		return packDownload{}, err
 	}
 	if release.ID != version {
-		return nil, errors.New("Modrinth returned a different version.")
+		return packDownload{}, errors.New("Modrinth returned a different version.")
 	}
-	file, err := release.download(project, game)
+	if manual {
+		return release.archive(project, maxManualModpack)
+	}
+	return release.download(project, game)
+}
+
+func stageModpack(ctx context.Context, file packDownload, dir string) (string, error) {
+	temp, err := os.CreateTemp(dir, "harbor-*.part")
 	if err != nil {
-		return nil, err
+		return "", errors.New("Could not save the pack. Check your free disk space.")
 	}
-	temp, err := os.CreateTemp("", "harbor-*.mrpack")
-	if err != nil {
-		return nil, errors.New("Could not save the pack. Check your free disk space.")
-	}
-	defer os.Remove(temp.Name())
 	sum := sha512.New()
 	err = modTransfer(ctx, "Modrinth", "GET", file.URL, nil, file.Size, io.MultiWriter(temp, sum))
 	size, sizeErr := temp.Seek(0, io.SeekCurrent)
-	if closeErr := temp.Close(); err == nil {
-		err = errors.Join(sizeErr, closeErr)
+	err = errors.Join(err, sizeErr, temp.Close())
+	if err == nil && (size != file.Size || hex.EncodeToString(sum.Sum(nil)) != file.SHA512) {
+		err = errors.New("The pack did not match its published checksum and was discarded.")
 	}
+	if err != nil {
+		os.Remove(temp.Name())
+		return "", err
+	}
+	return temp.Name(), nil
+}
+
+func saveManualPack(ctx context.Context, project, version string) (any, error) {
+	file, err := resolveModpack(ctx, project, version, "", true)
 	if err != nil {
 		return nil, err
 	}
-	if size != file.Size || hex.EncodeToString(sum.Sum(nil)) != file.SHA512 {
-		return nil, errors.New("The pack did not match its published checksum and was discarded.")
+	dir, err := modDownloads()
+	if err != nil || !filepath.IsAbs(dir) {
+		return nil, errors.New("Could not find your Downloads folder.")
 	}
-	pack, err := minecraft.Import(temp.Name())
+	// A new folder keeps the verified file separate from existing downloads and
+	// lets us rename it on the same volume without copying the archive into RAM.
+	folder, err := os.MkdirTemp(dir, "Game-Harbor-"+project+"-")
+	if err != nil {
+		return nil, errors.New("Could not create a folder in Downloads.")
+	}
+	temp, err := stageModpack(ctx, file, folder)
+	if err != nil {
+		os.Remove(folder)
+		return nil, err
+	}
+	dest := filepath.Join(folder, project+"-"+version+".mrpack")
+	if err = os.Rename(temp, dest); err != nil {
+		os.Remove(temp)
+		os.Remove(folder)
+		return nil, errors.New("Could not finish saving the pack in Downloads.")
+	}
+	return map[string]string{"path": dest}, nil
+}
+
+func downloadModpack(ctx context.Context, project, version, game string) (any, error) {
+	file, err := resolveModpack(ctx, project, version, game, false)
 	if err != nil {
 		return nil, err
 	}
-	if pack.Game != game {
+	temp, err := stageModpack(ctx, file, "")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(temp)
+	pack, err := minecraft.Import(temp)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Contains(file.Games, pack.Game) {
+		if game != "" && pack.Game != game {
+			return nil, fmt.Errorf("This pack requires Minecraft %s. Search all Minecraft versions to use its required version.", pack.Game)
+		}
 		return nil, errors.New("The pack requires a different Minecraft version than its listing.")
 	}
+	loader := pack.Loader
+	if loader == "" {
+		// A client-only Fabric manifest can legitimately stage a vanilla server.
+		// Preserve the verified client dependency without enabling a server loader.
+		loader = clientFabricVersion(temp)
+	}
+	if loader != "" {
+		pack.SyncCode = fmt.Sprintf("GH1.%s.%s.%s.%s.%s", project, version, pack.Game, loader, file.SHA512)
+	}
 	return pack, nil
+}
+
+func clientFabricVersion(path string) string {
+	z, err := zip.OpenReader(path)
+	if err != nil {
+		return ""
+	}
+	defer z.Close()
+	for _, f := range z.File {
+		if f.Name != "modrinth.index.json" || !f.Mode().IsRegular() || f.UncompressedSize64 > 2<<20 {
+			continue
+		}
+		in, err := f.Open()
+		if err != nil {
+			return ""
+		}
+		defer in.Close()
+		var m struct{ Dependencies map[string]string }
+		if json.NewDecoder(io.LimitReader(in, 2<<20)).Decode(&m) == nil {
+			loader := m.Dependencies["fabric-loader"]
+			if exportLoader.MatchString(loader) {
+				return loader
+			}
+		}
+	}
+	return ""
 }
 
 // prismInstances supports the default data folder and Prism's custom instance

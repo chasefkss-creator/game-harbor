@@ -2,13 +2,15 @@
 
 Host a game from your Linux PC and invite people from their own browsers. This is a local preview for testing on a trusted home network. Friends on Windows, phones and other computers need a browser to join Harbor and a compatible copy of the game to play.
 
-## Lighthouse Preview 11 · Linux x64
+## Lighthouse Preview 12 · Linux x64
 
-Select a game under the lighthouse. In **Minecraft → Game settings**, choose a prepared modpack or select **Browse more packs**. After preparing a pack, choose **Use in game settings** to return to your setup. Check the matching Minecraft version and the launch button before continuing. **Start server** launches directly. **Send request** waits for host approval. **World tools** holds Game Night, World Story and backups.
+Choose **Minecraft → Find a modpack** and search by name across Minecraft versions and loaders. Select a supported pack and choose **Download and add to Game settings**. The pack chooses its Minecraft version. For unsupported releases, **Download file only** saves the verified archive to Downloads/Game Harbor. It won't appear as a server choice.
 
 Open **Friends & chat** on the host dashboard and choose **Open Friends & chat**. Use the same private community code and a different username on each person's PC. Add one another and accept the request. Start a game, then choose **Invite** next to a friend. Both players must keep Game Harbor open. For different households use a community reachable from both locations. Valheim uses Crossplay. Share passwords privately. The community server can read messages and relayed traffic. Only use a service you trust.
 
-After accepting a Minecraft relay invitation on this PC, select **Play in Prism** and choose an installed profile with the right mods. Game Harbor filters by Minecraft version. A matching version alone does not guarantee compatible mods. You can also copy the address into the game. Keep the invitation open while you play.
+For a supported Minecraft pack, open **Friends & chat → Invitations** on your gaming PC. Choose **Accept & check pack** to check the exact Modrinth release. Review the publisher’s pack, version, size and any skipped extras. Choose **Install & join** only if you trust it. The mods run with your permissions. Sign in to [Prism Launcher](https://prismlauncher.org/download/) first and leave Game Harbor open. A matching Game Harbor profile can be reused. Otherwise, the app creates a separate profile and checks each file. Your existing profiles remain intact.
+
+Both players need Preview 12 for automatic setup. It works with supported published Modrinth Fabric packs selected in the catalog and the Fabulously Optimized 15.0.0 preset. Custom packs, old saves that lack a release reference, local file imports, manually added mods and packs requiring unsupported files still need manual setup. You can use **Play in Prism** to choose an existing matching profile. A Minecraft version alone cannot guarantee that mods match.
 
 This preview includes Terraria dedicated hosting, Minecraft server controls, and alternate game ports when the usual ones are busy. An explicitly configured external forward still needs its original port. Home invitations, Game Night, Open Door and shared photos remain separate from the online community. No router changes are made. Keep compatible game versions and mods on both devices.
 

@@ -98,7 +98,7 @@ class PackChoice(unittest.TestCase):
         self.assertEqual(data["state"], "ready", data)
         return data
 
-    def test_search_only_relevant_candidates_and_no_downloads(self):
+    def test_search_all_loaders_and_versions_without_downloads(self):
         self.api.side_effect = None
         hit = dict(project_id=PROJECT, title="Pack", author="Creator", description="Sample",
                    project_type="modpack", downloads=14, categories=["fabric"], versions=["1.21.4", "1.16"])
@@ -106,15 +106,44 @@ class PackChoice(unittest.TestCase):
                                            dict(hit, categories=["neoforge"]), dict(hit, versions=["1.16"])],
                                      total_hits=4)
         hits = pack_choice.handle(self.h, dict(action="search", query=""))["results"]
-        self.assertEqual([h["minecraft"] for h in hits], [["1.21.4"], ["1.21.4"]])
+        self.assertEqual(len(hits), 4)
+        self.assertEqual(hits[2]["loaders"], ["neoforge"])
+        self.assertEqual(hits[3]["minecraft"], ["1.16"])
         self.assertEqual(self.api.call_args.kwargs["index"], "downloads")
-        self.assertIn(["categories:fabric"], json.loads(self.api.call_args.kwargs["facets"]))
+        self.assertEqual(json.loads(self.api.call_args.kwargs["facets"]), [["project_type:modpack"]])
         self.api.return_value = [self.release, dict(self.release, environment="client_only"),
                                  dict(self.release, game_versions=["1.19"]), dict(self.release, loaders=["quilt"])]
         releases = pack_choice.handle(self.h, dict(action="versions", project=PROJECT))["versions"]
-        self.assertEqual([r["version"] for r in releases], [VERSION, VERSION])
+        self.assertEqual([bool(r["hostingIssue"]) for r in releases], [False, False, True, True])
         self.assertNotIn("path", releases[0])
         self.transfer.assert_not_called()
+
+    def test_search_broadens_empty_filters_only(self):
+        hit = dict(project_id=PROJECT, title="DreamcraftRPG", author="Creator", description="Sample",
+                   project_type="modpack", downloads=14, categories=["forge"], versions=["1.20.1"])
+        self.api.side_effect = [dict(hits=[], total_hits=0), dict(hits=[hit], total_hits=1)]
+        data = pack_choice.handle(self.h, dict(action="search", query="dreamcraft", loader="fabric", minecraft="26.3"))
+        self.assertTrue(data["broadened"])
+        self.assertEqual(data["results"][0]["title"], "DreamcraftRPG")
+        first, second = [call.kwargs for call in self.api.call_args_list]
+        self.assertIn(["versions:26.3"], json.loads(first["facets"]))
+        self.assertIn(["categories:fabric"], json.loads(first["facets"]))
+        self.assertEqual(json.loads(second["facets"]), [["project_type:modpack"]])
+        self.assertEqual(second["query"], "dreamcraft")
+        self.transfer.assert_not_called()
+
+    def test_download_only_verifies_without_creating_a_profile_or_running(self):
+        self.release.update(loaders=["forge"], environment="client_only")
+        self.index["dependencies"] = {"minecraft":"1.21.4", "forge":"53.0.0"}
+        self.make_pack()
+        body = dict(action="download", project=PROJECT, version=VERSION)
+        saved = catalog.DOWNLOADS / pack_choice.handle(self.h, body)["filename"]
+        self.assertEqual(saved.read_bytes(), self.pack)
+        self.assertEqual(pack_choice.handle(self.h, None)["profiles"], [])
+        saved.write_bytes(b"corrupt")
+        with self.assertRaises(ValueError):
+            pack_choice.handle(self.h, body)
+        self.launch.assert_not_called()
 
     def test_host_dropdown_pack_options(self):
         from app import GameHarbor
@@ -155,6 +184,23 @@ class PackChoice(unittest.TestCase):
             row = submit(body)
         self.assertEqual((row["version"], row["world"], row["hours"]), ("1.21.4", "creative", 1))
         self.launch.assert_called_once()
+
+    def test_running_catalog_world_publishes_exact_invite_receipt(self):
+        import app
+        import fcntl
+        ready = self.prepare()
+        harbor.EULA.write_text("eula=true\n")
+        item = pack_choice.handle(self.h, dict(action="start", revision=ready["revision"]))
+        with self.h._db() as db:
+            self.h._prepare(self.h._get(db, item["id"]))
+            db.execute("UPDATE requests SET status='running' WHERE id=?", (item["id"],))
+        directory = self.root/item["id"]
+        (directory/"server.properties").write_text("white-list=false\n")
+        with (self.root/"active.lock").open("ab") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            room, = app.minecraft_rooms(self.h)
+        self.assertEqual(room["SyncCode"], f"GH1.{PROJECT}.{VERSION}.1.21.4.0.16.10.{sha512(self.pack)}")
+        self.assertEqual(room["Version"], "1.21.4")
 
     def test_prepare_resolves_archive_and_launch_requires_explicit_confirmation(self):
         ready = self.prepare()
@@ -330,7 +376,7 @@ class PackChoice(unittest.TestCase):
 
     def test_forged_fields_absent_revision_and_tampered_metadata(self):
         for body in ([], {}, dict(action=[]), dict(action="add"), dict(PREPARE, command="other"),
-                     dict(action="search", query="", loader="forge"), dict(action="start", revision="0"*64),
+                     dict(action="search", query="", loader="unknown"), dict(action="download", project=PROJECT, version=VERSION, url="other"), dict(action="start", revision="0"*64),
                      dict(action="start", revision="../test"), dict(action="start", revision="a"*64, owner=True)):
             with self.assertRaises(ValueError):
                 pack_choice.handle(self.h, body)

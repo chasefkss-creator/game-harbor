@@ -91,6 +91,7 @@ function updateButtons() {
   el("world").disabled = active || pending;
   el("network").disabled = active || pending;
   el("import").disabled = active || pending;
+  el("differentPack").disabled=el("findPack").disabled=active||pending;
   for (const id of ["copyWorld","saveSettings","profileSave","profileRemove","resetSettings","joinMode","players","serverProfile"]) el(id).disabled = active || pending;
 }
 function selectedWorld() {
@@ -98,7 +99,7 @@ function selectedWorld() {
 }
 function populatePacks(packs, locked = false) {
   const picker = el("pack");
-  picker.replaceChildren(...packs.map((p,i) => new Option(p.Name,i)));
+  picker.replaceChildren(...packs.map((p,i) => new Option(!p.Game ? "Vanilla · No mods" : p.Name+" · Minecraft "+p.Game,i)));
   if (!locked) {
     picker.add(new Option("Browse more packs…","browse"));
     picker.add(new Option("Manage my mods…","mods"));
@@ -109,6 +110,11 @@ function describePack() {
   if (!pack) return;
   el("pack").dataset.current = el("pack").selectedIndex;
   if (pack.Game) el("version").value = pack.Game;
+  el("savedPackTitle").textContent=pack.Name;
+  el("versionField").hidden=!!pack.Game;
+  el("chosenVersion").hidden=!pack.Game;
+  el("chosenVersion").textContent=pack.Game?(selectedWorld()?"Minecraft "+pack.Game+" · Saved with this world":"Minecraft "+pack.Game+" selected automatically"):"";
+  el("packResult").hidden=true;
   el("version").disabled = !!pack.Game||!!selectedWorld();
   const release = library.versions.find(v => v.Version === el("version").value);
   const detail = pack.Loader ? "Fabric " + pack.Loader + " · " + (pack.Mods || []).length + " listed mods. Client-only files stay off the server." :
@@ -123,6 +129,8 @@ function showWorld() {
   el("nameRow").hidden = !!world;
   el("import").hidden = !!world;
   el("lockedPack").hidden = !world;
+  el("newPack").hidden=el("packField").hidden=!!world;
+  el("savedPackTitle").hidden=!world;
   el("pack").disabled = !!world;
   el("accepted").checked = false;
   el("joinMode").value = world?.Anyone ? "anyone" : "list";
@@ -168,12 +176,8 @@ el("pack").onchange = () => {
 el("version").onchange = describePack;
 el("accepted").onchange = updateButtons;
 on("import",async () => {
-  const pack = await call("import");
-  if (!pack) return;
-  library.packs.push(pack);
-  populatePacks(library.packs);
-  el("pack").selectedIndex = library.packs.length - 1;
-  describePack();
+  const result = await call("import");
+  if(result)finishPack(result);
 });
 on("submit",async () => {
   const world = selectedWorld();
@@ -261,7 +265,7 @@ for(const id of ["openFriend","returnFriend"]) on(id,async()=>{
 });
 function initializeDashboard(){
  el('openPackHelper').onclick=async()=>{try{await call("packHelper");el("helperMsg").textContent="Check your browser. Paste the host’s code there and review the pack before importing."}catch(e){el("helperMsg").textContent=String(e)}}
-  startCommunity(payload=>call("community",{Players:JSON.stringify(payload)}));
+  startCommunity(payload=>call("community",{Players:JSON.stringify(payload)}),null,()=>call("getPrism"));
   renderFriends(el("access"));
   setupNavigation();
   load("").then(()=>{

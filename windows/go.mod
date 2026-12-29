@@ -2,6 +2,10 @@ module gameharbor/windows
 
 go 1.25
 
+require gameharbor.local/pack-helper v0.0.0
+
+replace gameharbor.local/pack-helper => ../client
+
 require github.com/jchv/go-webview2 v0.0.0-20260205173254-56598839c808
 
 require (

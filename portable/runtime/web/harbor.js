@@ -181,7 +181,7 @@ function mountSettings() {
   const section = $('serverSettings');
   section.innerHTML = `<summary><span>Server settings<small id="settingsPreview"></small></span></summary>
     <fieldset id="serverControls" aria-label="Server settings">
-      <label style="grid-column:1/-1">Quick setup
+      <label style="grid-column:1/-1">Reusable settings preset (optional)
         <select id="preset"><option value="" disabled>Custom settings</option><option value="duo">Co-op for two</option><option value="build">Peaceful building</option><option value="party">Friends · 8 players</option><option value="standard">Server defaults</option></select>
         <small role="status" id="presetNote">Keeps your world, seed and duration.</small>
       </label>

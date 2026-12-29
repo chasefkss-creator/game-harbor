@@ -27,6 +27,7 @@ const reportLife = 15 * time.Second
 
 type world struct {
 	social.Room
+	SyncCode   string
 	Restricted bool
 	Players    []string
 }
@@ -51,6 +52,12 @@ func (c *companion) follow(source io.Reader) {
 		var next report
 		if in.Decode(&next) != nil {
 			return
+		}
+		for n := range next.Rooms {
+			w := &next.Rooms[n]
+			if w.Game == "Minecraft" {
+				w.Session = social.PackSession(w.Session, w.Version, w.SyncCode)
+			}
 		}
 		c.reportMu.Lock()
 		c.latest, c.seen = next, time.Now()

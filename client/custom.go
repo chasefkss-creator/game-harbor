@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"gameharbor.local/pack-helper/internal/packverify"
 	"io"
 	"os"
 	"path/filepath"
@@ -21,8 +22,6 @@ const maxCustom = 1 << 20
 var (
 	curseSlug     = regexp.MustCompile("^[a-z0-9-]{1,100}$")
 	customCode    = regexp.MustCompile("^GH2[.]([0-9a-f]{128})$")
-	customGame    = regexp.MustCompile("^(1[.]20[.][56]|1[.]21([.][1-9][0-9]?)?|26[.][1-9][0-9]?([.][1-9][0-9]?)?)$")
-	customLoader  = regexp.MustCompile("^0[.][0-9]{1,3}[.][0-9]{1,3}$")
 	invalidCustom = errors.New("This file is not a supported Game Harbor export. Ask the host to export their pack again.")
 )
 
@@ -43,7 +42,7 @@ func customManifest(input []byte, code string) (*customPack, error) {
 	match := customCode.FindStringSubmatch(code)
 	sum := sha512.Sum512(input)
 	if len(match) != 2 || len(input) > maxCustom || hex.EncodeToString(sum[:]) != match[1] {
-		return nil, mismatch
+		return nil, packverify.Mismatch
 	}
 	if bytes.Count(input, []byte("PK\x01\x02")) > 2 {
 		return nil, invalidCustom
@@ -81,12 +80,12 @@ func customManifest(input []byte, code string) (*customPack, error) {
 			return nil, invalidCustom
 		}
 	}
-	var m manifest
+	var m packverify.Manifest
 	if json.Unmarshal(index, &m) != nil || len(m.Files)+len(missing) > 500 {
 		return nil, invalidCustom
 	}
 	game, loader := m.Dependencies["minecraft"], m.Dependencies["fabric-loader"]
-	if !customGame.MatchString(game) || !customLoader.MatchString(loader) {
+	if !packverify.Game.MatchString(game) || !packverify.Loader.MatchString(loader) {
 		return nil, invalidCustom
 	}
 	p := &customPack{minecraft: game, fabric: loader, code: match[1][:12], upload: ticket()}
@@ -95,7 +94,7 @@ func customManifest(input []byte, code string) (*customPack, error) {
 	total := int64(0)
 	valid := func(name, hash string, size int64) bool {
 		name = strings.ToLower(name)
-		if !localName(name) || strings.Contains(name, "/") || !strings.HasSuffix(name, ".jar") || names[name] || hashes[hash] || size <= 0 || size > maxPack || !hash512.MatchString(hash) || strings.ToLower(hash) != hash {
+		if !packverify.LocalName(name) || strings.Contains(name, "/") || !strings.HasSuffix(name, ".jar") || names[name] || hashes[hash] || size <= 0 || size > packverify.MaxPack || !packverify.Hash512.MatchString(hash) || strings.ToLower(hash) != hash {
 			return false
 		}
 		hashes[hash], names[name] = true, true
@@ -125,14 +124,14 @@ func customManifest(input []byte, code string) (*customPack, error) {
 			return nil, invalidCustom
 		}
 	}
-	info := new(prepared)
-	c := invitation{Project: "Custom " + p.code + "-" + ticket()[:8], Release: p.code, Minecraft: game, Fabric: loader}
-	p.index, e = c.index(index, info, len(m.Files)+len(missing) > 0)
+	info := new(packverify.Prepared)
+	c := packverify.Invitation{Project: "Custom " + p.code + "-" + ticket()[:8], Release: p.code, Minecraft: game, Fabric: loader}
+	p.index, e = c.Index(index, info, len(m.Files)+len(missing) > 0)
 	if e != nil {
 		return nil, invalidCustom
 	}
-	p.serverOnly += info.serverOnly
-	p.count = info.count
+	p.serverOnly += info.ServerOnly
+	p.count = len(info.Files)
 	return p, nil
 }
 
@@ -333,7 +332,7 @@ func (p *customPack) write(dest io.Writer) error {
 		n, e := io.Copy(io.MultiWriter(hash, w), io.LimitReader(f, mod.Size+1))
 		f.Close()
 		if e != nil || n != mod.Size || hex.EncodeToString(hash.Sum(nil)) != mod.SHA512 {
-			return mismatch
+			return packverify.Mismatch
 		}
 	}
 	return z.Close()

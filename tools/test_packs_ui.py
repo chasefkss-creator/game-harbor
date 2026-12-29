@@ -13,7 +13,8 @@ except ImportError:
 
 RUNTIME = Path(__file__).resolve().parents[1] / "portable" / "runtime"
 FIXTURE = r"""
-const calls = [], pack = {project:'pack1234', title:'Harbor Adventures', author:'Sam'};
+const calls = [], pack = {project:'pack1234', title:'Harbor Adventures', author:'Sam', loaders:['fabric'], minecraft:['1.21.1','1.21.4']};
+const forge = {project:'IiVeusYY', title:'DreamcraftRPG', author:'Sam', loaders:['forge'], minecraft:['1.20.1']};
 const profile = {revision:'f'.repeat(64), title:pack.title+' · 2.1.0', state:'ready',
   message:'42 required server mods verified. Optional mods and custom configs are omitted.',
   version:'1.21.4',loader:'Fabric 0.16.10',project:pack.project,release:'ver12345'};
@@ -26,10 +27,14 @@ window.fetch = async (url, options) => {
   const respond = obj => ({ok:true, json:async () => obj});
   switch(data.action) {
     case undefined:return respond({profiles:[]});
-    case 'search':return respond({results:[pack]});
-    case 'versions':return respond({versions:['beta','release'].map((type,i) => ({
+    case 'search':return respond(data.query==='dreamcraft' ? {results:[forge],broadened:true} : {results:[pack]});
+    case 'download':return respond({message:'Verified and saved.',filename:'dream.mrpack'});
+    case 'versions':
+      if(data.project===forge.project) return respond({versions:[{...forge, version:'oGMvaNza', number:'1.0.1',
+        type:'release', published:'2026-04-20', environment:'client_only', size:154088960, hostingIssue:'Requires Fabric.'}]});
+      return respond({versions:['beta','release'].map((type,i) => ({
       project:pack.project,version:i?profile.release:'beta2345',number:i?'2.1.0':'2.2.0',
-      type, published:'2026-09-12', minecraft:['1.21.1','1.21.4']}))});
+      type, published:'2026-09-12', loaders:pack.loaders, size:123456, hostingIssue:'', minecraft:['1.21.1','1.21.4']}))});
     case 'prepare':return respond({job:'active'});
     case 'status':
       if(fail) return respond({state:'failed',message:'Try a different release.'});
@@ -50,10 +55,26 @@ CHECK = r"""
   const click = async button => {button.click();await flush();fits();};
   await flush();
   fits();
+  assert(!el('filterGame').value && !el('filterLoader').value && !el('filterLoader').closest('details').open);
+  el('query').value='dreamcraft';
+  el('filterGame').value='26.3';
+  el('filterLoader').value='fabric';
   await click(el('find'));
+  assert(calls.at(-1).minecraft==='26.3' && calls.at(-1).loader==='fabric');
+  assert(el('results').textContent.includes('Showing all versions') && el('results').textContent.includes('Forge'));
   await click(el('results').querySelector('button'));
-  assert(document.querySelectorAll('select').length === 1 && el('release').value===profile.release);
-  assert(el('published').textContent.includes('1.21.1'));
+  assert(el('prepare').hidden && !el('download').hidden && el('published').textContent.includes('1.20.1'));
+  assert(el('official').href==='https://modrinth.com/modpack/IiVeusYY/versions');
+  await click(el('download'));
+  assert(calls.at(-1).version==='oGMvaNza' && el('status').textContent.includes('dream.mrpack'));
+  assert(!calls.find(call=>call.action==='prepare'));
+  await click(el('back'));
+  el('search').reset();
+  await click(el('find'));
+  assert(calls.at(-1).minecraft==='' && calls.at(-1).loader==='');
+  await click(el('results').querySelector('button'));
+  assert(document.querySelectorAll('#releasePanel select').length === 1 && el('release').value===profile.release);
+  assert(el('published').textContent.includes('1.21.1') && el('download').hidden && !el('prepare').hidden);
   fail=true;
   await click(el('prepare'));
   assert(el('error').textContent.includes('different release') && !el('prepare').disabled);
@@ -64,6 +85,7 @@ CHECK = r"""
   assert(prep.version===profile.release && prep.project===pack.project && Object.keys(prep).length===3);
   advance();await flush();fits();
   assert(!el('profile').hidden && el('minecraft').innerText==='1.21.4' && el('loader').innerText===profile.loader);
+  assert(el('configure').getAttribute('href')==='/harbor#configure='+profile.revision);
   assert(el('online').getAttribute('href')==='/harbor#play-now='+profile.revision);
   await click(el('copy'));
   assert(copied.includes('https://modrinth.com/modpack/pack1234/version/ver12345') &&

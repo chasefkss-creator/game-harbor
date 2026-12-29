@@ -38,6 +38,10 @@ button.primary{color:#1c1039;background:var(--lavender);border-color:transparent
 label,.choice b{font-weight:650}
 label{display:block;margin-bottom:8px}
 input{flex:1}
+.filters{margin-top:10px}
+.filters label{flex:1 1 150px}
+.filters input,.filters select{width:100%;margin-top:5px}
+#official,#otherSource{display:inline-block;margin-top:16px}
 input::placeholder{color:#adb4d2}
 select,progress,textarea{display:block;width:100%}
 select{white-space:nowrap;text-overflow:ellipsis;padding-right:22px}
@@ -90,7 +94,7 @@ dd{font-weight:680;color:var(--mint);font-size:1.15rem}
     <canvas id="scene" aria-hidden="true"></canvas>
     <span class="eyebrow">Minecraft Java</span>
     <h1>Minecraft modpacks</h1>
-    <p>Pick a pack and a release. Harbor finds the right Minecraft version and Fabric loader for you.</p>
+    <p>Browse all Minecraft versions and loaders. Add a compatible Fabric pack to host a world.</p>
   </div>
   <div class="content" id="content">
     <noscript>Enable JavaScript to search for modpacks.</noscript>
@@ -102,14 +106,23 @@ dd{font-weight:680;color:var(--mint);font-size:1.15rem}
       </div>
       <p class="note" style="margin:10px 0 22px">Use My mods for your custom setup. Find installed packs reads local Prism profiles to match the original published releases.</p>
       <form id="search">
-        <label for="query">Find a pack on Modrinth</label>
+        <label for="query">Find a modpack on Modrinth</label>
         <div class="row">
           <input id="query" type="search" maxlength="120" placeholder="Enter a pack name" spellcheck="false" autocomplete="off">
           <button class="primary" id="find">Search</button>
         </div>
-        <p class="note">Leave the name blank to browse popular Fabric packs. Client-only packs get a matching plain Minecraft server.</p>
+        <details><summary>Optional filters</summary><div class="row filters">
+          <label>Minecraft version<input id="filterGame" maxlength="40" placeholder="All versions" autocomplete="off"></label>
+          <label>Mod loader<select id="filterLoader">
+            <option value="">All loaders</option>
+            <option value="fabric">Fabric</option><option value="forge">Forge</option>
+            <option value="neoforge">NeoForge</option><option value="quilt">Quilt</option>
+          </select></label>
+        </div></details>
+        <p class="note">Leave the name blank for popular packs. You can check every release before downloading.</p>
       </form>
       <div id="results"></div>
+      <a id="otherSource" target="_blank" rel="noopener noreferrer" hidden>Search CurseForge for more packs ↗</a>
       <section id="saved" hidden>
         <h2>Ready on this PC</h2>
         <div id="profiles"></div>
@@ -117,11 +130,13 @@ dd{font-weight:680;color:var(--mint);font-size:1.15rem}
     </section>
     <section id="releasePanel" hidden>
       <h2 id="packName"></h2>
-      <label for="release">Pack release</label>
+      <label id="releaseLabel" for="release">Pack release</label>
       <select id="release"></select>
       <p id="published" class="note"></p>
-      <p class="review note">Harbor will download the pack, check its files and match the server to the versions inside. Only prepare packs you trust.</p>
-      <button id="prepare" class="primary">Prepare pack</button>
+      <p class="review note" id="review"></p>
+      <button id="prepare" class="primary">Download and add to Game settings</button>
+      <button id="download" hidden>Download file only</button>
+      <div><a id="official" target="_blank" rel="noopener noreferrer" hidden>All downloads on Modrinth ↗</a></div>
     </section>
     <section id="working" hidden>
       <h2>Preparing your pack</h2>
@@ -129,7 +144,7 @@ dd{font-weight:680;color:var(--mint);font-size:1.15rem}
       <progress aria-label="Checking pack files"></progress>
     </section>
     <section id="profile" hidden>
-      <span class="eyebrow">Server profile ready</span>
+      <span class="eyebrow">Added to Game settings</span>
       <h2 id="title"></h2>
       <dl>
         <div><dt>Minecraft Java</dt><dd id="minecraft"></dd></div>
@@ -144,7 +159,7 @@ dd{font-weight:680;color:var(--mint);font-size:1.15rem}
       <div id="launch">
         <p class="note">Only run packs you trust. First time here? <a href="/minecraft">Set up Minecraft and review the EULA</a>.</p>
         <div class="row">
-          <a id="configure" class="btn">Use in game settings</a>
+          <a id="configure" class="btn">Use in Game settings</a>
           <button id="start" class="primary">Start a new home world</button>
           <a id="online" class="btn">Play online with this pack →</a>
         </div>
@@ -265,6 +280,7 @@ dd{font-weight:680;color:var(--mint);font-size:1.15rem}
   $('back').onclick = () => { show('browse'); $('query').focus(); };
   $('installed').onclick = () => run('Checking Prism profiles…', async () => {
     $('results').replaceChildren();
+    $('otherSource').hidden = true;
     const {instances} = await api({action:'installed'});
     const heading = document.createElement('h2');
     heading.textContent = instances.length ? 'Installed Fabric packs' : 'No managed Modrinth packs found. Try a search.';
@@ -282,34 +298,66 @@ dd{font-weight:680;color:var(--mint);font-size:1.15rem}
     event.preventDefault();
     run('Searching Modrinth…', async () => {
       $('results').replaceChildren();
-      const {results} = await api({action:'search',query:$('query').value.trim()});
+      const query = $('query').value.trim(), minecraft = $('filterGame').value.trim(), loader = $('filterLoader').value;
+      $('otherSource').href = 'https://www.curseforge.com/minecraft/search?class=modpacks&search=' + encodeURIComponent(query);
+      $('otherSource').hidden = false;
+      const {results,broadened} = await api({action:'search',query,minecraft,loader});
       const heading = document.createElement('h2');
-      heading.textContent = results.length ? 'Choose a pack' : 'No matching packs. Try another name.';
+      heading.textContent = !results.length ? 'No matching packs on Modrinth.' :
+        broadened ? 'No match with those filters. Showing all versions and loaders.' : 'Choose a pack';
       $('results').append(heading);
-      for (const pack of results) choice($('results'), pack.title, 'By ' + pack.author,
-        () => choose(pack), pack.icon);
+      for (const pack of results) choice($('results'), pack.title, 'By ' + pack.author + ' · ' + details(pack),
+        () => choose(pack, minecraft, loader), pack.icon);
       $('status').textContent = '';
     });
   };
-  function choose(pack) {
+  function details(pack) {
+    const games = pack.minecraft, loaders = new Map([['forge','Forge'],['fabric','Fabric'],['neoforge','NeoForge'],['quilt','Quilt']]);
+    return [games.length ? 'Minecraft ' + (games.length > 4 ? games.slice(-3).join(', ') + ' and more' : games.join(', ')) : '',
+      pack.loaders.map(v => loaders.get(v) || v).join(', ')].filter(Boolean).join(' · ');
+  }
+  function choose(pack, minecraft, loader) {
     run('Finding releases…', async () => {
-      const result = await api({action:'versions',project:pack.project});
-      versions = result.versions;
-      if (!versions.length) throw Error('No supported Fabric server releases. Choose another pack.');
       $('packName').textContent = pack.title;
-      $('release').replaceChildren(...versions.map(v => new Option(
-        [v.number, v.type, v.published.slice(0,10), v.name].filter(Boolean).join(' · '), v.version)));
-      $('release').selectedIndex = Math.max(0, versions.findIndex(v => v.type === 'release'));
+      $('official').href = 'https://modrinth.com/modpack/' + pack.project + '/versions';
+      versions = [];
+      $('release').replaceChildren();
       $('release').onchange();
       show('releasePanel');
+      $('status').textContent = 'Finding releases…';
+      const result = await api({action:'versions',project:pack.project});
+      versions = result.versions;
+      const match = v => (!minecraft || v.minecraft.includes(minecraft)) && (!loader || v.loaders.includes(loader));
+      const candidates = versions.filter(match);
+      const pool = candidates.length ? candidates : versions;
+      const selected = pool.find(v => !v.hostingIssue && v.type === 'release') || pool.find(v => !v.hostingIssue) ||
+        pool.find(v => v.type === 'release') || pool[0];
+      $('release').replaceChildren(...versions.map(v => new Option(
+        [v.number, details(v), v.type, v.hostingIssue ? 'Download only' : '', v.published.slice(0,10)].filter(Boolean).join(' · '), v.version)));
+      $('release').selectedIndex = versions.indexOf(selected);
+      $('release').onchange();
+      $('status').textContent = '';
     });
   }
   $('release').onchange = () => {
     const entry = versions[$('release').selectedIndex];
-    $('published').textContent = entry.installedId ?
-      'Original pack for Minecraft ' + entry.minecraft[0] + '. Your extra or disabled mods are excluded. Use My mods to include your changes.' :
-      'Listed on Modrinth for Minecraft ' + entry.minecraft.join(', ') + '.';
+    $('status').textContent = '';
+    $('releaseLabel').hidden = $('release').hidden = !entry;
+    $('official').hidden = !!entry?.installedId;
+    $('prepare').hidden = !entry || !!entry.hostingIssue;
+    $('download').hidden = !entry?.hostingIssue;
+    $('published').textContent = !entry ? 'No releases available for direct download. Check Modrinth for manual downloads.' :
+      entry.installedId ? 'Original pack for Minecraft ' + entry.minecraft[0] + '. Your extra or disabled mods are excluded. Use My mods to include your changes.' :
+      details(entry) + (entry.environment === 'client_only' ? ' · Client only' : '') + ' · ' + (entry.size / 1000000).toFixed(1) + ' MB';
+    $('review').textContent = !entry ? '' : entry.hostingIssue ?
+      entry.hostingIssue + ' Download saves a verified .mrpack in Downloads/Game Harbor. It will not appear in Game settings.' :
+      'Harbor checks the files, selects Minecraft automatically and saves this pack in Game settings. Client-only packs use a matching vanilla server. Only add packs you trust.';
   };
+  $('download').onclick = () => run('Downloading and checking the file…', async () => {
+    const {project,version} = versions[$('release').selectedIndex];
+    const result = await api({action:'download',project,version});
+    $('status').textContent = result.message + ' ' + result.filename;
+  });
   async function poll(job) {
     $('preparing').textContent = 'Checking the release…';
     show('working');
