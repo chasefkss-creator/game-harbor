@@ -10,7 +10,7 @@ func (w *Window) Network(home string, installer bool, done func(), cancel func()
 	if installer {
 		section, action = "WINDOWS    /    SETUP", "Install Game Harbor"
 		intro = "Install Game Harbor for this Windows account. Pick your games in the dashboard."
-		detail = "Setup adds Game Harbor to Start and installs Microsoft WebView2 if needed. Game Harbor chooses the Minecraft port for you."
+		detail = "Setup adds Game Harbor to Start and installs Microsoft WebView2 if needed. Game Harbor chooses an available port when you start a Minecraft server."
 	}
 	w.Page(section, "Choose your home network", intro)
 	networks, err := preflight.Networks()
