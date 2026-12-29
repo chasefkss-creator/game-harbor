@@ -22,6 +22,7 @@ import (
 type Request struct {
 	Op, Key, Name, Avatar, Minecraft, Target, Text, ID, Device string
 	Visible                                                    bool
+	Reasons                                                    bool `json:",omitempty"` // stream: reply with a streamReply
 	Room                                                       Room
 	Active                                                     []string
 }
@@ -67,6 +68,7 @@ type Invite struct {
 	Room                            Room
 	Until                           int64
 	Accepted                        bool
+	Link                            string `json:",omitempty"` // view only: a link state, never saved
 }
 type database struct {
 	Signups []publicSignup `json:",omitempty"`
@@ -102,6 +104,7 @@ type View struct {
 	Secret, Token, Error               string
 	FriendCodes, CanShare, PendingCode bool
 	FriendPass                         string
+	Capacity                           string `json:",omitempty"` // answer to the capacity request
 }
 
 func secret() string       { return rand.Text() }
