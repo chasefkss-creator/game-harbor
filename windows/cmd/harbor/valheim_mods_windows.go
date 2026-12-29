@@ -183,10 +183,34 @@ func vhCleanStages(root string, lock *os.File) {
 		if e != nil || m != nil || len(key) != 26 || !bytes.Equal(key, match) {
 			continue
 		}
-		// If interrupted after part of the deletion, retain the external marker.
-		if os.RemoveAll(path) == nil {
-			os.Remove(outside)
+		vhRemoveOwnedStage(path)
+	}
+}
+
+// Leave both ownership markers until all game files have gone. Antivirus
+// or a child still closing a DLL can prevent deletion on the first try.
+func vhRemoveOwnedStage(path string) {
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return
+	}
+	entries, err := os.ReadDir(path)
+	if err == nil {
+		for _, item := range entries {
+			if strings.EqualFold(item.Name(), vhStageMarker) {
+				continue
+			}
+			if err = root.RemoveAll(item.Name()); err != nil {
+				break
+			}
 		}
+	}
+	if err == nil {
+		err = root.Remove(vhStageMarker)
+	}
+	root.Close()
+	if err == nil && os.Remove(path) == nil {
+		os.Remove(path + ".owner")
 	}
 }
 
@@ -207,10 +231,14 @@ func vhStageFiles(root, steam string, files map[string][]byte) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	success := false
+	success, marked := false, false
 	defer func() {
 		if !success {
-			os.RemoveAll(tmp)
+			if marked {
+				vhRemoveOwnedStage(tmp)
+			} else {
+				os.RemoveAll(tmp)
+			}
 		}
 	}()
 	key := []byte(rand.Text())
@@ -222,7 +250,7 @@ func vhStageFiles(root, steam string, files map[string][]byte) (string, error) {
 		return "", e
 	}
 	defer func() {
-		if !success {
+		if !marked {
 			os.Remove(tmp + ".owner")
 		}
 	}()
@@ -231,6 +259,7 @@ func vhStageFiles(root, steam string, files map[string][]byte) (string, error) {
 	if e != nil || closeErr != nil {
 		return "", errors.New("Could not mark a private Valheim engine copy.")
 	}
+	marked = true
 	if e = copyServerFiles(context.Background(), steam, tmp, true); e != nil {
 		return "", errors.New("Use a clean Valheim Dedicated Server installation and check free space.")
 	}

@@ -129,6 +129,15 @@ func TestValheimStaleEnginesNeedOwnershipAndLock(t *testing.T) {
 	if !directPath(stale) {
 		t.Fatal("cleanup without ownership lock")
 	}
+	locked, e := os.Open(filepath.Join(stale, "valheim_server.exe"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	vhCleanStages(root, lock)
+	locked.Close()
+	if !regularFile(filepath.Join(stale, vhStageMarker)) || !regularFile(stale+".owner") {
+		t.Fatal("lost markers while engine file locked")
+	}
 	vhCleanStages(root, lock)
 	if _, e = os.Lstat(stale); !os.IsNotExist(e) {
 		t.Fatal("stale stage retained", e)
