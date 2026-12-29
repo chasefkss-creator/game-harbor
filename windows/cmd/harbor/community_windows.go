@@ -40,6 +40,10 @@ func (a *app) socialAction(raw string) (any, error) {
 	if json.Unmarshal([]byte(raw), &q) != nil {
 		return nil, errors.New("Invalid request.")
 	}
+	if q.Op == "testConnection" {
+		// It changes nothing, so chat and invitations need not wait for it.
+		return a.community.Handle(q, nil)
+	}
 	rooms, approve, err := a.communityRooms(q)
 	if err != nil {
 		return nil, err
