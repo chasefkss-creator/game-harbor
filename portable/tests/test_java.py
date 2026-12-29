@@ -161,7 +161,7 @@ class ManagedJava(unittest.TestCase):
             local = profile_session.installed("26.3")
             with managed_java.runtime(self.base,25,local) as existing:
                 self.assertEqual(existing,Path("/usr/lib/jvm/java-27/bin/java"))
-            with patch.object(profile_session.os,"access",return_value=True):
+            with patch.object(profile_session.os, "access", return_value=True), patch.object(profile_session, "allowed", return_value=True):
                 profile_session.ready({"version":"1.21.1"})
         self.fetch.assert_not_called()
         self.assertFalse((self.base/"runtime-cache").exists())

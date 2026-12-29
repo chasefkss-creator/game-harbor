@@ -2,7 +2,7 @@
 
 Host a game on your Linux PC. Use the dashboard in a browser on a trusted home network. For friends elsewhere, use Friends & chat in Game Harbor and a compatible copy of the game.
 
-## Lighthouse Preview 14 · Linux x64
+## Lighthouse Preview 15 · Linux x64
 
 Choose **Minecraft → Find a modpack** and search by name across Minecraft versions and loaders. Select a supported pack and choose **Download and add to Game settings**. The pack chooses its Minecraft version. For unsupported releases, **Download file only** saves the verified archive to Downloads/Game Harbor. For previously saved Game Harbor archives, use **Review download** to check a supported release and add it to Game settings.
 
@@ -23,7 +23,7 @@ Supported packs include published Fabric releases in the catalog and Fabulously 
 
 For first-time Forge setup on Linux x64, close Prism, including its tray icon, before selecting **Install & join**. On systems with zlib-ng, Game Harbor uses a verified compression library for the installer. If Prism was open, quit it and retry **Play in Prism**.
 
-Other Forge and NeoForge releases remain file downloads. The server uses default settings and omits client-only files. The player profile includes verified supported client settings. Both players should use Preview 14. Custom packs, old saves that lack a release reference, local file imports, manually added mods and packs requiring unsupported files still need manual setup. You can use **Play in Prism** to choose an existing matching profile. A Minecraft version alone cannot guarantee that mods match.
+Other Forge and NeoForge releases remain file downloads. The server uses default settings and omits client-only files. The player profile includes verified supported client settings. Both players should use Preview 15. Custom packs, old saves that lack a release reference, local file imports, manually added mods and packs requiring unsupported files still need manual setup. You can use **Play in Prism** to choose an existing matching profile. A Minecraft version alone cannot guarantee that mods match.
 
 This preview includes Terraria dedicated hosting, Minecraft server controls, and alternate game ports when the usual ones are busy. An explicitly configured external forward still needs its original port. Home invitations, Game Night, Open Door and shared photos remain separate from the online community. No router changes are made. Keep compatible game versions and mods on both devices.
 
@@ -113,7 +113,7 @@ Game Harbor is independent and has no affiliation with Mojang, Microsoft, Prism 
 ## Requirements and maintenance
 
 - Use a Linux desktop with systemd user services, Python 3.11 or newer at `/usr/bin/python3`, iproute2, a supported physical Ethernet or Wi-Fi interface and a private IPv4 network. Check the game’s own storage and memory needs. Optional non-default Minecraft releases use bubblewrap and the matching JDK.
-- Keep the dashboard open for scheduling. Worlds run separately and can continue after you close it. Save and stop them in Game Harbor first, close the host with Ctrl+C, then run a new installer to update. Your settings and worlds stay in `~/.local/share/game-harbor/`. Old release folders are retained for recovery.
+- Keep the dashboard open for scheduling. Worlds run separately and can continue after you close it, except Terraria, which is saved and stopped when Game Harbor or its terminal closes. Save and stop them in Game Harbor first, close the host with Ctrl+C, then run a new installer to update. Your settings and worlds stay in `~/.local/share/game-harbor/`. Old release folders are retained for recovery.
 - If your IP address, network or gateway changes, open **Game Harbor Setup** and select the trusted network again. The detector can’t distinguish two networks with identical settings. Only use networks you trust. Home browser traffic uses HTTP.
 - If setup shows no networks, reconnect your home cable or Wi-Fi and refresh. Virtual adapters, many VM cards, VPN tunnels, overlapping networks and public IPv4 addresses are excluded. This version has no Windows host installer. A Windows guest can use the invitation directly.
 - Keep sessions, settings and downloaded game files private. Back up the entire data folder before uninstalling. Once games and the dashboard have stopped, remove the two Game Harbor menu entries and move the installation folder to a safe archive. Do not remove unrelated games or Steam installations.

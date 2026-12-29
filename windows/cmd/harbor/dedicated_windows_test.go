@@ -219,7 +219,7 @@ func TestInterruptedSessionRequiresExplicitChoice(t *testing.T) {
 			}
 			checkBlocked := func() {
 				t.Helper()
-				if err := runServer(context.Background(), room, home, "", nil, nil, nil); err != errRecovery {
+				if err := runServer(context.Background(), room, home, "", nil, nil, nil, nil); err != errRecovery {
 					t.Fatal("silent rollback or fresh start permitted", err)
 				}
 			}

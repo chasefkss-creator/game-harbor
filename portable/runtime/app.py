@@ -85,6 +85,7 @@ class Community:
     def __init__(self, app, data):
         self.app, harbor = app, app.harbor
         self.harbor, self.data = harbor, data
+        self.known = {}  # The last worlds each game could report.
         self.lock = threading.Lock()
         self.proc = self.feeder = self.ending = None
         self.url = ""
@@ -158,7 +159,13 @@ class Community:
             try:
                 rows = source.handle(OWNER, OWNER, True, address)["rooms"]
             except (OSError, ValueError, KeyError, TypeError):
+                # A brief read failure shouldn't cancel invites. Match the companion's
+                # five-minute grace period and never replay another network's targets.
+                last, seen, cached = self.known.get(source, (None, 0, []))
+                if last == address and time.monotonic() - seen <= 300:
+                    found += cached
                 continue
+            current = []
             for r in rows:
                 if r["status"] != "running" or r.get("location", "local") != "local":
                     continue
@@ -168,11 +175,11 @@ class Community:
                     game = {"zomboid":"Project Zomboid","palworld":"Palworld"}.get(r["game"])
                     dest = r.get("address")
                 if game and dest:
-                    found.append(dict(Game=game, Session=r["id"], Address=dest, Version=r.get("gameVersion") or ""))
+                    current.append(dict(Game=game, Session=r["id"], Address=dest, Version=r.get("gameVersion") or ""))
+            self.known[source] = (address, time.monotonic(), current)
+            found += current
         if getattr(self.app, "home_paused", False) or self.harbor.bind != address:
-            for room in found:
-                room.update(Address="", Restricted=True, Players=[])
-            return dict(IP="", Rooms=found)
+            return dict(IP="", Rooms=[dict(room, Address="", Restricted=True, Players=[]) for room in found])
         return dict(IP=address, Rooms=found)
 
     def _feed(self, stream, ending):
@@ -181,7 +188,7 @@ class Community:
                 try:
                     report = self.report()
                 except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
-                    pass  # Never guess. The companion drops its last report after 15 seconds.
+                    pass  # Never guess. The companion keeps its last report for a few minutes.
                 else:
                     stream.write(json.dumps(report).encode()+b"\n")
                     stream.flush()

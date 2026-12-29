@@ -93,7 +93,7 @@ def _plan(data):
 def _stage_local(name, folder, required):
     """Match hashes in the pinned instance. Ignore every path from the exported archive."""
     todo = dict(required)
-    with prism._directory(prism.INSTANCES / name / "minecraft/mods") as source:
+    with prism._directory(prism.game_folder(prism.INSTANCES / name) / "mods") as source:
         for filename, token in prism._mods(source):
             if not todo:
                 break

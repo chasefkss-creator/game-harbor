@@ -263,6 +263,9 @@ func (h *Host) runServer(ctx context.Context, run *session, opts Launch) error {
 	if err := lockFile(lock); err != nil {
 		return errors.New("This world is already open in another Game Harbor window.")
 	}
+	if err := serverStopped(dir); err != nil {
+		return err
+	}
 	spec := opts.World.Pack.loaderRelease()
 	phase := func(text string) {
 		h.mu.Lock()

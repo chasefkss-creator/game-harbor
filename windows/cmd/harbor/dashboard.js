@@ -1,5 +1,21 @@
 const el = id => document.getElementById(id);
 const call = (Action, fields = {}) => window.harborRequest("SESSION_KEY", {Action, ...fields});
+// Community answers arrive later, so a slow connection never freezes the window.
+const communityWaiting = new Map();
+let communityCalls = 0;
+function communityReply(id, ok, value) {
+  const waiting = communityWaiting.get(String(id));
+  communityWaiting.delete(String(id));
+  if (waiting) waiting[ok ? 0 : 1](value);
+}
+const communityRequest = payload => new Promise((resolve, reject) => {
+  const ID = String(++communityCalls);
+  communityWaiting.set(ID, [resolve, reject]);
+  call("community", {ID, Players:JSON.stringify(payload)}).catch(error => {
+    communityWaiting.delete(ID);
+    reject(error);
+  });
+});
 const games = [
   ["minecraft","Minecraft",0],
   ["valheim","Valheim",1],
@@ -334,7 +350,7 @@ for(const id of ["openFriend","returnFriend"]) on(id,async()=>{
 });
 function initializeDashboard(){
  el('openPackHelper').onclick=async()=>{try{await call("packHelper");el("helperMsg").textContent="Check your browser. Paste the host’s code there and review the pack before importing."}catch(e){el("helperMsg").textContent=String(e)}}
-  startCommunity(payload=>call("community",{Players:JSON.stringify(payload)}),null,()=>call("getPrism"));
+  startCommunity(communityRequest,null,()=>call("getPrism"));
   renderFriends(el("access"));
   setupNavigation();
   load("").then(()=>{

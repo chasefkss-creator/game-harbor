@@ -78,6 +78,9 @@ func writeValheim(path string, value any) error {
 	}
 	defer os.Remove(f.Name())
 	err = json.NewEncoder(f).Encode(value)
+	if err == nil {
+		err = f.Sync() // A power cut must not leave an empty file.
+	}
 	closeErr := f.Close()
 	if err != nil {
 		return err
@@ -208,7 +211,7 @@ func handleValheim(home, action, payload string) (any, error) {
 	cmd := exec.Command(exe, "--valheim-worker")
 	cmd.Stdin = strings.NewReader(string(input))
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: 0x10, HideWindow: true}
-	if err := cmd.Start(); err != nil {
+	if err := startListening(cmd.Start); err != nil {
 		return nil, err
 	}
 	go cmd.Wait()
@@ -292,6 +295,13 @@ func valheimWorker() bool {
 		}
 		defer kernel.NewProc("FreeConsole").Call()
 	}
+	// Outlive the stop signal until the server has saved, and never pass on
+	// an inherited setting that would make the server ignore it.
+	if !keepOnCtrlC() {
+		status("Could not create the private Valheim session.", "")
+		return true
+	}
+	ignoreCtrlC(false)
 	os.Remove(filepath.Join(root, "stop"))
 	status("Starting…", "")
 	network, err := preflight.Load(home)
@@ -313,7 +323,7 @@ func valheimWorker() bool {
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	stdout, err := cmd.StdoutPipe()
 	cmd.Stderr = cmd.Stdout
-	if err != nil || cmd.Start() != nil {
+	if err != nil || startWithWorldLock(cmd, lock) != nil {
 		status("Could not start Valheim Dedicated Server. Verify its Steam installation.", "")
 		return true
 	}

@@ -6,7 +6,7 @@ Host and join game servers with friends. Game Harbor is a standalone tool for ho
 
 Choose a game under the lighthouse or open a saved server. For Minecraft, use **Find a modpack** and search by name. Game Harbor sets the Minecraft version from the pack. Search covers all versions and loaders by default. Some results are available only as files for a separate launcher.
 
-### [Download Game Harbor for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.14/Game-Harbor-Lighthouse-Setup-x64.exe)
+### [Download Game Harbor for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.15/Game-Harbor-Lighthouse-Setup-x64.exe)
 
 Run **Game-Harbor-Lighthouse-Setup-x64.exe** on Windows 10 or 11. Choose your trusted home network and click **Install Game Harbor**. The installer opens the lighthouse dashboard and adds Game Harbor to Start. Setup installs Microsoft WebView2 if needed. This preview is unsigned. If Windows displays a SmartScreen warning, check the download source and compare the SHA-256 checksum with the release before deciding whether to install.
 
@@ -26,9 +26,9 @@ Windows joined Iron’s Magic hosted on Linux, and Linux joined Magic and ritual
 
 [Windows setup and supported packs](windows/README.md) · [Connection help](docs/windows-host.md)
 
-### [Download Game Harbor for Linux (.zip)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.14/Game-Harbor-Lighthouse-Preview-14-linux-x64.zip)
+### [Download Game Harbor for Linux (.zip)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.15/Game-Harbor-Lighthouse-Preview-15-linux-x64.zip)
 
-Extract the ZIP and run `Install Game Harbor.sh`. [Pack Helper for Linux](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.14/Game-Harbor-Pack-Helper-linux-amd64) is optional. Windows includes Pack Helper.
+Extract the ZIP and run `Install Game Harbor.sh`. [Pack Helper for Linux](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.15/Game-Harbor-Pack-Helper-linux-amd64) is optional. Windows includes Pack Helper.
 
 ### [Game Harbor for Android · Companion Preview 3](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.13/Game-Harbor-Android-Preview-3.apk)
 
@@ -45,7 +45,7 @@ Supported packs include published Fabric releases in the catalog and Fabulously 
 
 For first-time Forge setup on Linux x64, close Prism, including its tray icon, before selecting **Install & join**. On systems with zlib-ng, Game Harbor uses a verified compression library for the installer. If Prism was open, quit it and retry **Play in Prism**.
 
-Other Forge and NeoForge releases remain file downloads. The server uses default settings and omits client-only files. The player profile includes verified supported client settings. Both players should use Preview 14. Custom packs, old saves that lack a release reference, local file imports, manually added mods and packs requiring unsupported files still need manual setup. You can use **Play in Prism** to choose an existing matching profile. A Minecraft version alone cannot guarantee that mods match.
+Other Forge and NeoForge releases remain file downloads. The server uses default settings and omits client-only files. The player profile includes verified supported client settings. Both players should use Preview 15. Custom packs, old saves that lack a release reference, local file imports, manually added mods and packs requiring unsupported files still need manual setup. You can use **Play in Prism** to choose an existing matching profile. A Minecraft version alone cannot guarantee that mods match.
 
 Older Fabric versions can generate files that Game Harbor cannot verify for reuse. In that case another installation may create a full second profile. Settings, screenshots and saves remain in the original.
 

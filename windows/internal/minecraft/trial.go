@@ -125,6 +125,9 @@ func BackupWorld(root string, w World) (Backup, error) {
 	if lockFile(lock) != nil {
 		return Backup{}, errors.New("Stop this world before backing it up.")
 	}
+	if err = serverStopped(source); err != nil {
+		return Backup{}, err
+	}
 	id, err := newID()
 	if err != nil {
 		return Backup{}, err

@@ -41,7 +41,7 @@ def listing(h):
         for row in db.execute("""SELECT r.*,l.name AS label FROM requests r LEFT JOIN door_labels l ON l.world=r.id
                                  WHERE r.actor=? AND r.game='minecraft' AND r.status='stopped'
                                    AND r.backup=1 AND r._trial=0 AND r._friend_game=''
-                                 ORDER BY r.created DESC LIMIT 100""", (OWNER,)):
+                                 ORDER BY r.created DESC""", (OWNER,)):
             try:
                 _source(h, db, row["id"])
                 worlds.append(dict(id=row["id"], name=row["label"] or _title(row),

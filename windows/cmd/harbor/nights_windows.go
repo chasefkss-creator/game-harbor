@@ -86,19 +86,11 @@ func (a *app) readNights() error {
 	return nil
 }
 func (a *app) saveNights() error {
-	// A failed write invalidates the in-memory plans. A later server stop
-	// must never persist that cleared state over the last good file.
+	// After a failed save the plans are cleared. Never write that over the file.
 	if !a.night.loaded {
-		return errors.New("Reopen Game Night to reload your plans before saving.")
+		return errors.New("Reload Game Night before saving.")
 	}
-	b, e := json.Marshal(a.night.Plans)
-	if e != nil {
-		return e
-	}
-	p := a.nightFile()
-	if e = os.WriteFile(p+".tmp", b, 0600); e == nil {
-		e = os.Rename(p+".tmp", p)
-	}
+	e := writeValheim(a.nightFile(), a.night.Plans)
 	if e != nil {
 		a.night.loaded = false
 		a.night.Plans = nil
@@ -281,23 +273,35 @@ func (a *app) enableLAN() error {
 			http.NotFound(w, r)
 			return
 		}
-		a.gate.Lock()
-		defer a.gate.Unlock()
-		if a.night.server != s {
+		// A slow guest must not hold the dashboard while the reply is sent.
+		reply, active := a.guestReply(s, q)
+		if !active {
 			return
 		}
-		v, e := a.guest(q)
-		if e != nil {
-			v = map[string]string{"error": e.Error()}
-		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(v)
+		w.Write(reply)
 	})
 	a.night.server = s
 	a.night.url = origin
 	go s.Serve(l)
 	a.startAccounts()
 	return nil
+}
+func (a *app) guestReply(s *http.Server, q nightInput) ([]byte, bool) {
+	a.gate.Lock()
+	defer a.gate.Unlock()
+	if a.night.server != s {
+		return nil, false
+	}
+	v, e := a.guest(q)
+	if e != nil {
+		v = map[string]string{"error": e.Error()}
+	}
+	reply, e := json.Marshal(v)
+	if e != nil {
+		return []byte(`{"error":"Unable to prepare the reply."}`), true
+	}
+	return append(reply, '\n'), true
 }
 func (a *app) guest(q nightInput) (any, error) {
 	if q.Op == "info" || q.Op == "bridge" {
@@ -387,7 +391,7 @@ func (a *app) finished() {
 	if a.world.ID == "" || !a.minecraftIdle() {
 		return
 	}
-	if a.night.auto {
+	if a.night.auto && a.readNights() == nil {
 		for i, p := range a.night.Plans {
 			if p.ID == a.night.active {
 				a.night.Plans[i].Status = a.host.Status().State

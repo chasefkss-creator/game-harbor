@@ -25,6 +25,9 @@ func CopyWorld(root string, w World, name string) (World, error) {
 	if lockFile(lock) != nil {
 		return World{}, errors.New("Stop this world before copying it.")
 	}
+	if err = serverStopped(source); err != nil {
+		return World{}, err
+	}
 	save := filepath.Join(source, "world")
 	if !w.Generated(root) {
 		return World{}, errors.New("Start and save this world first.")

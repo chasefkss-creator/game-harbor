@@ -69,6 +69,8 @@ func TestMinecraftFixture(t *testing.T) {
 			_ = os.WriteFile("whitelist.json", []byte(`[{"name":"Alex","uuid":"01234567-1234-1234-1234-123456789abc"}]`), 0600)
 		case "whitelist add Robin":
 			_ = os.WriteFile("whitelist.json", []byte(`[{"name":"Alex","uuid":"01234567-1234-1234-1234-123456789abc"},{"name":"Robin","uuid":"11111111-1234-1234-1234-123456789abc"}]`), 0600)
+		case "whitelist add Steve":
+			_ = os.WriteFile("whitelist.json", []byte(`[{"name":"Alex","uuid":"01234567-1234-1234-1234-123456789abc"},{"name":"Steve","uuid":"01234567-1234-1234-1234-123456789abd"}]`), 0600)
 		case "save-all flush":
 			_ = os.WriteFile("saved-fixture", []byte("flush requested"), 0600)
 		case "stop":

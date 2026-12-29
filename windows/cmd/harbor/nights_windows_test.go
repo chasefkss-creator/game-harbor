@@ -2,7 +2,6 @@ package main
 
 import (
 	"gameharbor/windows/internal/minecraft"
-	"os"
 	"testing"
 	"time"
 )
@@ -58,17 +57,14 @@ func TestFailedPlanSavePreservesPreviousPlans(t *testing.T) {
 	if err := a.saveNights(); err != nil {
 		t.Fatal(err)
 	}
-	tmp := a.nightFile() + ".tmp"
-	if err := os.Mkdir(tmp, 0700); err != nil {
-		t.Fatal(err)
-	}
+	// Force a real write failure without damaging the last good plans.
+	home := a.home
+	a.home = a.nightFile() // an ordinary file cannot be a directory
 	a.night.Plans[0].ID = "new"
 	if err := a.saveNights(); err == nil || a.night.loaded {
 		t.Fatal("write failure was ignored")
 	}
-	if err := os.Remove(tmp); err != nil {
-		t.Fatal(err)
-	}
+	a.home = home
 	if err := a.saveNights(); err == nil {
 		t.Fatal("stored empty state after write failure")
 	}

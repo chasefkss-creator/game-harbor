@@ -627,6 +627,9 @@ var errRecovery = errors.New("An interrupted server session needs your attention
 // The UI only sees opaque choices, bound to this exact set of sessions.
 func recoveryChoices(game DedicatedGame, prior, next string) ([]recoveryChoice, error) {
 	dir := filepath.Dir(filepath.Dir(next))
+	if recordedProcessRunning(filepath.Join(dir, "server.json")) {
+		return nil, errStillRunning
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -646,6 +649,23 @@ func recoveryChoices(game DedicatedGame, prior, next string) ([]recoveryChoice, 
 			continue
 		} else if !os.IsNotExist(e) {
 			return nil, errRecovery
+		}
+		// Also protect worlds from older builds without a process record.
+		// Windows refuses write access to an executable in use.
+		exe := javaServer
+		if game == Palworld {
+			exe = palServer
+		}
+		path := filepath.Join(engine, exe)
+		if _, e := os.Lstat(path); !os.IsNotExist(e) {
+			if e != nil || !directPath(path) {
+				return nil, errRecovery
+			}
+			f, e := os.OpenFile(path, os.O_RDWR, 0)
+			if e != nil {
+				return nil, errStillRunning
+			}
+			f.Close()
 		}
 		world := dedicatedWorld(engine, game)
 		info, e := os.Lstat(world)
@@ -707,7 +727,7 @@ func finishRecovery(choices []recoveryChoice) error {
 	return nil
 }
 
-func runServer(ctx context.Context, room HostRoom, local, installed string, ready func(), configure func(*exec.Cmd), signal func(int) bool) error {
+func runServer(ctx context.Context, room HostRoom, local, installed string, ready, recovered func(), configure func(*exec.Cmd), signal func(int) bool) error {
 	prior, next, err := roomSnapshot(local, room)
 	if err != nil {
 		return errors.New("Check this PC’s GameHarborWorlds folder and the original room. No existing save was replaced.")
@@ -716,12 +736,17 @@ func runServer(ctx context.Context, room HostRoom, local, installed string, read
 	if err != nil {
 		return err
 	}
-	prior, err = chooseDedicatedSave(choices, room.recovery, prior)
+	selected, err := chooseDedicatedSave(choices, room.recovery, prior)
 	if err != nil {
 		return err
 	}
+	if selected != prior {
+		recovered()
+		prior = selected
+	}
 	room.Resume = prior != ""
-	engine, err := os.MkdirTemp(filepath.Dir(filepath.Dir(next)), "run-")
+	dir := filepath.Dir(filepath.Dir(next))
+	engine, err := os.MkdirTemp(dir, "run-")
 	if err != nil {
 		return err
 	}
@@ -746,13 +771,32 @@ func runServer(ctx context.Context, room HostRoom, local, installed string, read
 		stdin.Close()
 		return ctx.Err()
 	}
-	if err := cmd.Start(); err != nil {
+	if err := startListening(cmd.Start); err != nil {
 		return errors.New("Could not launch the dedicated server. Verify its Steam installation.")
 	}
 	cleanup = false
-	ended := make(chan error, 1)
-	go func() { ended <- cmd.Wait() }()
-	if err := supervise(ctx, room, world, stdin, out, ended, func() bool { return signal(cmd.Process.Pid) }, cmd.Process.Kill, ready); err != nil {
+	record := filepath.Join(dir, "server.json")
+	if err := recordProcess(record, cmd.Process.Pid); err != nil {
+		// Recovery still checks the server program itself.
+		os.Remove(record)
+	}
+	ended, exited := make(chan error, 1), make(chan struct{})
+	go func() {
+		err := cmd.Wait()
+		close(exited)
+		ended <- err
+	}()
+	reachedReady := false
+	if err := supervise(ctx, room, world, stdin, out, ended, func() bool { return signal(cmd.Process.Pid) }, cmd.Process.Kill, func() {
+		reachedReady = true
+		ready()
+	}); err != nil {
+		select {
+		case <-exited:
+			// A failed start leaves a full server copy. Keep it only for new progress.
+			cleanup = !reachedReady && sameSave(world, prior, room.Game)
+		default:
+		}
 		return err
 	}
 	if !directPath(world) || os.Rename(world, next) != nil {
@@ -785,8 +829,8 @@ func steamApps() string {
 	return filepath.Join(steam, "steamapps")
 }
 
-func RunDedicated(ctx context.Context, room HostRoom, ready func()) error {
-	if !room.Valid() || ready == nil {
+func RunDedicated(ctx context.Context, room HostRoom, ready, recovered func()) error {
+	if !room.Valid() || ready == nil || recovered == nil {
 		return errInvalid
 	}
 	if err := ctx.Err(); err != nil {
@@ -813,19 +857,26 @@ func RunDedicated(ctx context.Context, room HostRoom, ready func()) error {
 	if windows.SetHandleInformation(lock, windows.HANDLE_FLAG_INHERIT, windows.HANDLE_FLAG_INHERIT) != nil {
 		return errors.New("Could not protect the active save. Restart Game Harbor and try again.")
 	}
-	return runServer(ctx, room, local, installed, ready, func(cmd *exec.Cmd) {
+	return runServer(ctx, room, local, installed, ready, recovered, func(cmd *exec.Cmd) {
 		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NEW_CONSOLE, AdditionalInheritedHandles: []syscall.Handle{syscall.Handle(lock)}}
 	}, signalServer)
 }
 
 // Only target the private console created for this child.
 func signalServer(pid int) bool {
+	consoleMu.Lock()
+	defer consoleMu.Unlock()
 	kernel := windows.NewLazySystemDLL("kernel32.dll")
 	if ok, _, _ := kernel.NewProc("AttachConsole").Call(uintptr(pid)); ok == 0 {
 		return false
 	}
-	defer kernel.NewProc("FreeConsole").Call()
-	if ok, _, _ := kernel.NewProc("SetConsoleCtrlHandler").Call(0, 1); ok == 0 {
+	defer func() {
+		kernel.NewProc("FreeConsole").Call()
+		// Delivery is asynchronous. Stop ignoring only once it has passed.
+		time.Sleep(time.Second)
+		ignoreCtrlC(false)
+	}()
+	if !ignoreCtrlC(true) {
 		return false
 	}
 	return windows.GenerateConsoleCtrlEvent(windows.CTRL_C_EVENT, 0) == nil
@@ -1071,6 +1122,7 @@ func handleDedicated(home, action, payload string) (any, error) {
 		s.cancel = cancel
 		s.done = make(chan struct{})
 		s.Status = "Preparing " + room.Name + " in an isolated folder. This can take several minutes."
+		note := ""
 		go func() {
 			defer cancel()
 			err := RunDedicated(ctx, room, func() {
@@ -1079,7 +1131,7 @@ func handleDedicated(home, action, payload string) (any, error) {
 				if ctx.Err() != nil {
 					return
 				}
-				s.Status = fmt.Sprintf("Running %s · %s", room.Name, s.Endpoint)
+				s.Status = fmt.Sprintf("Running %s · %s%s", room.Name, s.Endpoint, note)
 				s.Started = time.Now().UnixMilli()
 				if room.Hours > 0 {
 					time.AfterFunc(time.Duration(room.Hours)*time.Hour, func() {
@@ -1091,6 +1143,10 @@ func handleDedicated(home, action, payload string) (any, error) {
 						}
 					})
 				}
+			}, func() {
+				dedicatedMu.Lock()
+				defer dedicatedMu.Unlock()
+				note = " · Using a copy of the interrupted session you chose."
 			})
 			dedicatedMu.Lock()
 			defer dedicatedMu.Unlock()
