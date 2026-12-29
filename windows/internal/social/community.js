@@ -1,4 +1,4 @@
-function startCommunity(rpc){
+function startCommunity(rpc, phone=null){
  const $=id=>document.getElementById(id);
  let priorInbox, state={},page='friends',thread='',busy=false,prior,first=true,dirty=false;
  const node=(tag,text='',cls='')=>{const e=document.createElement(tag);e.textContent=text;e.className=cls;return e};
@@ -17,10 +17,11 @@ function startCommunity(rpc){
    setTimeout(()=>{if(c.isConnected)c.remove()},90000);
  }
  function copy(label,text){
+   if(phone)return button(label,()=>phone.copy(text,label==='Copy code'));
    return button(label,()=>{const a=node('textarea');a.value=text;document.body.append(a);a.select();
     try{note(document.execCommand('copy')?'Copied.':'Select the text to copy it.')}finally{a.remove()}});
  }
- function navigate(next){page=next;render()}
+ function navigate(next){if(phone)note('');page=next;render()}
  function action(label,Op,Target,ID){return button(label,()=>run(Op,{Target,ID}))}
  function render(){
   const s=state,me=s.Me?.Name,alerts=s.Alerts||0;
@@ -28,6 +29,7 @@ function startCommunity(rpc){
   $('communityTitle').hidden=!me && !!$('communityNav');
   $('communityTitle').textContent=me?name(s.Me):'Friends & chat';
   $('people').textContent='Friends & chat'+(alerts?' ('+alerts+')':'');
+  if(phone)phone.state(s,page);
   if(!me){priorInbox=undefined;$('liveInvites').replaceChildren();return;}
   const invites=(s.Invites||[]).filter(i=>i.To===me&&!i.Accepted).length;
   $('socialTabs').replaceChildren(...[['friends','Friends',s.Incoming?.length],['messages','Chat',s.Unread],['invites','Invitations',invites],['profile','Profile']].map(([id,label,n])=>{
@@ -55,7 +57,8 @@ function startCommunity(rpc){
      if(room.Game!=='Valheim')bar.append(button('Same Wi-Fi or Ethernet',()=>invite(false)));
     }
   }
-  if(!s.Rooms?.length)list.append(node('p','Start a server to invite friends here.'));
+  if(phone)list.append(node('p','Send a saved server address from Servers, or invite a friend from your hosting PC.'));
+  else if(!s.Rooms?.length)list.append(node('p','Start a server to invite friends here.'));
   else list.append(node('p','Invite works across homes when both players use the same online community. Keep Game Harbor open. Valheim needs Crossplay for friends away from home.'));
   const chats=s.Threads||[];
   const title=t=>t.Title||t.Members.filter(n=>n!==me).join(', ')||'Archived chat';
@@ -82,11 +85,13 @@ function startCommunity(rpc){
    const mine=i.From===me,r=i.Room,c=card(inbox,[r.Game,r.Version,r.Pack].filter(Boolean).join(' · '));
    c.append(node('p',(mine?'To '+i.To:'From '+i.From)+(i.Accepted?' · Accepted':' · Expires '+new Date(i.Until*1000).toLocaleTimeString())+(r.Relay?' · Game relay':'')));
    const bar=row(c);
-   if(!mine&&!i.Accepted)bar.append(button('Accept invite',()=>run('join',{ID:i.ID}),true));
-   if(!mine&&i.Accepted){
+   if(phone&&r.Relay&&!mine)c.append(node('p','Use the gaming PC to accept and play through this relay. Keep Game Harbor open on that PC.'));
+   else if(!mine&&!i.Accepted)bar.append(button('Accept invite',()=>run('join',{ID:i.ID}),true));
+   if(!mine&&i.Accepted&&!(phone&&r.Relay)){
     if(r.Address){
      c.append(node('p',(r.Game==='Minecraft'?'Minecraft Java → Multiplayer → Direct Connection · ':'Join details · ')+r.Address));
      bar.append(copy('Copy join details',r.Address));
+     if(phone)bar.append(button('Save server',()=>phone.save(i.From,r)));
      if(r.Game==='Minecraft'&&r.Relay&&r.Address.startsWith('127.0.0.1:')){
       const choose=button('Play in Prism',async()=>{
        choose.disabled=true;
@@ -95,7 +100,8 @@ function startCommunity(rpc){
         if(!result.Profiles?.length){note('Install a Minecraft '+r.Version+' profile in Prism first.');return}
         const picker=node('select');picker.setAttribute('aria-label','Matching Prism profile');
         for(const p of result.Profiles)picker.add(new Option([p.ID,p.Pack].filter(Boolean).join(' · '),p.ID));
-        choose.remove();bar.append(picker,button('Launch and join',()=>{
+        choose.remove();c.append(node('p','These profiles match Minecraft '+r.Version+'. Check the pack and any added mods. Extra gameplay mods may require the same mod on the server.'));
+        bar.append(picker,button('Launch and join',()=>{
          if(confirm('Launch '+picker.value+' and join '+i.From+'? Check that your mods match and keep Game Harbor open.'))run('play',{ID:i.ID,Name:picker.value},'Opening Prism Launcher…')
         },true));
        }catch(e){note(String(e))}finally{choose.disabled=false}
@@ -159,5 +165,6 @@ function startCommunity(rpc){
  on('makeGroup',()=>run('chat',{Target:value('groupMembers'),Text:value('groupName')}));
  on('sendMessage',()=>run('say',{ID:thread,Text:value('chatText')}));
  $('chatText').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)$('sendMessage').click()};
- run('poll');setInterval(()=>run('poll'),4500);
+ run('poll');setInterval(()=>{if(!phone||!document.hidden)run('poll')},4500);
+ if(phone)return {navigate, refresh:()=>run('poll')};
 }

@@ -6,7 +6,7 @@ Host and join game servers with friends. Game Harbor is a standalone tool for ho
 
 Choose a game under the lighthouse or open an existing server under **My servers**. For Minecraft, choose **Game settings → Modpack** to select a pack and match its Minecraft version. **Manage mods** opens the mod tools. **World tools** holds Game Night, World Story and backups.
 
-### [Download Game Harbor for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.10/Game-Harbor-Lighthouse-Setup-x64.exe)
+### [Download Game Harbor for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.11/Game-Harbor-Lighthouse-Setup-x64.exe)
 
 Run **Game-Harbor-Lighthouse-Setup-x64.exe** on Windows 10 or 11. Choose your trusted home network and click **Install Game Harbor**. The installer opens the lighthouse dashboard and adds Game Harbor to Start. Setup installs Microsoft WebView2 if needed.
 
@@ -20,9 +20,13 @@ Minecraft Java 26.3 players joined in both directions through an internet relay 
 
 [Windows setup and supported packs](windows/README.md) · [Connection help](docs/windows-host.md)
 
-### [Download Game Harbor for Linux (.zip)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.10/Game-Harbor-Lighthouse-Preview-10-linux-x64.zip)
+### [Download Game Harbor for Linux (.zip)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.11/Game-Harbor-Lighthouse-Preview-11-linux-x64.zip)
 
-Extract the ZIP and run `Install Game Harbor.sh`. [Optional player helpers](https://github.com/chasefkss-creator/game-harbor/releases/tag/v0.4.0-alpha.1) are available for guests joining a Linux host.
+Extract the ZIP and run `Install Game Harbor.sh`. [Pack Helper for Linux](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.11/Game-Harbor-Pack-Helper-linux-amd64) is optional. Windows includes Pack Helper.
+
+### [Game Harbor for Android · Companion Preview 1](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.11/Game-Harbor-Android-Preview-1.apk)
+
+Use the Android companion for friends, chat, invitations and saved server addresses. Open the guest controls your host shared in your browser. Use the gaming PC for hosting, mod installation and accepting relay invitations. [Phone setup and limitations](android/README.md).
 
 ## Linux host features
 

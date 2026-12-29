@@ -240,6 +240,85 @@ class PackChoice(unittest.TestCase):
             install.assert_called_once_with(self.root, "26.3")
             stage.assert_called_once_with(self.root, "26.3",self.root/"game")
 
+    def test_mixed_modrinth_pack_stages_only_verified_server_files(self):
+        # Synthetic equivalent of Ultimate Vanilla+ 26.4.1.2. No publisher files.
+        self.index["dependencies"] = {"minecraft":"26.4.1", "fabric-loader":"0.20.1"}
+        self.release.update(game_versions=["26.4.1"])
+        source = self.index["files"][0]
+        source["env"] = {"client":"required"}  # An omitted server side is required.
+        for path in ("mods/chat.jar.disabled", "resourcepacks/sky.zip", "shaderpacks/night.zip",
+                     "mods/client.jar", "mods/optional.jar"):
+            side = {"mods/client.jar":"unsupported", "mods/optional.jar":"optional"}.get(path, "required")
+            self.index["files"].append(dict(source, path=path, env=dict(client="required",server=side)))
+        client = archive({"fabric.mod.json": '{"id":"water","environment":"client"}'})
+        self.index["files"].append(dict(path="mods/water.jar", downloads=["https://cdn.modrinth.com"+PREFIX+"water.jar"],
+             fileSize=len(client), hashes={"sha512": sha512(client)}, env=dict(client="required",server="required")))
+        self.pack = archive({"modrinth.index.json": json.dumps(self.index),
+                             "overrides/config/settings.toml": b"unused",
+                             "overrides/shaderpacks/Shader.zip.txt": b"unused",
+                             "overrides/options.txt": b"unused"})
+        self.release["files"][0].update(size=len(self.pack), hashes={"sha512":sha512(self.pack)})
+        def fetch(host, path, limit, **kwargs):
+            if path == PREFIX+"water.jar":
+                kwargs["sink"].write(client)
+                return b""
+            return self.fetch(host, path, limit, **kwargs)
+        self.transfer.side_effect = fetch
+        with patch.object(runtimes, "_launcher", return_value=self.launcher) as launcher:
+            ready = self.prepare()
+        launcher.assert_called_once_with("26.4.1", "0.20.1")
+        self.assertEqual(ready["version"], "26.4.1")
+        target = self.root / "session"
+        target.mkdir()
+        runtimes.stage(self.root, ready["revision"], target)
+        self.assertEqual({p.name for p in target.iterdir()}, {"server.jar", "mods"})
+        self.assertEqual([p.read_bytes() for p in (target/"mods").iterdir()], [self.mod])
+        self.assertEqual(self.transfer.call_count, 3)  # Pack and two candidates.
+        self.launch.assert_not_called()
+
+    def test_unmarked_client_pack_matches_vanilla(self):
+        self.index["files"][0]["env"] = dict(client="required",server="unsupported")
+        self.make_pack()
+        with patch.object(runtimes, "_launcher") as launcher:
+            ready = self.prepare()
+            launcher.assert_not_called()
+        self.assertTrue(ready["clientOnly"])
+        self.assertEqual(self.transfer.call_count, 1)
+        self.assertEqual([p.name for p in (self.root/"profiles"/ready["revision"]).iterdir()], ["profile.json"])
+
+    def test_verified_client_descriptor_beats_required_server_hint(self):
+        self.mod = archive({"fabric.mod.json": '{"id":"water","environment":"client"}'})
+        self.index["files"][0].update(fileSize=len(self.mod), hashes=dict(sha512=sha512(self.mod)),
+                                      env=dict(client="required",server="required"))
+        self.make_pack()
+        with patch.object(runtimes, "_launcher") as launcher:
+            ready = self.prepare()
+            launcher.assert_not_called()
+        self.assertTrue(ready["clientOnly"])
+        self.assertEqual(self.transfer.call_count, 2)
+        self.assertEqual([p.name for p in (self.root/"profiles"/ready["revision"]).iterdir()], ["profile.json"])
+
+    def test_ambiguous_client_descriptor_cannot_trigger_vanilla_fallback(self):
+        self.mod = archive({"fabric.mod.json": '{"id":"bad","environment":"*","environment":"client"}'})
+        self.index["files"][0].update(fileSize=len(self.mod), hashes=dict(sha512=sha512(self.mod)))
+        self.make_pack()
+        result = self.finish(pack_choice.handle(self.h, PREPARE))
+        self.assertEqual(result["state"], "failed")
+        self.assertIn("Fabric mod descriptor", result["message"])
+        self.assertEqual(pack_choice.handle(self.h, None), {"profiles":[]})
+        self.launch.assert_not_called()
+
+    def test_no_vanilla_fallback_on_invalid_required_mod(self):
+        source = self.index["files"][0]
+        for row in (dict(source, env={"server":"not_supported"}), dict(source,path="mods/nested/server.jar"),
+                    dict(source,hashes={"sha512":"a"*128}), dict(source,path="mods/foo.jar.disabled")):
+            with tempfile.TemporaryDirectory() as temp, patch.object(catalog, "DOWNLOADS", Path(temp).resolve()):
+                self.index["files"] = [row]
+                self.make_pack()
+                self.assertEqual(self.finish(pack_choice.handle(self.h, PREPARE))["state"], "failed")
+        self.assertEqual(pack_choice.handle(self.h, None), {"profiles":[]})
+        self.launch.assert_not_called()
+
     def test_archive_version_and_loader_must_match(self):
         for deps in ({"minecraft":"1.20.5"}, {"quilt-loader":"0.25.4"}, {"fabric-loader":"bad"}):
             with patch.dict(self.index["dependencies"], deps), tempfile.TemporaryDirectory() as temp, \

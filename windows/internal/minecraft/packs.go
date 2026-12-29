@@ -11,14 +11,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 )
 
 func Vanilla(v string) Pack { return Pack{Name: "Vanilla", Game: v} }
@@ -37,7 +40,7 @@ func Presets() []Pack {
 
 var loaderID = regexp.MustCompile(`^0\.\d{1,3}\.\d{1,3}$`)
 var shaPattern = regexp.MustCompile("^[0-9a-f]{128}$")
-var cdn = regexp.MustCompile(`^https://cdn\.modrinth\.com/data/[a-zA-Z0-9]{8}/versions/[a-zA-Z0-9]{8}/[A-Za-z0-9._+%()\-]+\.jar$`)
+var cdn = regexp.MustCompile(`^https://cdn\.modrinth\.com/data/[a-zA-Z0-9]{8}/versions/(?:[a-zA-Z0-9]{8}|[0-9]{1,10}(?:[.][0-9]{1,10}){1,6}(?:(?:[+]|%2[Bb])[0-9]{1,10}(?:[.][0-9]{1,10}){0,6})?)/[A-Za-z0-9._+%()\-]+\.jar$`)
 
 func validURL(u string) bool {
 	if len(u) > 1024 || !cdn.MatchString(u) {
@@ -72,8 +75,76 @@ func (p Pack) validate() error {
 	return nil
 }
 
-// Import reads only the manifest. Archive paths and overrides are never
-// extracted. Decline packs that would silently lose server content.
+// Clean member names before classifying them. Nothing from a pack is extracted:
+// only required, enabled Fabric JARs from the pinned CDN enter the server.
+func safePackPath(name string) bool {
+	if len(name) > 1024 || !fs.ValidPath(name) || name == "." || strings.ContainsAny(name, "\\:") {
+		return false
+	}
+	return strings.IndexFunc(name, unicode.IsControl) < 0
+}
+
+func ignorableExtra(name string) bool {
+	folder, key, has := strings.Cut(strings.ToLower(name), "/")
+	if !has {
+		return folder == "readme.md" || folder == "readme.txt" || folder == "license" || folder == "license.txt" || folder == "icon.png"
+	}
+	switch folder {
+	case "client-overrides":
+		return true
+	case "overrides":
+		switch key {
+		case "modlist.md", "essential/config.toml", "options.txt", "optionsof.txt", "optionsshaders.txt", "icon.png", "servers.dat", "config/punchy_moves/tutorial_seen_v1":
+			return true
+		}
+		root, _, _ := strings.Cut(key, "/")
+		switch root {
+		case "resourcepacks", "shaderpacks", "screenshots", "icons", "assets":
+			return true
+		case "config", "data", "defaultconfigs":
+			if key == "config/server.conf" || strings.Contains(key, "/scripts/") || strings.Contains(key, "/hooks/") {
+				return false
+			}
+			switch path.Ext(key) {
+			case ".jpg", ".jpeg", ".config", ".lewidget", ".md", ".db", ".local", ".mcmeta", ".unpack_finished", ".json", ".json5", ".jsonc", ".toml", ".properties", ".cfg", ".ini", ".txt", ".yaml", ".yml", ".conf", ".png", ".lang", ".xml", ".snbt":
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func checkPackArchive(z *zip.Reader) (*zip.File, bool, error) {
+	var manifest *zip.File
+	var defaults bool
+	if len(z.File) > 8192 {
+		return nil, false, errors.New("Too many files in this Modrinth pack.")
+	}
+	seen := make(map[string]bool)
+	for _, f := range z.File {
+		name := strings.TrimSuffix(f.Name, "/")
+		key := strings.ToLower(name)
+		if !safePackPath(name) || seen[key] || f.Flags&1 != 0 || (!f.Mode().IsRegular() && !f.Mode().IsDir()) {
+			return nil, false, errors.New("Invalid or duplicate file in the Modrinth pack.")
+		}
+		seen[key] = true
+		if f.FileInfo().IsDir() {
+			continue
+		}
+		if name == "modrinth.index.json" {
+			manifest = f
+		} else if ignorableExtra(name) {
+			defaults = true
+		} else {
+			return nil, false, fmt.Errorf("This pack includes %q, which Game Harbor can’t install on a server. Choose its dedicated server version.", name)
+		}
+	}
+	if manifest == nil {
+		return nil, false, errors.New("Missing Modrinth manifest.")
+	}
+	return manifest, defaults, nil
+}
+
 func Import(file string) (Pack, error) {
 	info, err := os.Stat(file)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 64<<20 {
@@ -84,31 +155,19 @@ func Import(file string) (Pack, error) {
 		return Pack{}, errors.New("Could not open this Modrinth pack.")
 	}
 	defer z.Close()
-	var manifest *zip.File
-	for _, f := range z.File {
-		if f.FileInfo().IsDir() {
-			continue
-		}
-		switch {
-		case f.Name == "modrinth.index.json" && manifest == nil:
-			manifest = f
-		case strings.HasPrefix(f.Name, "client-overrides/"):
-		default:
-			return Pack{}, errors.New("This pack contains overrides or extra files. Use a Fabric pack with Modrinth downloads only.")
-		}
-	}
-	if manifest == nil {
-		return Pack{}, errors.New("Missing Modrinth manifest.")
+	manifest, defaults, err := checkPackArchive(&z.Reader)
+	if err != nil {
+		return Pack{}, err
 	}
 	raw, err := readMember(manifest, 2<<20)
 	if err != nil {
 		return Pack{}, err
 	}
 	var idx struct {
-		FormatVersion int
-		Name, Game    string
-		Dependencies  map[string]string
-		Files         []struct {
+		FormatVersion         int
+		Name, Game, VersionID string
+		Dependencies          map[string]string
+		Files                 []struct {
 			Path      string
 			Env       map[string]string
 			Downloads []string
@@ -119,14 +178,47 @@ func Import(file string) (Pack, error) {
 	if json.Unmarshal(raw, &idx) != nil || idx.Game != "minecraft" || idx.FormatVersion != 1 || len(idx.Dependencies) != 2 || idx.Dependencies["fabric-loader"] == "" {
 		return Pack{}, errors.New("Choose a Minecraft Java Fabric .mrpack. Other loaders are unsupported.")
 	}
-	p := Pack{Name: idx.Name, Game: idx.Dependencies["minecraft"], Loader: idx.Dependencies["fabric-loader"]}
+	p := Pack{Name: idx.Name, Game: idx.Dependencies["minecraft"], Loader: idx.Dependencies["fabric-loader"], ServerDefaults: defaults}
+	if v := strings.TrimSpace(idx.VersionID); v != "" && !strings.Contains(p.Name, v) && validTitle(p.Name+" · "+v) {
+		p.Name += " · " + v
+	}
+	if len(idx.Files) > 5000 {
+		return Pack{}, errors.New("Too many entries in the Modrinth manifest.")
+	}
+	seen := make(map[string]bool)
+	clientMods := false
 	for _, f := range idx.Files {
-		side := f.Env["server"]
-		if side == "unsupported" || side == "optional" {
+		key := strings.ToLower(f.Path)
+		target := key
+		if strings.HasPrefix(key, "mods/") && strings.HasSuffix(key, ".jar.disabled") {
+			target = strings.TrimSuffix(key, ".disabled")
+		}
+		if !safePackPath(f.Path) || seen[target] {
+			return Pack{}, errors.New("Invalid or duplicate path in the pack manifest.")
+		}
+		seen[target] = true
+		for side, rule := range f.Env {
+			if (side != "client" && side != "server") || (rule != "required" && rule != "optional" && rule != "unsupported") {
+				return Pack{}, errors.New("This pack has an unrecognized client or server rule.")
+			}
+		}
+		folder, base, _ := strings.Cut(key, "/")
+		jar := folder == "mods" && !strings.Contains(base, "/") && strings.HasSuffix(base, ".jar")
+		if side := f.Env["server"]; side == "unsupported" || side == "optional" {
+			if jar && f.Env["client"] != "unsupported" {
+				clientMods = true
+			}
 			continue
 		}
-		if side != "" && side != "required" || !strings.HasPrefix(f.Path, "mods/") || !strings.HasSuffix(f.Path, ".jar") || strings.ContainsAny(f.Path[5:], "/\\:") {
-			return Pack{}, errors.New("This pack requires files other than Fabric server mods.")
+		// Launchers can mark textures, shaders and explicitly disabled mods as
+		// required on both sides. They are never executable server dependencies.
+		if ((folder == "resourcepacks" || folder == "shaderpacks") && (strings.HasSuffix(base, ".zip") || strings.HasSuffix(base, ".zip.disabled"))) ||
+			(folder == "mods" && !strings.Contains(base, "/") && strings.HasSuffix(base, ".jar.disabled")) {
+			p.ServerDefaults = true
+			continue
+		}
+		if !jar {
+			return Pack{}, fmt.Errorf("This pack requires %q. Game Harbor only installs Fabric server mods.", f.Path)
 		}
 		m := Mod{SHA512: strings.ToLower(f.Hashes["sha512"]), Size: f.FileSize}
 		for _, link := range f.Downloads {
@@ -135,7 +227,13 @@ func Import(file string) (Pack, error) {
 				break
 			}
 		}
+		if m.URL == "" {
+			return Pack{}, fmt.Errorf("No verified Modrinth download is available for %q.", f.Path)
+		}
 		p.Mods = append(p.Mods, m)
+	}
+	if clientMods && len(p.Mods) == 0 && loaderID.MatchString(p.Loader) {
+		p.Loader = ""
 	}
 	if err := p.validate(); err != nil {
 		return Pack{}, err
@@ -216,32 +314,102 @@ func fetch(ctx context.Context, link string, max int64) ([]byte, error) {
 	return raw, nil
 }
 
-func verifyMod(raw []byte, m Mod) bool {
+// A distribution's server flag can disagree with the actual Fabric descriptor.
+// Check bytes first. A client-only JAR is skippable, a damaged JAR never is.
+func inspectMod(raw []byte, m Mod) (client bool, err error) {
+	bad := errors.New("Invalid Fabric mod metadata or download checksum.")
 	if int64(len(raw)) != m.Size || fmt.Sprintf("%x", sha512.Sum512(raw)) != m.SHA512 {
-		return false
+		return false, bad
 	}
 	z, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
-		return false
+		return false, bad
 	}
+	var descriptor *zip.File
 	for _, f := range z.File {
 		if f.Name == "fabric.mod.json" {
-			b, err := readMember(f, 1<<20)
-			var desc struct{ ID, Environment string }
-			// Use the same Fabric metadata tolerance as the profile reviewer and Pack Helper.
-			// The size and digest above always cover the original JAR.
-			b = bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))
-			for i, c := range b {
-				if c < 0x20 {
-					b[i] = ' '
-				}
+			if descriptor != nil {
+				return false, bad
 			}
-			return err == nil && json.Unmarshal(b, &desc) == nil && strings.TrimSpace(desc.ID) != "" && (desc.Environment == "" || desc.Environment == "*" || desc.Environment == "server")
+			descriptor = f
 		}
 	}
-	return false
+	if descriptor == nil {
+		return false, bad
+	}
+	b, err := readMember(descriptor, 1<<20)
+	if err != nil {
+		return false, bad
+	}
+	b = bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))
+	for i, c := range b {
+		if c < 0x20 {
+			b[i] = ' '
+		}
+	}
+	var desc struct{ ID, Environment string }
+	if json.Unmarshal(b, &desc) != nil || strings.TrimSpace(desc.ID) == "" {
+		return false, bad
+	}
+	switch desc.Environment {
+	case "client":
+		return true, nil
+	case "", "*", "server":
+		return false, nil
+	default:
+		return false, bad
+	}
+}
+func verifyMod(raw []byte, m Mod) bool {
+	client, err := inspectMod(raw, m)
+	return err == nil && !client
 }
 
+func stageRemoteMod(ctx context.Context, mods string, m Mod) error {
+	name := m.SHA512[:32] + ".jar"
+	if _, ok := verifiedLocal(mods, name, m); ok {
+		return nil
+	}
+	// Keep a client-only download outside mods, under its complete digest.
+	// Recheck its bytes and side every time. A forged skip marker must never
+	// cause a required server mod to be left out of an existing world.
+	cache := filepath.Join(filepath.Dir(mods), ".harbor-client-cache")
+	cached := m.SHA512 + ".bin"
+	target := filepath.Join(mods, name)
+	if _, err := os.Lstat(target); os.IsNotExist(err) {
+		if _, ok := verifiedSide(cache, cached, m, true); ok {
+			return nil
+		}
+	}
+	if info, err := os.Lstat(target); err == nil && (!info.Mode().IsRegular() || info.Size() > m.Size) {
+		return errors.New("A cached mod needs attention. Check " + name + ".")
+	} else if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	raw, err := fetch(ctx, m.URL, m.Size)
+	if err != nil {
+		return err
+	}
+	client, err := inspectMod(raw, m)
+	if err != nil {
+		return err
+	}
+	if client {
+		// Never leave an old or unverified file under a skipped JAR's name.
+		if _, err := os.Lstat(target); !os.IsNotExist(err) {
+			return errors.New("Move the unexpected client mod out of the server folder first.")
+		}
+		if err := os.Mkdir(cache, 0700); err != nil && !os.IsExist(err) {
+			return err
+		}
+		info, err := os.Lstat(cache)
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return errors.New("The client cache must be a local folder.")
+		}
+		return writeText(cache, cached, string(raw))
+	}
+	return writeText(mods, name, string(raw))
+}
 func ensureArtifact(ctx context.Context, dir, name, link string, max int64, verify func([]byte) bool) error {
 	path := filepath.Join(dir, name)
 	if info, err := os.Lstat(path); err == nil {
@@ -283,7 +451,8 @@ func stageLocalMod(dir, mods string, m Mod) error {
 	}
 	return writeText(mods, name, string(b))
 }
-func verifiedLocal(dir, name string, m Mod) ([]byte, bool) {
+func verifiedLocal(dir, name string, m Mod) ([]byte, bool) { return verifiedSide(dir, name, m, false) }
+func verifiedSide(dir, name string, m Mod, wantClient bool) ([]byte, bool) {
 	st, err := os.Lstat(dir)
 	if err != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
 		return nil, false
@@ -303,7 +472,11 @@ func verifiedLocal(dir, name string, m Mod) ([]byte, bool) {
 	}
 	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, m.Size+1))
-	return b, err == nil && verifyMod(b, m)
+	if err != nil {
+		return nil, false
+	}
+	client, err := inspectMod(b, m)
+	return b, err == nil && client == wantClient
 }
 
 func preparePack(ctx context.Context, dir string, p Pack) error {
@@ -354,8 +527,8 @@ func preparePack(ctx context.Context, dir string, p Pack) error {
 			}
 			continue
 		}
-		if err := ensureArtifact(ctx, mods, m.SHA512[:32]+".jar", m.URL, m.Size, func(raw []byte) bool { return verifyMod(raw, m) }); err != nil {
-			return err
+		if err := stageRemoteMod(ctx, mods, m); err != nil {
+			return fmt.Errorf("Could not prepare %s: %w", path.Base(m.URL), err)
 		}
 	}
 	return nil

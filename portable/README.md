@@ -2,7 +2,7 @@
 
 Host a game from your Linux PC and invite people from their own browsers. This is a local preview for testing on a trusted home network. Friends on Windows, phones and other computers need a browser to join Harbor and a compatible copy of the game to play.
 
-## Lighthouse Preview 10 · Linux x64
+## Lighthouse Preview 11 · Linux x64
 
 Select a game under the lighthouse. In **Minecraft → Game settings**, choose a prepared modpack or select **Browse more packs**. After preparing a pack, choose **Use in game settings** to return to your setup. Check the matching Minecraft version and the launch button before continuing. **Start server** launches directly. **Send request** waits for host approval. **World tools** holds Game Night, World Story and backups.
 

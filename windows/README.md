@@ -1,6 +1,6 @@
-# Game Harbor for Windows · Lighthouse Preview 10
+# Game Harbor for Windows · Lighthouse Preview 11
 
-## [Download Game Harbor for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.10/Game-Harbor-Lighthouse-Setup-x64.exe)
+## [Download Game Harbor for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.11/Game-Harbor-Lighthouse-Setup-x64.exe)
 
 Run **Game-Harbor-Lighthouse-Setup-x64.exe** on Windows 10 or 11. Choose your trusted home network and click **Install Game Harbor**. The installer opens the lighthouse dashboard and adds Game Harbor to Start. Setup installs Microsoft WebView2 if needed.
 
@@ -25,7 +25,7 @@ Minecraft Java 26.3 players joined in both directions through an internet relay 
 - **Vanilla** gives you 21 Minecraft Java releases from 1.20.5 through 26.4.1, including 26.3. Each saved server has its own version and world.
 - **[Fabulously Optimized 15.0.0](https://modrinth.com/modpack/fabulously-optimized/version/TB8JallB)** matches the server to vanilla 26.3. The graphics and client mods stay on the players’ PCs. This preset does not include any personal additions to the pack.
 - **Fabric performance** selects 26.3, Fabric Loader 0.20.1, [Lithium](https://modrinth.com/mod/lithium/version/W9og9eYF) and [FerriteCore](https://modrinth.com/mod/ferrite-core/version/d5ddUdiB). The server downloads these when you start it.
-- **Import .mrpack** reads a trusted Fabric pack and matches Minecraft and Fabric automatically. Only required server JARs with direct Modrinth CDN links and SHA-512 checksums are supported. Client-only and optional mods are skipped. Shared or server overrides, bundled files, Forge, NeoForge, Quilt and manual downloads are unsupported. Mods run with your Windows account’s permissions. Review the source before starting a modded server. Players install their matching client packs separately.
+- **Import .mrpack** reads a trusted Fabric pack and matches Minecraft and Fabric automatically. Only required server JARs with direct Modrinth CDN links and SHA-512 checksums are supported. Disabled, optional and client-only mods stay off the server. The host uses default settings for supported packs that include configuration, texture and shader files. Packs requiring server overrides, custom datapacks, embedded server downloads, scripts, Forge, NeoForge, Quilt or manual downloads are unsupported. Mods run with your Windows account’s permissions. Review the source before starting a modded server. Players install their matching client packs separately.
 
 Game Harbor includes no game or mod binaries. Files are downloaded on demand from Mojang, Fabric and Modrinth. This Windows preview focuses on Minecraft Java. Game Night, Open Door and photo sharing are home-network features. No router changes are made. Steam Workshop support depends on the game. The Prism tools are for Minecraft Java.
 

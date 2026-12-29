@@ -59,7 +59,7 @@ func TestSocialUI(t *testing.T) {
 	}); e != nil {
 		t.Fatal(e)
 	}
-	timeout := time.AfterFunc(18*time.Second, func() {
+	timeout := time.AfterFunc(50*time.Second, func() {
 		select {
 		case done <- "timeout":
 		default:
@@ -68,10 +68,30 @@ func TestSocialUI(t *testing.T) {
 	})
 	defer timeout.Stop()
 	html := strings.Replace(dashboard, "<!--COMMUNITY-->", social.Panel, 1)
+	var modrinthCheck string
+	if os.Getenv("GH_MODRINTH_UI_TEST") == "1" {
+		modrinthCheck = ` const search=el("modsPanel").querySelector("form[data-form=search]");
+ await wait(()=>search.elements.game.options.length);
+ search.elements.game.value="26.4.1";
+ search.elements.query.value="ultimate vanilla+";
+ search.requestSubmit();
+ const card=()=>[...el("modsPanel").querySelectorAll("[data-list=packs]>.panel")].find(c=>c.textContent.includes("Superduash"));
+ await wait(()=>card());
+ card().querySelector("button").click();
+ await wait(()=>card().querySelector('option[value="6aL9CY00"]'));
+ card().querySelector('select').value="6aL9CY00";
+ card().querySelector("select+button").click();
+ await wait(()=>!el("modCentre").open||el("modsPanel").querySelector("[role=alert]").textContent);
+ const picked=library.packs[el("pack").selectedIndex];
+ if(el("modCentre").open||picked.Mods?.length!==75||el("version").value!=="26.4.1"||el("name").value!=="Test server")throw Error("Ultimate Vanilla+ "+el("modsPanel").querySelector("[role=alert]").textContent);
+ el("submit").click();
+ await wait(()=>selectedWorld()?.Pack?.Game==="26.4.1");
+ if(selectedWorld().Pack.Mods.length!==75||!selectedWorld().Pack.ServerDefaults)throw Error("Pack did not persist");`
+	}
 	v.SetHtml(html + "<script>window.onerror=m=>qaResult(String(m));</script><script>" + artwork + "\n" + script + "\n" + settingsJS + "\n" + valheimJS + "\n" + dedicatedJS + "\n" + friendsJS + "\n" + social.Script + extras + `
 initializeDashboard();
 (async()=>{
- const wait=async test=>{for(let n=0;n<80;n++){if(test())return;await new Promise(r=>setTimeout(r,60))}throw Error("UI wait "+el("socialAlert").textContent)};
+ const wait=async test=>{for(let n=0;n<200;n++){if(test())return;await new Promise(r=>setTimeout(r,60))}throw Error("UI wait "+el("socialAlert").textContent)};
  el('people').click();
  el('registration').value='` + svc.Code + `';el('handle').value='alextest';el('register').click();
  await wait(()=>el('communityTitle').textContent.includes('alextest'));
@@ -98,6 +118,7 @@ initializeDashboard();
  }
  el("manageMods").click();
  if(!el("modCentre").open||!visible("modsPanel")||el("name").value!=="Test server")throw Error("Lost server settings");
+ ` + modrinthCheck + `
  el("closeMods").click();
  el("backHome").click();
  for(const button of document.querySelectorAll("[data-tool]")){

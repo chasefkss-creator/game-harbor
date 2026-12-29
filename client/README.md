@@ -36,7 +36,8 @@ After you request files, the helper sends the project and file IDs to `api.curse
 - Requires native Prism in a standard Windows installation folder or /usr/bin or /usr/local/bin on Linux. Flatpak, portable installs and other launchers may need a manual import.
 - For GH1, checks the approved Modrinth project, listed release, primary archive size and SHA-512 against the code and Modrinth, plus the Minecraft and Fabric versions in the manifest. These checks cannot prove a mod is safe. The helper does not sign or audit any third-party code.
 - Builds a fresh import archive containing only validated manifest fields and supported text overrides. Supports Modrinth CDN downloads of mods, resource packs and shader packs. Rejects other hosts, hooks, scripts, unusual paths, unsupported overrides and oversized packs. For unsupported content, use the exact Modrinth page to review the pack yourself. On a mismatch, get a fresh code.
-- Server-only manifest entries stay out of the client import. Before approval the helper shows how many were excluded. For Fabulously Optimized 15.0.0 (release TB8JallB), it also lists and omits two Crash Assistant blame-mods.jexl scripts and the embedded ModMenuHelper.zip. This can affect crash reports and menu artwork. The Modrinth page offers the original pack for manual review.
+- For published GH1 packs, a mod listed as .jar.disabled keeps that exact destination even when marked required. The helper refuses conflicting enabled and disabled paths. It preserves supported shader settings, resource pack settings and text configuration files in the new import.
+- Server-only manifest entries stay out of the client import. Before approval the helper shows how many were excluded. For Fabulously Optimized 15.0.0 (TB8JallB) and 16.1.0-alpha.3 (WeBjFcra), it also lists and omits two Crash Assistant blame-mods.jexl scripts and the embedded ModMenuHelper.zip. This can affect crash reports and menu artwork. The Modrinth page offers the original pack for manual review.
 - Prism downloads and verifies the Modrinth files. The helper leaves the import archive in a unique GameHarbor- folder in the user cache. After importing you may remove that folder. If you force-close the helper during file selection, a GameHarbor-check- folder can also remain in the cache. Close the helper before removing its temporary folders.
 - [Prism command reference](https://prismlauncher.org/wiki/getting-started/command-line-interface/). This helper passes only the import flag and the local archive path.
 
@@ -49,5 +50,7 @@ Requires Go 1.23 or newer. There are no third-party Go dependencies. The tests u
     CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -o Game-Harbor-Pack-Helper-windows-amd64.exe .
 
 The opt-in Fabulously Optimized parser check reads an existing local fo.json release record and fo.mrpack archive from the directory named by HARBOR_FO_FIXTURE. It uses a simulated project response, compares 50 client file entries and 46 text overrides in memory, and checks all three notices. It never runs the pack or writes a copy.
+
+To check both published Ultimate Vanilla+ releases for Minecraft 26.4.1, run `HARBOR_VANILLA_PLUS_CHECK=1 go test -count=1 -run VanillaPlus -v .` on Linux. This optional check contacts Modrinth to verify the release metadata and the pinned .mrpack archives in memory. It neither downloads the listed mods nor opens Prism.
 
 An actual Prism import on each OS and a multiplayer session still need testing. The preview executables are unsigned.

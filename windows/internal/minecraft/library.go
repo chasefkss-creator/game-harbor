@@ -26,6 +26,7 @@ type World struct {
 type Pack struct {
 	Name, Game, Loader string
 	Mods               []Mod
+	ServerDefaults     bool `json:",omitempty"`
 }
 type Mod struct {
 	URL, SHA512 string

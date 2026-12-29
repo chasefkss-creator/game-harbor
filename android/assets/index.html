@@ -1,0 +1,116 @@
+<!DOCTYPE html><html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<title>Game Harbor</title>
+</head><body>
+<svg style="position:absolute;width:0;height:0" xmlns="http://www.w3.org/2000/svg">
+<symbol id="calendarIcon" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4m8-4v4m-8 8h3m2 0h3"/></symbol>
+<symbol id="chatIcon" viewBox="0 0 24 24"><path d="M20.8 11.5a8.7 8.7 0 0 1-8.8 8.6c-1.4 0-2.8-.3-4-.9L3 21l1.5-5.1A8.7 8.7 0 0 1 12 2.9a8.7 8.7 0 0 1 8.8 8.6Z"/><path d="M8 10h8m-8 4h5"/></symbol>
+<symbol id="copyIcon" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2.5"/><path d="M15 5V4a1 1 0 0 0-1-1H6a2 2 0 0 0-2 2v10a1 1 0 0 0 1 1"/></symbol>
+<symbol id="zomboidScene" viewBox="0 0 300 164" preserveAspectRatio="xMidYMid slice">
+  <linearGradient id="rust" x2="0" y2="1"><stop stop-color="#544660"/><stop offset=".55" stop-color="#f6a273"/><stop offset="1" stop-color="#ce604a"/></linearGradient>
+  <path fill="url(#rust)" d="M0 0h300v164H0Z"/>
+  <circle cx="151" cy="54" r="31" fill="#ffc789" opacity=".3"/>
+  <circle cx="151" cy="54" r="22" fill="#ffe0a1"/>
+  <path fill="#d08274" d="M20 51h109l6 4H35zm131-8h28l10-5h98v4z"/>
+  <path fill="#764f54" d="M0 108V74h10v-8h16v13h17V53h19v15h9V37h19v31h15V54h8v25h9v-7h13v18h24V70h17v-7h11v13h26V60h16V49h18v11h8v27h15V34h30v91z"/>
+  <path fill="#393444" d="M0 87h36v-5h8v5h27V75h25v12h10v8h31v16h25V95h12v-9h33V74h31v7h13V70h27V49h22v115H0z"/>
+  <g fill="#232437">
+    <path d="m179 31 21-12 19 12zm4 3h33v21l-16 6-17-6z"/>
+    <path d="M186 47l-8 53m34-53 9 53m-39-17 32-22m-31 0 35 22m-31-22h26m-29 19h33" stroke="#232437" stroke-width="3"/>
+    <path d="M69 30h4v92h-4zM55 35h32v3H55z"/>
+    <path d="M0 45q38 7 57-12 43 29 106 25M0 46q27 9 85-10 40 18 61 18" fill="none" stroke="#232437" stroke-width="1.5"/>
+    <path d="m105 29 6 4 5-3-5 6zm16-7 5 3 5-2-5 5zm-14-6 5 3 4-3-4 5zM0 96h25l66 20h46l94-37h69v85H0Z"/>
+  </g>
+  <path fill="#101a29" d="M0 103h12V92h7v21h25V90h7v25h23V91h7v29h21V96h6v24h21v-16h6v18h29V99h6v12h31V93h6v11h30V84h8v11h20V78h8v12h27v74H0Z"/>
+</symbol>
+<symbol id="palworldScene" viewBox="0 0 300 164" preserveAspectRatio="xMidYMid slice">
+  <linearGradient id="mist" x2="0" y2="1"><stop stop-color="#237acc"/><stop offset=".56" stop-color="#90e3e1"/><stop offset="1" stop-color="#ddd6fb"/></linearGradient>
+  <path fill="url(#mist)" d="M0 0h300v164H0Z"/>
+  <circle fill="#fafbff" opacity=".48" cx="189" cy="49" r="37"/>
+  <path fill="#f7fedb" d="M141 40q2-7 10-6 5-10 15-6 16 0 18 8h21l7 4zm-114 7 4-6h39l6 6zm162 21q8-12 24-10 1-6 11-7 6-9 18-10 16 0 19 13l34 12z"/>
+  <path fill="#579abf" d="m0 92 33-26 25 20 24 4 43 15 49-27 23 1 22-17 54 5 27-14v111H0z"/>
+  <path fill="#316899" d="m0 77 49 22 45-6 66 25 58-17 38-24 44 3v84H0z"/>
+  <path fill="#233862" d="m62 62 63-2 31 8-16 16-8-3-14 34-6-13-9 2-4-13-13-4-2-10-14-2zm111-7 53-3-11 12-10-2-6 15-9-8-9-2zm-18 29h15l-9 14zm-86 7h11l-5 7z"/>
+  <path fill="#4fdc99" d="m57 65 25-12 35-2 36 11 5 7-36-2-36-6zm114-8 24-10 31 5-16 3-20 2z"/>
+  <path fill="#156666" d="m73 57 8-17 8 15 4-33 10 32 7-23 11 24 6-13 9 17zm108-5 7-13 6 9 6-23 6 23 7-10 5 14z"/>
+  <path fill="#93ffeb" d="m121 62 11 1-7 75h-4zm77-9h5l-5 44z"/>
+  <path fill="#194663" d="m0 86 58 27 46 9 35 14 42-16 43-10 28-32 48-5v91H0z"/>
+  <g fill="#103552"><use href="#fir" x="47" y="61"/><use href="#fir" x="66" y="83"/><use href="#fir" x="232" y="62"/><use href="#fir" x="244" y="71"/><use href="#fir" x="265" y="43"/></g>
+</symbol>
+<symbol id="closeIcon" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></symbol>
+<symbol id="drop" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="tick" viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></symbol>
+</svg>
+<header><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M3 25 21 3v23H3Z" fill="#b692ff"/><path d="M24 10 37 26H24Z" fill="#8052f8"/><path d="M2 29h36l-6 7H9Z" fill="#9a76ff"/></svg>Game Harbor<span id="user"></span></header>
+<main>
+<section id="home">
+<div class="hero"><svg class="nightSky" aria-hidden="true" viewBox="0 0 590 216" preserveAspectRatio="xMaxYMid slice">
+    <defs>
+      <linearGradient id="dusk" x1="0" x2="0" y1="0" y2="1">
+        <stop stop-color="#141834"/><stop offset=".46" stop-color="#4c498f"/><stop offset=".77" stop-color="#ec8d87"/><stop offset="1" stop-color="#ffcc89"/>
+      </linearGradient>
+      <linearGradient id="sea" x1="0" x2="0" y1="0" y2="1">
+        <stop stop-color="#6067ae"/><stop offset="1" stop-color="#151b3b"/>
+      </linearGradient>
+      <linearGradient id="beam"><stop stop-color="#ffdf9f" stop-opacity="0"/><stop offset="1" stop-color="#ffe3a1" stop-opacity=".85"/></linearGradient>
+      <radialGradient id="glow"><stop stop-color="#ffdaa2" stop-opacity=".54"/><stop offset="1" stop-color="#ffa4ab" stop-opacity="0"/></radialGradient>
+      <path id="fir" d="m0 0-7 17h3l-6 12h3l-6 11h11v6h4v-6h11L7 29h3L4 17h3Z"/>
+    </defs>
+    <path fill="url(#dusk)" d="M0 0h590v216H0z"/>
+    <g fill="#fff5db"><circle cx="392" cy="54" r="18"/><path d="m271 59 1-4 1 4 4 1-4 1-1 4-1-4-4-1zm183-42h2v2h-2zm-142 4h2v2h-2zm44 51h2v2h-2zm67-33h2v2h-2zm-89-7h2v2h-2zm210 22 1-3 1 3 3 1-3 1-1 3-1-3-3-1zm-86 25h2v2h-2zm-63-65h2v2h-2zm179 27h2v2h-2z"/></g>
+    <circle cx="392" cy="54" r="64" fill="url(#glow)"/>
+    <path d="M242 86h66l10-4h33l19 3h62l-32 4H275zM426 64h50l-12 3h-66zM520 110h50l8-3h12v9h-50z" fill="#c39fda" opacity=".45"/>
+    <path d="m0 125 200-41 97 35 45-18 27 9 39 20 40-20 19 5 39-18 35-7 49 8v84H0" fill="#514d88"/>
+    <path d="m0 127 243-8 56-14 69 28 63 21 27-22 71-26 61-28v99H0" fill="#383d72"/>
+    <path d="M0 150h590v66H0z" fill="url(#sea)"/>
+    <path d="M350 154h81m-72 5h51m-62 4h32m-11 4h54m-41 7h23m-13 3h27m-63 3h39m-18 7h24m-41 7h9m48-25h14m15 12h31m-114 27h30" stroke="#f8bdad" opacity=".62" stroke-width="2"/>
+    <path d="m506 65-237 61-7-72z" fill="url(#beam)" opacity=".75"/>
+    <path d="m425 158 13-15 21-2 26-15 40-4 12-10 19 1 20-13 14 1v75l-90-7z" fill="#1a2149"/>
+    <g fill="#111933"><use href="#fir" x="465" y="92"/><use href="#fir" x="481" y="101"/><use href="#fir" x="556" y="72"/><use href="#fir" x="572" y="64"/><use href="#fir" x="585" y="49"/></g>
+    <path d="M500 73h19l7 64h-34z" fill="#efe4cf"/><path d="m498 94 23-9 1 13-25 10zm-3 27 29-12 1 14-31 12z" fill="#de655f"/>
+    <path d="M511 72h9l7 66h-15z" fill="#22234e" opacity=".58"/>
+    <path d="M495 70h29v7h-29zM498 58l12-10 12 10zM502 126h6v11h-6z" fill="#151938"/>
+    <path d="M501 58h18v12h-18z" fill="#ffe7a1"/><path d="M510 58v12m0-22v-7" stroke="#161939" stroke-width="2"/>
+    <circle cx="510" cy="65" r="46" fill="url(#glow)"/>
+    <path d="m402 199 32-10 8-14 22-11 9-18 27-10 21-1 43-16 26 3v94H338z" fill="#10162e"/>
+    <g fill="#0b1026"><use href="#fir" x="528" y="95"/><use href="#fir" x="566" y="110"/><use href="#fir" x="535" y="114"/></g>
+    <path d="M275 172h57l-10 7h-38zM307 121v49h-29zm4 9 21 38h-21z" fill="#171d42"/>
+  </svg><h1>My servers</h1><p>Join friends from your phone.</p></div>
+<div class="pair"><button id="add" class="primary">Open invitation</button><button id="new">Save a server</button></div>
+<div id="recentSection" hidden><div class="title"><h2>Recent hosts</h2><button class="link" id="clear">Clear</button></div><div id="recent"></div></div>
+<div id="bookmarks"></div>
+<div id="start">
+<h2>Choose a game</h2>
+<p>Save an address, version and modpack for next time.</p>
+<div id="games"></div>
+</div>
+<div class="card hint" id="linkTip"><strong>Already on a PC?</strong><p>Use your Game Harbor profile on this phone to see invitations and chat with friends.</p><button class="link" id="connect">Link this phone →</button></div>
+<details class="help"><summary>What can I do on this phone?</summary><p>Open a home invitation on the same Wi-Fi as your host. Your browser keeps the pairing. Windows hosts can share saved worlds, stories and Game Nights. Linux hosts can also accept requests for new worlds.</p><p>Friends, chat and account invitations work anywhere your community can be reached. Run games, install mods and accept relay invitations on your gaming PC.</p></details>
+</section>
+<section id="community" hidden><!--COMMUNITY--></section>
+</main>
+<nav id="tabs" aria-label="Navigation">
+<button id="servers" aria-current="page"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 7h1M7 18h1"/></svg>Servers</button>
+<button id="communityNav"><svg viewBox="0 0 24 24"><path d="M21 11a9 8 0 0 1-12 8l-6 2 1-6a9 8 0 1 1 17-4ZM8 11h.2M12 11h.2M16 11h.2"/></svg><span id="people">Friends &amp; chat</span></button>
+<button id="inbox"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="m3 6 9 7 9-7"/></svg>Invites<b id="count" hidden></b></button>
+</nav>
+<dialog id="invitation">
+<h2>Open an invitation</h2><p>Paste the private home link from a trusted PC. Use the same Wi-Fi and open it in your regular browser.</p>
+<label>Invitation link<input type="password" autocomplete="off" id="url" maxlength="4096" placeholder="Paste a Game Harbor link"></label>
+<p>For a community code or a device code, use <button class="link" id="useAccount">Friends &amp; chat</button>.</p>
+<div class="pair"><button id="cancel">Cancel</button><button class="primary" id="open">Open link</button></div>
+</dialog>
+<dialog id="editor">
+<h2 id="title">Save a server</h2>
+<label>Game<select id="game"></select></label>
+<label>Server name<input id="name" maxlength="48" placeholder="Our world"></label>
+<label>Join address or code<input id="address" maxlength="120" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="Address and port"></label>
+<label>Version <small>Optional</small><input id="version" maxlength="24" placeholder="Game version"></label>
+<label>Modpack <small>Optional</small><input id="pack" maxlength="120" placeholder="Modpack name"></label>
+<p role="alert" id="warning"></p>
+<div class="pair"><button id="dismiss">Cancel</button><button id="store" class="primary">Save</button></div>
+</dialog>
+<link rel="stylesheet" href="phone.css">
+<script src="art.js"></script><script src="community.js"></script><script src="phone.js"></script></body></html>

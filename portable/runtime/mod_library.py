@@ -96,7 +96,7 @@ def _known(details):
         if "url" in info:
             match = custom_packs.CDN.fullmatch(info["url"])
             if match:
-                projects[("modrinth",match[1])] = match[2]
+                projects[("modrinth",match[1])] = info.get("release", match[2])
     return projects
 
 

@@ -27,7 +27,6 @@ else:
 MC = re.compile(r"(?:1\.20\.[56]|1\.21(?:\.[1-9][0-9]?)?|26\.[1-9][0-9]?(?:\.[1-9][0-9]?)?)")
 LOADER = re.compile(r"0\.[0-9]{1,3}\.[0-9]{1,3}")
 REVISION = re.compile("[a-f0-9]{64}")
-CDN_JAR = re.compile(r"https://cdn[.]modrinth[.]com(/data/[a-zA-Z0-9]{8}/versions/[a-zA-Z0-9]{8}/[^/?#\\\s]+[.]jar)")
 MAX_MODS = 500
 MAX_JAR = 256 * 1024**2
 MAX_TOTAL = 1536 * 1024**2
@@ -76,12 +75,27 @@ def _plan(meta):
     if meta.get("environment") in ("client_only", "singleplayer_only", "client_only_server_optional"):
         raise ValueError("This version is for clients. Choose a pack that supports dedicated servers.")
     mods, total = {}, 0
+    client_mod = False
     for entry in index["files"]:
-        # Without an env field Modrinth files are required on both sides.
-        side = entry["env"].get("server") if "env" in entry else "required"
-        if side != "required" or not re.fullmatch(r"mods/[^/\\:]+[.]jar", entry["path"]):
+        # A disabled JAR, shader or resource pack is never a server mod, even
+        # when an exporter labels every indexed file as required on both sides.
+        path = entry["path"]
+        if not path.startswith("mods/") or not path.endswith(".jar"):
             continue
-        url = next((m[1] for u in entry["downloads"] if (m := CDN_JAR.fullmatch(u))), None)
+        env = entry.get("env", {})
+        if not isinstance(env, dict) or any(
+                key not in ("client", "server") or value not in ("required", "optional", "unsupported")
+                for key, value in env.items()):
+            raise ValueError("A mod has invalid client or server requirements.")
+        # An omitted side is required. Only explicit exclusions may skip a JAR.
+        if env.get("server", "required") != "required":
+            if env.get("client", "required") == "required":
+                client_mod = True
+            continue
+        if not re.fullmatch(r"mods/[^/\\:]+[.]jar", path):
+            raise ValueError("A required server mod uses an unsupported nested folder.")
+        url = next((u[len("https://"+catalog.CDN):] for u in entry["downloads"]
+                    if u.endswith(".jar") and not u.endswith("/.jar") and catalog.CDN_FILE.fullmatch(u)), None)
         if not url or not url.isascii() or any(c in unquote(url.split("/")[-1]) for c in "/\\%\x00"):
             raise ValueError("A required server mod lacks a direct Modrinth CDN download.")
         size, digest = entry["fileSize"], entry["hashes"]["sha512"].lower()
@@ -92,7 +106,7 @@ def _plan(meta):
         mods[digest] = (url, size)
         if total > MAX_TOTAL or len(mods) > MAX_MODS:
             raise ValueError("The server exceeds the limit of 500 mods or 1.5 GiB.")
-    if not mods:
+    if not mods and not client_mod:
         raise ValueError("This pack has no required server mod JARs on Modrinth.")
     return game, loader, mods
 
@@ -105,10 +119,15 @@ def _download(folder, digest, url, size):
         f.seek(0)
         if os.fstat(f.fileno()).st_size != size or hashlib.file_digest(f, "sha512").hexdigest() != digest:
             raise ValueError("A required server mod failed download verification.")
-        with zipfile.ZipFile(f) as jar:
-            if "fabric.mod.json" not in jar.namelist() or jar.getinfo("fabric.mod.json").file_size > 1024**2:
-                raise ValueError("A required JAR does not have a supported Fabric mod descriptor.")
-            mod = json.loads(jar.read("fabric.mod.json").decode("utf-8-sig"), strict=False)
+        # Use the same bounded, unambiguous Fabric descriptor as local Prism exports.
+        if __package__:
+            from . import custom_packs
+        else:
+            import custom_packs
+        try:
+            mod = custom_packs._descriptor(f)
+        except ValueError:
+            raise ValueError("A required JAR does not have a supported Fabric mod descriptor.") from None
     if mod.get("environment") == "client":
         path.unlink()
         return False
@@ -177,20 +196,18 @@ def _prepare(root, project, version, update, expected=None):
     game, loader, mods = _plan(meta)
     if expected and (game, "Fabric " + loader) != expected:
         raise ValueError("The published pack differs from the installed Minecraft or Fabric version. Pick a release manually.")
-    client_only = meta.get("clientOnly") is True
+    client_only = not mods
     title = (meta["title"] + " · " + meta["number"])[:180]
     update(title=title, version=game, loader="Fabric " + loader,
-           message="Matching Minecraft…" if client_only else "Verifying the Fabric launcher…")
+           message="Matching Minecraft…" if client_only else "Checking required server mods…")
     profiles = root / "profiles"
     with prism._directory(profiles, create=True):
         pass
     if shutil.disk_usage(profiles).free < sum(size for _, size in mods.values()) + 512*1024**2:
         raise ValueError("Free more space on the PC before preparing this pack.")
-    launcher = b"" if client_only else _launcher(game, loader)
     with tempfile.TemporaryDirectory(dir=profiles, prefix=".prepare-") as tmp:
         folder = Path(tmp)
         if not client_only:
-            (folder / "server.jar").write_bytes(launcher)
             (folder / "mods").mkdir(mode=0o700)
         files = {}
         deadline = time.monotonic() + 900
@@ -200,8 +217,16 @@ def _prepare(root, project, version, update, expected=None):
             update(message=f"Verifying required server mods · {i} of {len(mods)}")
             if _download(folder / "mods", digest, path, size):
                 files[digest] = size
-        if not files and not client_only:
-            raise ValueError("The pack contains only client mods. Choose a dedicated server pack.")
+        # Some releases mark client-only JARs as required on both sides. Only
+        # a verified client descriptor returns False. Bad downloads still fail.
+        if mods and not files:
+            (folder / "mods").rmdir()
+            client_only = True
+        launcher = b""
+        if not client_only:
+            update(message="Verifying the Fabric launcher…")
+            launcher = _launcher(game, loader)
+            (folder / "server.jar").write_bytes(launcher)
         manifest = dict(title=title, version=game, loader="Fabric " + loader, files=files,
                         project=project, release=version, pack=meta["sha512"],
                         launcher="" if client_only else hashlib.sha512(launcher).hexdigest())

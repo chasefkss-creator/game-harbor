@@ -332,3 +332,56 @@ func TestPrismMetadataIsStrict(t *testing.T) {
 		}
 	}
 }
+
+func TestUltimateVanillaSharing(t *testing.T) {
+	file := os.Getenv("HARBOR_ULTIMATE_VANILLA")
+	if file == "" {
+		t.Skip("set HARBOR_ULTIMATE_VANILLA for the original published file")
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mods, err := publishedMods(data, &exportProfile{Minecraft: "26.4.1", Loader: "0.20.1", project: "kUSmramu", release: "6aL9CY00"})
+	if err != nil || len(mods) == 0 {
+		t.Fatal("published client mods", len(mods), err)
+	}
+	t.Log("Active client JARs", len(mods))
+}
+
+func TestLegacyPrismOrigin(t *testing.T) {
+	hash := strings.Repeat("d", 128)
+	meta := map[string]any{"download.hash-format": "sha512", "download.hash": hash, "download.mode": "url", "download.url": "https://cdn.modrinth.com/data/sGmHWmeL/versions/1.1.1%2B1.17/mixintrace-1.1.1%2B1.17.jar", "update.modrinth.mod-id": "sGmHWmeL", "update.modrinth.version": "LGYOH4RN", "x-prismlauncher-version-number": "1.1.1+1.17"}
+	if source, ok := exportOrigin(meta, "", hash); !ok || source.URL != meta["download.url"] {
+		t.Fatal("lost verified legacy URL")
+	}
+	record := map[string]string{}
+	for k, v := range meta {
+		record[k] = v.(string)
+	}
+	if id, release := sourceOrigin(record, sourceMeta{sha512: hash}); id != "modrinth/sGmHWmeL" || release != "LGYOH4RN" {
+		t.Fatal(id, release)
+	}
+	meta["x-prismlauncher-version-number"] = "1.0"
+	if _, ok := exportOrigin(meta, "", hash); ok {
+		t.Fatal("wrong version number")
+	}
+}
+
+func TestFOClientSharing(t *testing.T) {
+	const extra = "overrides/config/crash_assistant/scripts/log_analysis/blame-mods.jexl"
+	if !exportHelperSkips(exportOptimize, "WeBjFcra", extra) || exportHelperSkips(exportOptimize, "WeBjFcra", extra+".txt") || exportHelperSkips("other123", "WeBjFcra", extra) || exportHelperSkips(exportOptimize, "newer123", extra) {
+		t.Fatal("unexpected helper exclusion")
+	}
+	if file := os.Getenv("HARBOR_FO16"); file != "" {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mods, err := publishedMods(data, &exportProfile{Minecraft: "26.4.1", Loader: "0.20.1", project: exportOptimize, release: "WeBjFcra"})
+		if err != nil || len(mods) == 0 {
+			t.Fatal(len(mods), err)
+		}
+		t.Log("FO client mods", len(mods))
+	}
+}

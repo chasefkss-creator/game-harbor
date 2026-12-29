@@ -174,6 +174,25 @@ class Sources(unittest.TestCase):
             with self.assertRaises(ValueError):
                 api.resolve(MR, GAME, "Project1", "Release1")
 
+    def test_manual_display_version_checks_decoded_filename(self):
+        def resolve(url):
+            row = dict(self.release, version_number="old+1", files=[dict(self.file, url=url)])
+            return self.mr_resolve(row=row)
+        url = MR_URL.replace("Release1", "old%2B1")
+        for leaf in ("My%20Mod+1.jar", "My%20Mod%2B1.jar", "My%20Mod%2b1.jar"):
+            item = resolve(url.rsplit("/", 1)[0] + "/" + leaf)
+            self.assertTrue(item["manual"])
+            self.assertEqual(item["download"], "")
+            with self.assertRaises(ValueError):
+                api.download(item, io.BytesIO())
+        for bad in (url.replace("Project1", "Project2"), url.replace("old%2B1", "old%2B2"),
+                    url.replace(".com/", ".com.evil/"), url.replace("My", "Other"),
+                    url.replace("My", "%2E%2E%2FMy"), url.replace("My", "../My"),
+                    url.replace("My", "%5cMy"), url.replace("%20", "%252f"),
+                    url + "#fragment", url + "?query", url.replace("%20", "%ff")):
+            with self.subTest(url=bad), self.assertRaises(ValueError):
+                resolve(bad)
+
     def test_unsafe_modrinth_file_and_source_rejected(self):
         for change in [dict(filename="CON.jar"), dict(filename="../bad.jar"), dict(size=2**32),
                        dict(url=MR_URL + "#fragment"), dict(url=MR_URL.replace("Project1", "Project2")),

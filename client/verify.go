@@ -24,8 +24,8 @@ const maxPack = 256 << 20
 
 var (
 	codePattern = regexp.MustCompile(`(?:^|[^A-Za-z0-9_])GH1\.([A-Za-z0-9]{8})\.([A-Za-z0-9]{8})\.(1\.20\.[56]|1\.21(?:\.[1-9][0-9]?)?|26\.[1-9][0-9]?(?:\.[1-9][0-9]?)?)\.(0\.[0-9]{1,3}\.[0-9]{1,3})\.([0-9a-f]{128})(?:$|[^a-zA-Z0-9_])`)
-	cdnPath     = regexp.MustCompile("^/data/[A-Za-z0-9]{8}/versions/[A-Za-z0-9]{8}/[^/]+$")
-	safePart    = regexp.MustCompile("^[a-zA-Z0-9_+@() .\\[\\],!~-]{1,160}$")
+	cdnPath     = regexp.MustCompile("^/data/[A-Za-z0-9]{8}/versions/(?:[A-Za-z0-9]{8}|[0-9]{1,10}(?:[.][0-9]{1,10}){1,6}(?:[+][0-9]{1,10}(?:[.][0-9]{1,10}){0,6})?)/[^/]+$")
+	safePart    = regexp.MustCompile("^[a-zA-Z0-9_+@() .\\[\\],!~&'§-]{1,160}$")
 	hash1       = regexp.MustCompile("^[0-9a-fA-F]{40}$")
 	hash512     = regexp.MustCompile("^[0-9a-fA-F]{128}$")
 	unsupported = errors.New("This release contains unsupported files or settings. Review its exact release on Modrinth before deciding whether to import manually.")
@@ -194,11 +194,19 @@ func option(name string) bool {
 	if key == "options.txt" || key == "optionsof.txt" || key == "optionsshaders.txt" {
 		return true
 	}
+	// These are text settings, not the underlying shader ZIPs or mod binaries.
+	switch key {
+	case "data/fabric_default_resource_packs.json", "data/serilum/cache/config/mod_toggles.json", "config/punchy_moves/tutorial_seen_v1":
+		return true
+	}
+	if strings.HasPrefix(key, "shaderpacks/") && strings.Count(key, "/") == 1 && strings.HasSuffix(key, ".zip.txt") {
+		return true
+	}
 	if !strings.HasPrefix(key, "config/") || strings.Contains(key, "/scripts/") || strings.Contains(key, "/hooks/") {
 		return false
 	}
 	switch filepath.Ext(key) {
-	case ".json", ".json5", ".jsonc", ".properties", ".toml", ".cfg", ".ini", ".yml", ".yaml", ".txt":
+	case ".json", ".json5", ".jsonc", ".properties", ".toml", ".conf", ".cfg", ".ini", ".yml", ".yaml", ".txt":
 		return true
 	}
 	return false
@@ -219,10 +227,17 @@ func (c invitation) index(raw []byte, info *prepared, allowEmpty bool) ([]byte, 
 	needed := make([]entry, 0, len(m.Files))
 	for _, f := range m.Files {
 		dest := strings.ToLower(f.Path)
-		if paths[dest] || !localName(f.Path) || strings.Count(f.Path, "/") != 1 || f.Size <= 0 || f.Size > maxPack || !hash1.MatchString(f.Hashes.SHA1) || !hash512.MatchString(f.Hashes.SHA512) || len(f.Downloads) != 1 {
+		// Preserve the publisher's disabled marker even if the manifest marks
+		// the mod required. The CDN still serves a .jar. Reserve both spellings
+		// so enabling a disabled mod in Prism cannot overwrite a sibling.
+		target := dest
+		if strings.HasPrefix(dest, "mods/") && strings.HasSuffix(dest, ".jar.disabled") {
+			target = strings.TrimSuffix(dest, ".disabled")
+		}
+		if paths[target] || !localName(f.Path) || strings.Count(f.Path, "/") != 1 || f.Size <= 0 || f.Size > maxPack || !hash1.MatchString(f.Hashes.SHA1) || !hash512.MatchString(f.Hashes.SHA512) || len(f.Downloads) != 1 {
 			return nil, unsupported
 		}
-		paths[dest] = true
+		paths[target] = true
 		total += f.Size
 		if total > 2<<30 {
 			return nil, unsupported
@@ -233,7 +248,7 @@ func (c invitation) index(raw []byte, info *prepared, allowEmpty bool) ([]byte, 
 		} else if !strings.HasPrefix(dest, "mods/") {
 			return nil, unsupported
 		}
-		if !strings.HasSuffix(dest, ext) || !strings.HasSuffix(strings.ToLower(cdn(f.Downloads[0])), ext) {
+		if !strings.HasSuffix(target, ext) || !strings.HasSuffix(strings.ToLower(cdn(f.Downloads[0])), ext) {
 			return nil, unsupported
 		}
 		for side, rule := range f.Env {
@@ -255,10 +270,10 @@ func (c invitation) index(raw []byte, info *prepared, allowEmpty bool) ([]byte, 
 	return json.Marshal(m)
 }
 
-// Only the three extras reviewed for this release may be omitted. Other
+// Only the three extras reviewed for these two releases may be omitted. Other
 // unexpected entries still stop the import instead of silently changing a pack.
 func (c invitation) skipExtra(name string) bool {
-	if c.Project != "1KVo5zza" || c.Release != "TB8JallB" {
+	if c.Project != "1KVo5zza" || (c.Release != "TB8JallB" && c.Release != "WeBjFcra") {
 		return false
 	}
 	switch name {

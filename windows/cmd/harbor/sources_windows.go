@@ -46,19 +46,18 @@ const (
 )
 
 var (
-	sourceGame    = regexp.MustCompile(`^(?:1\.20\.[56]|1\.21(?:\.[1-9][0-9]?)?|26\.[1-9][0-9]?(?:\.[1-9][0-9]?)?)$`)
-	sourceFile    = regexp.MustCompile(`^[a-zA-Z0-9_+@() .\[\],!~-]{1,156}\.jar$`)
-	sourceDevice  = regexp.MustCompile(`(?i)^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$`)
-	sourceName    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 _+-]{0,47}$`)
-	sourceNumber  = regexp.MustCompile(`^[A-Za-z0-9_+-][A-Za-z0-9_.+-]{0,99}$`)
-	sourceSHA1    = regexp.MustCompile(`^[a-f0-9]{40}$`)
-	sourceTerm    = regexp.MustCompile(`^(>=|<=|=|>|<)?([0-9]+(?:\.[0-9]+){1,3})(\.[xX*])?$`)
-	sourceDigits  = regexp.MustCompile(`^[0-9]{1,10}$`)
-	curseID       = regexp.MustCompile(`^[1-9][0-9]{0,9}$`)
-	curseSlug     = regexp.MustCompile(`^[a-z0-9-]{1,100}$`)
-	curseLink     = regexp.MustCompile(`^https://edge\.forgecdn\.net/files/([0-9]{1,7})/([0-9]{1,3})/[^/?#\\]+$`)
-	modrinthSlug  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
-	modrinthIndex = regexp.MustCompile(`^https://cdn\.modrinth\.com/data/([a-zA-Z0-9]{8})/versions/([a-zA-Z0-9]{8})/[^/?#\\]+$`)
+	sourceGame   = regexp.MustCompile(`^(?:1\.20\.[56]|1\.21(?:\.[1-9][0-9]?)?|26\.[1-9][0-9]?(?:\.[1-9][0-9]?)?)$`)
+	sourceFile   = regexp.MustCompile(`^[a-zA-Z0-9_+@() .\[\],!~-]{1,156}\.jar$`)
+	sourceDevice = regexp.MustCompile(`(?i)^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$`)
+	sourceName   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 _+-]{0,47}$`)
+	sourceNumber = regexp.MustCompile(`^[A-Za-z0-9_+-][A-Za-z0-9_.+-]{0,99}$`)
+	sourceSHA1   = regexp.MustCompile(`^[a-f0-9]{40}$`)
+	sourceTerm   = regexp.MustCompile(`^(>=|<=|=|>|<)?([0-9]+(?:\.[0-9]+){1,3})(\.[xX*])?$`)
+	sourceDigits = regexp.MustCompile(`^[0-9]{1,10}$`)
+	curseID      = regexp.MustCompile(`^[1-9][0-9]{0,9}$`)
+	curseSlug    = regexp.MustCompile(`^[a-z0-9-]{1,100}$`)
+	curseLink    = regexp.MustCompile(`^https://edge\.forgecdn\.net/files/([0-9]{1,7})/([0-9]{1,3})/[^/?#\\]+$`)
+	modrinthSlug = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
 
 	errSourceItem    = errors.New("Choose a published Fabric mod for this Minecraft version.")
 	errSourceChanged = errors.New("The Prism profile changed. Choose the mod and review it again.")
@@ -998,10 +997,12 @@ func sourceOrigin(r map[string]string, m sourceMeta) (project, release string) {
 		}
 		return "", ""
 	}
-	match := modrinthIndex.FindStringSubmatch(r["download.url"])
-	if format == "sha512" && r["download.mode"] == "url" && match != nil &&
-		match[1] == r["update.modrinth.mod-id"] && match[2] == r["update.modrinth.version"] {
-		return "modrinth/" + match[1], match[2]
+	match := exactModrinthLink(r["download.url"], r["update.modrinth.mod-id"], r["update.modrinth.version"], r["x-prismlauncher-version-number"])
+	if format == "sha512" && r["download.mode"] == "url" && match != nil {
+		leaf, err := url.PathUnescape(match[3])
+		if err == nil && validSourceFile(leaf) {
+			return "modrinth/" + match[1], r["update.modrinth.version"]
+		}
 	}
 	return "", ""
 }

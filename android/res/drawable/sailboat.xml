@@ -1,0 +1,7 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <!-- Desktop pixel sailboat, inset for adaptive launcher masks. -->
+    <path android:fillColor="#FFFFFF" android:pathData="M12,7v5H7v-1h1v-1h1V9h1V8h1V7zM6,13h12v1h-1v1H7v-1H6z" />
+    <path android:fillColor="#70EFC1" android:pathData="M12,6h1v2h1v1h1v1h1v1h1v1h-4v1h-1zM6,16h2v1H6zM8,17h2v1H8zM10,16h4v1h-4zM14,17h2v1h-2zM16,16h2v1h-2z" />
+</vector>

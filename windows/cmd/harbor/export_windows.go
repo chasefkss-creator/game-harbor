@@ -48,10 +48,10 @@ var exportLocalMods = true
 
 var (
 	exportName   = regexp.MustCompile(`^[a-zA-Z0-9_+@() .\[\],!~-]{1,156}\.jar$`)
-	exportPart   = regexp.MustCompile(`^[a-zA-Z0-9_+@() .\[\],!~-]{1,160}$`)
+	exportPart   = regexp.MustCompile(`^[a-zA-Z0-9_+@() .\[\],!~&'§-]{1,160}$`)
 	exportDevice = regexp.MustCompile(`(?i)^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$`)
-	exportLink   = regexp.MustCompile(`^https://cdn\.modrinth\.com/data/([a-zA-Z0-9]{8})/versions/([a-zA-Z0-9]{8})/([^/?#\\]+)$`)
-	exportCDN    = regexp.MustCompile(`^/data/[A-Za-z0-9]{8}/versions/[A-Za-z0-9]{8}/[^/]+$`)
+	exportLink   = regexp.MustCompile(`^https://cdn\.modrinth\.com/data/([a-zA-Z0-9]{8})/versions/([a-zA-Z0-9]{8}|[0-9]{1,10}(?:[.][0-9]{1,10}){1,6}(?:(?:[+]|%2[Bb])[0-9]{1,10}(?:[.][0-9]{1,10}){0,6})?)/([^/?#\\]+)$`)
+	exportCDN    = regexp.MustCompile(`^/data/[A-Za-z0-9]{8}/versions/(?:[A-Za-z0-9]{8}|[0-9]{1,10}(?:[.][0-9]{1,10}){1,6}(?:[+][0-9]{1,10}(?:[.][0-9]{1,10}){0,6})?)/[^/]+$`)
 	exportSlug   = regexp.MustCompile(`^[a-z0-9-]{1,100}$`)
 	exportSHA1   = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
 	exportSHA512 = regexp.MustCompile(`^[0-9a-fA-F]{128}$`)
@@ -297,6 +297,22 @@ func exportEscape(name string) string {
 	return out.String()
 }
 
+// Prism identifies a release by ID, even if its old CDN URL uses the
+// author's version string. Never infer that ID just from a filename.
+func exactModrinthLink(link, project, release, number string) []string {
+	m := exportLink.FindStringSubmatch(link)
+	if m == nil || m[1] != project || !modrinthID.MatchString(release) {
+		return nil
+	}
+	if m[2] != release {
+		v, err := url.PathUnescape(m[2])
+		if err != nil || modrinthID.MatchString(m[2]) || v != number {
+			return nil
+		}
+	}
+	return m
+}
+
 // exportOrigin accepts a record only when it identifies the exact local bytes.
 func exportOrigin(record map[string]any, sha1Hash, sha512Hash string) (exportSource, bool) {
 	text := func(key string) string { s, _ := record[key].(string); return s }
@@ -320,8 +336,8 @@ func exportOrigin(record map[string]any, sha1Hash, sha512Hash string) (exportSou
 		}
 		return s, true
 	case mode == "url" && format == "sha512":
-		m := exportLink.FindStringSubmatch(text("download.url"))
-		if m == nil || m[1] != text("update.modrinth.mod-id") || m[2] != text("update.modrinth.version") {
+		m := exactModrinthLink(text("download.url"), text("update.modrinth.mod-id"), text("update.modrinth.version"), text("x-prismlauncher-version-number"))
+		if m == nil {
 			return exportSource{}, false
 		}
 		leaf, err := url.PathUnescape(m[3])
@@ -1005,15 +1021,22 @@ func exportHelperOption(name string) bool {
 	if key == "options.txt" || key == "optionsof.txt" || key == "optionsshaders.txt" {
 		return true
 	}
+	switch key {
+	case "data/fabric_default_resource_packs.json", "data/serilum/cache/config/mod_toggles.json", "config/punchy_moves/tutorial_seen_v1":
+		return true
+	}
+	if strings.HasPrefix(key, "shaderpacks/") && strings.Count(key, "/") == 1 && strings.HasSuffix(key, ".zip.txt") {
+		return true
+	}
 	if !strings.HasPrefix(key, "config/") || strings.Contains(key, "/scripts/") || strings.Contains(key, "/hooks/") {
 		return false
 	}
-	return slices.Contains([]string{".json", ".json5", ".jsonc", ".properties", ".toml", ".cfg", ".ini", ".yml", ".yaml", ".txt"}, filepath.Ext(key))
+	return slices.Contains([]string{".json", ".json5", ".jsonc", ".properties", ".toml", ".cfg", ".ini", ".yml", ".yaml", ".txt", ".conf"}, filepath.Ext(key))
 }
 
-// Pack Helper omits these three reviewed files from one release.
+// Pack Helper omits these three reviewed files from these two releases.
 func exportHelperSkips(project, release, name string) bool {
-	return project == exportOptimize && release == "TB8JallB" && slices.Contains([]string{
+	return project == exportOptimize && (release == "TB8JallB" || release == "WeBjFcra") && slices.Contains([]string{
 		"overrides/config/crash_assistant/scripts/log_analysis/blame-mods.jexl",
 		"overrides/config/modpack_defaults/config/crash_assistant/scripts/log_analysis/blame-mods.jexl",
 		"overrides/resourcepacks/ModMenuHelper.zip"}, name)
@@ -1080,11 +1103,15 @@ func publishedMods(raw []byte, p *exportProfile) (map[string]bool, error) {
 	usable := 0
 	for _, f := range m.Files {
 		path := strings.ToLower(f.Path)
-		if paths[path] || !exportHelperPath(f.Path) || strings.Count(f.Path, "/") != 1 || f.Size <= 0 || f.Size > 256<<20 ||
+		target := path
+		if strings.HasPrefix(path, "mods/") && strings.HasSuffix(path, ".jar.disabled") {
+			target = strings.TrimSuffix(path, ".disabled")
+		}
+		if paths[target] || !exportHelperPath(f.Path) || strings.Count(f.Path, "/") != 1 || f.Size <= 0 || f.Size > 256<<20 ||
 			!exportSHA1.MatchString(f.Hashes.SHA1) || !exportSHA512.MatchString(f.Hashes.SHA512) || len(f.Downloads) != 1 {
 			return nil, unsupported
 		}
-		paths[path] = true
+		paths[target] = true
 		if size += f.Size; size > 2<<30 {
 			return nil, unsupported
 		}
@@ -1094,7 +1121,7 @@ func publishedMods(raw []byte, p *exportProfile) (map[string]bool, error) {
 		} else if !mod {
 			return nil, unsupported
 		}
-		if !strings.HasSuffix(path, ext) || !strings.HasSuffix(strings.ToLower(exportCDNPath(f.Downloads[0])), ext) {
+		if !strings.HasSuffix(target, ext) || !strings.HasSuffix(strings.ToLower(exportCDNPath(f.Downloads[0])), ext) {
 			return nil, unsupported
 		}
 		for side, rule := range f.Env {
@@ -1102,7 +1129,7 @@ func publishedMods(raw []byte, p *exportProfile) (map[string]bool, error) {
 				return nil, unsupported
 			}
 		}
-		if f.Env["client"] == "unsupported" {
+		if f.Env["client"] == "unsupported" || path != target {
 			continue
 		}
 		usable++

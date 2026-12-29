@@ -167,14 +167,15 @@ def search(source, game, query):
     return dict(results=results, url=url, message="")
 
 
-def _cdn(source, project, release, name, url):
+def _cdn(source, project, release, name, url, number=None):
     """Bind provider, file ID and decoded basename. Never guess a missing URL."""
     if not isinstance(name, str) or not custom_packs._safe(name) or not isinstance(url, str):
         return ""
     if source == "modrinth":
-        prefix = f"https://{catalog.CDN}/data/{project}/versions/{release}/"
-        if not url.startswith(prefix):
+        match = catalog.cdn_release(url, project, release, number)
+        if not match:
             return ""
+        prefix = url[:match.start(3)]
     else:
         match = re.fullmatch(r"https://([a-z.]+)/files/([0-9]{1,7})/([0-9]{1,3})/([^/?#\\]+)", url)
         if (not match or match[1] != _CF_CDN
@@ -228,13 +229,17 @@ def _record(info, raw, row, game):
         sha1, sha512 = primary["hashes"]["sha1"].lower(), primary["hashes"]["sha512"].lower()
         if not re.fullmatch("[a-f0-9]{40}", sha1) or not re.fullmatch("[a-f0-9]{128}", sha512):
             raise ValueError(_INVALID)
-        address = _cdn(source, project, release, filename, primary["url"])
+        address = _cdn(source, project, release, filename, primary["url"], row["version_number"])
         if not address:
-            # Older URLs sometimes carry a display version instead of the release ID.
-            # Keep these visible as manual only so future exports stay ID-pinned.
+            # Unsupported older display versions remain manual only.
             number = row["version_number"]
-            if (not re.fullmatch("[A-Za-z0-9_+-][A-Za-z0-9_.+-]{0,99}", number)
-                    or not _cdn(source, project, quote(number, safe=""), filename, primary["url"])):
+            if not re.fullmatch("[A-Za-z0-9_+-][A-Za-z0-9_.+-]{0,99}", number):
+                raise ValueError(_INVALID)
+            prefix = f"https://{catalog.CDN}/data/{project}/versions/{quote(number, safe='')}/"
+            leaf = primary["url"].removeprefix(prefix)
+            if (not primary["url"].startswith(prefix) or not custom_packs._safe(filename)
+                    or not re.fullmatch(r"[^/?#\\\s]+", leaf)
+                    or unquote(leaf, errors="strict") != filename):
                 raise ValueError(_INVALID)
         url = info["url"] + "/version/" + release
         name, number = _text(row["name"]), _text(row["version_number"])
@@ -368,7 +373,7 @@ def download(item, sink):
     if source not in ("modrinth", "curseforge"):
         raise ValueError(_INVALID)
     project, release = _id(source, item.get("project")), _id(source, item.get("release"))
-    url = _cdn(source, project, release, item.get("file"), item.get("download"))
+    url = _cdn(source, project, release, item.get("file"), item.get("download"), item.get("number"))
     size = item.get("size")
     if (not url or url != item["download"] or type(size) is not int or not 0 < size <= runtimes.MAX_JAR
             or not isinstance(item.get("sha1"), str) or not re.fullmatch("[a-f0-9]{40}", item["sha1"])):

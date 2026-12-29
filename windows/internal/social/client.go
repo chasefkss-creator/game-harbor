@@ -14,12 +14,15 @@ import (
 )
 
 type Client struct {
-	mu      sync.Mutex
-	Home    string
-	IP      string
-	server  *Service
-	streams map[string]*bridge
-	beat    context.CancelFunc
+	// Companion disables all local hosting, game launch and relay listeners.
+	// Set it before the first Handle call and leave it fixed for the client's lifetime.
+	Companion bool
+	mu        sync.Mutex
+	Home      string
+	IP        string
+	server    *Service
+	streams   map[string]*bridge
+	beat      context.CancelFunc
 }
 type Screen struct {
 	Profiles []Installation
@@ -52,6 +55,16 @@ func (c *Client) Handle(q Request, rooms []Room) (Screen, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var result Screen
+	if c.Companion {
+		switch q.Op {
+		case "register", "link", "recover", "move", "forget", "logout", "poll", "unlink", "device", "backup",
+			"profile", "request", "accept", "remove", "block", "unblock", "mute", "chat", "say", "read", "join", "close":
+		default:
+			return result, errors.New("Use Game Harbor on your gaming PC for this action.")
+		}
+		rooms = nil
+		q.Device, q.Room = "", Room{}
+	}
 	file := filepath.Join(c.Home, "community-login.json")
 	var l login
 	data, e := os.ReadFile(file)
@@ -84,7 +97,7 @@ func (c *Client) Handle(q Request, rooms []Room) (Screen, error) {
 		}
 		q.Op = "poll"
 	}
-	if c.server == nil && (q.Op == "host" || l.Token != "" && strings.HasPrefix(l.Address, c.IP+":") && exists(filepath.Join(c.Home, "community", "service-key.json"))) {
+	if !c.Companion && c.server == nil && (q.Op == "host" || l.Token != "" && strings.HasPrefix(l.Address, c.IP+":") && exists(filepath.Join(c.Home, "community", "service-key.json"))) {
 		if c.IP == "" {
 			return result, errors.New("Choose your home network first.")
 		}
@@ -145,7 +158,11 @@ func (c *Client) Handle(q Request, rooms []Room) (Screen, error) {
 		}
 		q.Key = l.Token
 		l.Token = ""
-		q.Device, _ = os.Hostname()
+		if c.Companion {
+			q.Device = "Game Harbor Android"
+		} else {
+			q.Device, _ = os.Hostname()
+		}
 		if !valid(q.Device, 60) {
 			q.Device = "Game Harbor"
 		}
@@ -175,6 +192,26 @@ func (c *Client) Handle(q Request, rooms []Room) (Screen, error) {
 		}
 		if !found {
 			return result, errors.New("Start this game before inviting a friend.")
+		}
+	}
+	// Accepting a relay consumes it for one device. Keep it for the PC.
+	if c.Companion && q.Op == "join" {
+		inbox, err := l.call(Request{Op: "poll"})
+		if err != nil {
+			return result, err
+		}
+		found := false
+		for _, invite := range inbox.Invites {
+			if invite.ID == q.ID && invite.To == inbox.Me.Name && !invite.Accepted {
+				if invite.Room.Relay {
+					return result, errors.New("Accept this relay invitation on your gaming PC.")
+				}
+				found = true
+				break
+			}
+		}
+		if !found {
+			return result, denied
 		}
 	}
 	v, e := l.call(q)
@@ -221,7 +258,9 @@ func (c *Client) Handle(q Request, rooms []Room) (Screen, error) {
 	}
 	result.View = v
 	result.Rooms = rooms
-	c.syncBridges(l, &result)
+	if !c.Companion {
+		c.syncBridges(l, &result)
+	}
 	if local.Op == "play" || local.Op == "matches" {
 		return result, c.playLocal(local, &result)
 	}

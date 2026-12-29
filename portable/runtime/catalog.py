@@ -35,6 +35,12 @@ LOADERS = ("fabric", "forge", "neoforge", "quilt")
 LIMIT = 12
 MAX_PACK = 256 * 1024 * 1024
 ID = re.compile(r"[A-Za-z0-9]{8}")
+# Early Modrinth files used the numeric display version, e.g. 1.1.1%2B1.17.
+# Only a plus may be percent-encoded in this component. IDs used in API calls
+# and invitations remain exactly eight alphanumeric characters.
+LEGACY_NUMBER = r"[0-9]{1,10}(?:[.][0-9]{1,10}){1,6}(?:(?:[+]|%2[Bb])[0-9]{1,10}(?:[.][0-9]{1,10}){0,6})?"
+CDN_FILE = re.compile(r"https://cdn[.]modrinth[.]com/data/([A-Za-z0-9]{8})/versions/([A-Za-z0-9]{8}|"
+                      + LEGACY_NUMBER + r")/([^/?#\\\s]+)")
 ICONS = ThreadPoolExecutor(6, thread_name_prefix="catalog-icon")
 DOWNLOAD = threading.Lock()
 
@@ -143,6 +149,16 @@ def _search(body):
     return dict(results=results, total=page["total_hits"], offset=offset, limit=LIMIT)
 
 
+def cdn_release(url, project, release, number):
+    """Check the official URL against independently supplied release metadata."""
+    match = CDN_FILE.fullmatch(url)
+    if not match or match[1] != project or not ID.fullmatch(release):
+        return None
+    if match[2] == release or (re.fullmatch(LEGACY_NUMBER, match[2]) and unquote(match[2]) == number):
+        return match
+    return None
+
+
 def _release(project, release):
     version = _id(release["id"])
     if release["project_id"] != project or release["status"] != "listed":
@@ -152,10 +168,9 @@ def _release(project, release):
         raise ValueError("This version has no primary Modrinth pack.")
     file = files[0]
     name, size, digest = file["filename"], file["size"], file["hashes"]["sha512"]
-    prefix = f"https://{CDN}/data/{project}/versions/{version}/"
     url = file["url"]
-    if (not url.startswith(prefix) or not re.fullmatch(r"[^/?#\\\s]+", url[len(prefix):])
-            or unquote(url[len(prefix):], errors="strict") != name or not name.isprintable()
+    match = cdn_release(url, project, version, release["version_number"])
+    if (not match or unquote(match[3], errors="strict") != name or not name.isprintable()
             or any(c in name for c in "/\\%") or not re.fullmatch("[0-9a-fA-F]{128}", digest)
             or type(size) is not int or not 0 < size <= MAX_PACK):
         raise ValueError("The pack URL, size or checksum is invalid.")

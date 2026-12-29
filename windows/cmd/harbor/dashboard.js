@@ -111,9 +111,10 @@ function describePack() {
   if (pack.Game) el("version").value = pack.Game;
   el("version").disabled = !!pack.Game||!!selectedWorld();
   const release = library.versions.find(v => v.Version === el("version").value);
-  const detail = pack.Loader ? "Fabric " + pack.Loader + " · " + (pack.Mods || []).length + " server mods. Only use trusted mods." :
+  const detail = pack.Loader ? "Fabric " + pack.Loader + " · " + (pack.Mods || []).length + " listed mods. Client-only files stay off the server." :
     pack.Name === "Vanilla" ? "Use the same Minecraft version on each PC." : "Client pack only. The server runs matching vanilla Minecraft.";
-  el("requirements").textContent = detail + " Requires Java " + release.Java + " or newer.";
+  el("requirements").textContent = detail + " Requires Java " + release.Java + " or newer." +
+    (pack.ServerDefaults ? " This server uses default settings. Pack overrides, textures and shaders stay on players’ PCs." : "") + (pack.Loader ? " Only use trusted mods." : "");
 }
 function showWorld() {
   const world = selectedWorld();

@@ -16,8 +16,9 @@ import zipfile
 import zlib
 
 if __package__:
-    from . import client_packs, prism, runtimes
+    from . import catalog, client_packs, prism, runtimes
 else:
+    import catalog
     import client_packs
     import prism
     import runtimes
@@ -26,7 +27,7 @@ SIDES = ("client", "server", "both")
 FO = "1KVo5zza"  # Fabulously Optimized's public Modrinth project
 NAME = re.compile(r"[a-zA-Z0-9_+@() .\[\],!~-]{1,156}\.jar")
 DEVICE = re.compile(r"(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])", re.I)
-CDN = re.compile(r"https://cdn\.modrinth\.com/data/([a-zA-Z0-9]{8})/versions/([a-zA-Z0-9]{8})/([^/?#\\]+)")
+CDN = catalog.CDN_FILE
 CHANGED = "The Prism instance changed. Refresh the mod list before sharing."
 
 
@@ -77,12 +78,15 @@ def _source(data, hashes):
                 return data, hints
         if algorithm == "sha512" and download.get("mode") == "url":
             ids = data["update"]["modrinth"]
-            match = CDN.fullmatch(download["url"])
-            if match and (match[1], match[2]) == (ids["mod-id"], ids["version"]):
+            match = catalog.cdn_release(download["url"].replace(" ", "%20"), ids["mod-id"], ids["version"],
+                                        data.get("x-prismlauncher-version-number"))
+            if match:
                 leaf = unquote(match[3], errors="strict")
                 if _safe(leaf):
-                    return data, {"url": (f"https://cdn.modrinth.com/data/{match[1]}/versions/"
-                                          f"{match[2]}/" + quote(leaf, safe=""))}
+                    source = {"url": match.string[:match.start(3)] + quote(leaf, safe="")}
+                    if match[2] != ids["version"]:
+                        source["release"] = ids["version"]
+                    return data, source
     except (KeyError, ValueError, AttributeError, TypeError):
         pass
     return {}, {}
