@@ -21,9 +21,13 @@ import (
 	"time"
 )
 
-// The host reports every two seconds. Without a recent report no world is
-// treated as running.
-const reportLife = 15 * time.Second
+// The host reports every two seconds. A long backup can delay it, which must
+// not end invitations to a world that is still running. A closed pipe ends
+// this program at once, so an old report only means the host is busy.
+const (
+	reportLife = 5 * time.Minute
+	inviteLife = 15 * time.Second
+)
 
 type world struct {
 	social.Room
@@ -65,6 +69,12 @@ func (c *companion) follow(source io.Reader) {
 	}
 }
 
+func (c *companion) fresh() bool {
+	c.reportMu.Lock()
+	defer c.reportMu.Unlock()
+	return !c.seen.IsZero() && time.Since(c.seen) <= inviteLife
+}
+
 func (c *companion) current() report {
 	c.reportMu.Lock()
 	defer c.reportMu.Unlock()
@@ -95,6 +105,9 @@ func (c *companion) account(q social.Request) (social.Screen, error) {
 	defer c.callMu.Unlock()
 	if c.closed {
 		return social.Screen{}, errors.New("Friends & chat is closing.")
+	}
+	if q.Op == "invite" && !c.fresh() {
+		return social.Screen{}, errors.New("Game Harbor is busy with your worlds. Try the invitation again in a moment.")
 	}
 	now := c.current()
 	c.client.IP = now.IP

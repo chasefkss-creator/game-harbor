@@ -178,6 +178,9 @@ func (s *Service) Close() {
 func (s *Service) serve(ctx context.Context) {
 	defer close(s.done)
 	slots := make(chan bool, 96)
+	// One address must not hold every slot. Players behind one router share
+	// theirs, so leave room for several relays.
+	sources := sourceLimit{open: map[string]int{}, max: 32}
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
@@ -199,14 +202,49 @@ func (s *Service) serve(ctx context.Context) {
 		if e != nil {
 			return
 		}
+		ip := c.RemoteAddr().(*net.TCPAddr).IP.String()
+		if !sources.enter(ip) {
+			c.Close()
+			continue
+		}
 		select {
 		case slots <- true:
 		default:
+			sources.leave(ip)
 			c.Close()
 			continue
 		}
 		s.wg.Add(1)
-		go func() { defer s.wg.Done(); defer func() { <-slots }(); defer c.Close(); s.handle(ctx, c) }()
+		go func() {
+			defer s.wg.Done()
+			defer sources.leave(ip)
+			defer func() { <-slots }()
+			defer c.Close()
+			s.handle(ctx, c)
+		}()
+	}
+}
+
+type sourceLimit struct {
+	mu   sync.Mutex
+	open map[string]int
+	max  int
+}
+
+func (l *sourceLimit) enter(ip string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.open[ip] >= l.max {
+		return false
+	}
+	l.open[ip]++
+	return true
+}
+func (l *sourceLimit) leave(ip string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.open[ip]--; l.open[ip] <= 0 {
+		delete(l.open, ip)
 	}
 }
 func frame(c net.Conn, v any) error {

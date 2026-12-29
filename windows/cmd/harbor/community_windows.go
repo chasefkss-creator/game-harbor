@@ -3,18 +3,49 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"gameharbor/windows/internal/preflight"
 	"gameharbor/windows/internal/social"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 )
+
+var communityCallID = regexp.MustCompile(`^[0-9]{1,9}$`)
+
+// communityCall answers later. A community that cannot be reached would
+// otherwise hold the window until the connection times out.
+func (a *app) communityCall(r request, eval func(string)) error {
+	if !communityCallID.MatchString(r.ID) {
+		return errors.New("Invalid request.")
+	}
+	go func() {
+		v, err := a.socialAction(r.Players)
+		ok := err == nil
+		if err != nil {
+			v = err.Error()
+		}
+		reply, err := json.Marshal(v)
+		if err != nil {
+			ok, reply = false, []byte(`"Unable to read the community reply."`)
+		}
+		eval(fmt.Sprintf("communityReply(%s,%t,%s)", r.ID, ok, reply))
+	}()
+	return nil
+}
 
 func (a *app) socialAction(raw string) (any, error) {
 	var q social.Request
 	if json.Unmarshal([]byte(raw), &q) != nil {
 		return nil, errors.New("Invalid request.")
 	}
+	rooms, approve, err := a.communityRooms(q)
+	if err != nil {
+		return nil, err
+	}
+	a.communityMu.Lock()
+	defer a.communityMu.Unlock()
 	if a.community.IP == "" || q.Op == "host" {
 		conf, e := preflight.Load(a.home)
 		if e == nil && preflight.ValidateNetwork(conf.Network) == nil {
@@ -23,6 +54,25 @@ func (a *app) socialAction(raw string) (any, error) {
 			return nil, errors.New("Choose a home network first.")
 		}
 	}
+	v, err := sendCommunityRequest(q, approve, func(req social.Request) (social.Screen, error) { return a.community.Handle(req, rooms) })
+	if err == nil && v.Code == "" {
+		if v.Alerts > a.alerts && a.window != nil {
+			user := syscall.NewLazyDLL("user32.dll")
+			foreground, _, _ := user.NewProc("GetForegroundWindow").Call()
+			if foreground != a.window.Handle {
+				user.NewProc("FlashWindow").Call(a.window.Handle, 1)
+			}
+		}
+		a.alerts = v.Alerts
+	}
+	return v, err
+}
+
+// communityRooms reads local state only. It must never wait for the network.
+func (a *app) communityRooms(q social.Request) ([]social.Room, func() error, error) {
+	a.gate.Lock()
+	defer a.gate.Unlock()
+	a.finished()
 	var rooms []social.Room
 	var approve func() error
 	if room, ok := a.terrariaRoom(); ok {
@@ -35,9 +85,10 @@ func (a *app) socialAction(raw string) (any, error) {
 		if q.Op == "invite" && q.Room.Session == room.Session {
 			if !a.world.Anyone {
 				if q.Minecraft == "" {
-					return nil, errors.New("Ask your friend to set their Minecraft Java name first.")
+					return nil, nil, errors.New("Ask your friend to set their Minecraft Java name first.")
 				}
-				approve = func() error { return a.host.Approve(a.home, a.world, q.Minecraft) }
+				world := a.world
+				approve = func() error { return a.host.Approve(a.home, world, q.Minecraft) }
 			}
 		}
 	}
@@ -55,18 +106,7 @@ func (a *app) socialAction(raw string) (any, error) {
 		}
 	}
 	dedicatedMu.Unlock()
-	v, err := sendCommunityRequest(q, approve, func(req social.Request) (social.Screen, error) { return a.community.Handle(req, rooms) })
-	if err == nil && v.Code == "" {
-		if v.Alerts > a.alerts && a.window != nil {
-			user := syscall.NewLazyDLL("user32.dll")
-			foreground, _, _ := user.NewProc("GetForegroundWindow").Call()
-			if foreground != a.window.Handle {
-				user.NewProc("FlashWindow").Call(a.window.Handle, 1)
-			}
-		}
-		a.alerts = v.Alerts
-	}
-	return v, err
+	return rooms, approve, nil
 }
 
 // The community validates friendship, the current Java name and duplicate

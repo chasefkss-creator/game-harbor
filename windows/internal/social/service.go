@@ -503,8 +503,17 @@ func (h *Hub) change(d device, key string, q Request, v *View, now int64) error 
 				return err
 			}
 		}
+		started := 0
+		for _, t := range h.db.Threads {
+			if slices.Contains(t.Members, me) {
+				started++
+			}
+		}
+		if started >= 250 {
+			return errors.New("You have reached the chat limit. Use one of your existing chats.")
+		}
 		if len(h.db.Threads) >= 1000 {
-			return denied
+			return errors.New("This community has reached its chat limit.")
 		}
 		id := secret()
 		v.Current = id
@@ -615,6 +624,15 @@ func (h *Hub) view(key string, v *View, now int64) {
 			}
 		}
 	}
+	mine := 0
+	for _, t := range h.db.Threads {
+		if slices.Contains(t.Members, me) {
+			mine++
+		}
+	}
+	// Every poll carries these messages. Keep the reply far below the client's
+	// limit however many chats there are. Stored messages are not removed.
+	recent := min(200, max(5, 2000/max(1, mine)))
 	for _, t := range h.db.Threads {
 		if !slices.Contains(t.Members, me) {
 			continue
@@ -630,7 +648,7 @@ func (h *Hub) view(key string, v *View, now int64) {
 		}
 		copyT := *t
 		copyT.Unread = map[string]int{me: t.Unread[me]}
-		copyT.Messages = slices.Clone(t.Messages)
+		copyT.Messages = slices.Clone(t.Messages[max(0, len(t.Messages)-recent):])
 		v.Unread += t.Unread[me]
 		v.Threads = append(v.Threads, copyT)
 	}

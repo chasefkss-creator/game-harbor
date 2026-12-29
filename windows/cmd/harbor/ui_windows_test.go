@@ -48,7 +48,12 @@ func TestSocialUI(t *testing.T) {
 
 	defer v.Destroy()
 	done := make(chan string, 1)
-	if e = v.Bind("harborRequest", func(_ string, r request) (any, error) { return a.handle(r) }); e != nil {
+	if e = v.Bind("harborRequest", func(_ string, r request) (any, error) {
+		if r.Action == "community" {
+			return nil, a.communityCall(r, func(js string) { v.Dispatch(func() { v.Eval(js) }) })
+		}
+		return a.handle(r)
+	}); e != nil {
 		t.Fatal(e)
 	}
 	if e = v.Bind("qaResult", func(s string) {

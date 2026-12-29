@@ -60,6 +60,8 @@ type app struct {
 	live      social.Room
 	world     minecraft.World
 	alerts    int
+	// Never take gate while holding this. Community calls wait for the network.
+	communityMu sync.Mutex
 }
 
 //go:embed valheim.js
@@ -117,6 +119,9 @@ func main() {
 	err = view.Bind("harborRequest", func(token string, r request) (any, error) {
 		if token != key {
 			return nil, errors.New("Invalid dashboard session")
+		}
+		if r.Action == "community" {
+			return nil, a.communityCall(r, func(js string) { view.Dispatch(func() { view.Eval(js) }) })
 		}
 		return a.handle(r)
 	})
@@ -183,8 +188,6 @@ func (a *app) handle(r request) (any, error) {
 		return handleValheim(a.home, r.ID, r.Players)
 	case "dedicated":
 		return handleDedicated(a.home, r.ID, r.Players)
-	case "community":
-		return a.socialAction(r.Players)
 	case "openFriends":
 		return nil, a.openFriends(r.Name)
 	case "friends":
