@@ -454,7 +454,7 @@
       button.focus({preventScroll:true});
       text('nightError', button === $('nightDiscord') ?
         (plan?.packFile ? 'Invite copied. Attach the pack file too.' : 'Invite copied. Paste it into Discord.') :
-        button === $('nightPack') ? 'Paste the code in Game Harbor Pack Helper.' : 'Address copied.');
+        button === $('nightPack') ? 'Manual setup code copied for Game Harbor Pack Helper.' : 'Address copied.');
       copiedTimer = setTimeout(() => text('nightError',''), 3500);
     } catch {
       if (input.value === value) text('nightError','Select and copy the text below.');
@@ -471,8 +471,9 @@
     if (plan.status === 'live' && plan.online) {
       lines.push('', 'Ask the host for the game address if you’re on the approved player list.');
     }
-    if (plan.syncCode) lines.push('Paste this message in Game Harbor Pack Helper' +
-      (plan.syncCode.startsWith('GH2.') ? ' and select the attached .mrpack.' : '.'), plan.syncCode);
+    if (plan.syncCode) lines.push(plan.syncCode.startsWith('GH1.') ?
+      'When the server starts, ask for a Friends & chat invite. On your gaming PC, choose Invitations → Accept & check pack. Review it and choose Install & join only if you trust it. For manual setup, paste the code below into Game Harbor Pack Helper.' :
+      'Custom pack. Paste the code below into Game Harbor Pack Helper and select the attached .mrpack. Review it before importing.', plan.syncCode);
     copy(e.currentTarget, lines.join('\n'));
   };
   $('nightPack').onclick = e => { if (plan?.syncCode) copy(e.currentTarget, plan.syncCode); };

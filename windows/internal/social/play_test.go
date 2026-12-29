@@ -24,7 +24,7 @@ func TestProfileChoices(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	got := matchingProfiles(dir, "26.3")
+	got := matchingProfiles(dir, profileTarget{game: "26.3", loader: "vanilla"})
 	if len(got) != 1 || got[0].ID != "Test profile" || got[0].Pack != "FO 15" {
 		t.Fatal(got)
 	}

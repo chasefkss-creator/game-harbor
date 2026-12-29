@@ -159,6 +159,7 @@ dd{font-weight:680;color:var(--mint);font-size:1.15rem}
       <p id="limitations" class="note"></p>
       <p id="how" class="note" style="margin:12px 0"></p>
       <a id="attachment" hidden download>Download the custom pack to attach</a>
+      <a id="invitePack" href="/games#community" hidden>Open Friends &amp; chat</a>
       <button id="copy">Copy pack details for friends</button>
       <p role="status" id="copied"></p>
       <textarea id="manual" aria-label="Pack details to share" rows="4" readonly hidden></textarea>
@@ -259,6 +260,7 @@ dd{font-weight:680;color:var(--mint);font-size:1.15rem}
         () => ready(profile));
     }
   }
+  const automaticPack = profile => !profile.custom && profile.syncCode?.startsWith('GH1.');
   function ready(profile) {
     current = profile;
     show('profile');
@@ -266,8 +268,14 @@ dd{font-weight:680;color:var(--mint);font-size:1.15rem}
     $('minecraft').textContent = profile.version;
     $('loader').textContent = profile.loader;
     $('limitations').textContent = profile.message;
-    $('how').textContent = 'On each PC, open Game Harbor Pack Helper, paste the message and review the import.' +
-      (profile.missing?.length ? ' You will need separate copies of ' + profile.missing.join(', ') + '.' : '');
+    const automatic = automaticPack(profile);
+    $('invitePack').hidden = !automatic;
+    $('copy').textContent = automatic ? 'Copy details for manual setup' : 'Copy pack details for friends';
+    $('how').textContent = automatic ?
+      'Start your server, then open Friends & chat and choose Invite to Minecraft. Friends sign in to Prism Launcher, open Invitations in Game Harbor, choose Accept & check pack and then Install & join if they trust it.' :
+      profile.custom ? 'Send the code and matching .mrpack file together. Friends paste the code into Game Harbor Pack Helper, select the file and review the import.' +
+        (profile.missing?.length ? ' Get separate copies of ' + profile.missing.join(', ') + '.' : '') :
+      'This profile needs manual setup. Share the exact pack version and required files with your friends.';
     $('attachment').hidden = !profile.custom;
     if (profile.custom) $('attachment').href = profile.url;
     $('configure').href = '/harbor#configure=' + profile.revision;
@@ -281,14 +289,18 @@ dd{font-weight:680;color:var(--mint);font-size:1.15rem}
     const {version,loader,project,release} = profile;
     const link = [project,release].every(id => /^[A-Za-z0-9]{8}$/.test(id)) ?
       '\nhttps://modrinth.com/modpack/' + project + '/version/' + release : '';
+    const steps = automaticPack(profile) ?
+      'If you have an invite, open Friends & chat → Invitations → Accept & check pack on your gaming PC. ' +
+      'Review the pack and choose Install & join only if you trust it.' +
+      '\nFor manual setup, paste the code below into Game Harbor Pack Helper.' :
+      'Paste the code below into Game Harbor Pack Helper and select the attached .mrpack. Review it before importing.';
     const hint = 'Minecraft Java ' + version + ' · ' + loader + link +
-      (profile.syncCode ? '\nPaste this message into Game Harbor Pack Helper' +
-        (profile.custom ? ' and select the attached .mrpack' : '') + '. Review before importing.\n' + profile.syncCode : '');
+      (profile.syncCode ? '\n' + steps + '\n' + profile.syncCode : '');
     try {
       await navigator.clipboard.writeText(hint);
       if (current !== profile) return;
       $('manual').hidden = true;
-      $('copied').textContent = profile.custom ? 'Copied. Attach the pack file and send the address too.' : 'Copied. Send the server address separately.';
+      $('copied').textContent = profile.custom ? 'Copied. Attach the pack file and send the address too.' : 'Copied for manual setup. Send the server address separately.';
     } catch {
       if (current !== profile) return;
       $('copied').textContent = 'Copy this text to share with friends.';

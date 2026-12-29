@@ -24,6 +24,14 @@ function startCommunity(rpc, phone=null, getPrism=null){
  }
  function navigate(next){if(phone)note('');page=next;render()}
  function action(label,Op,Target,ID){return button(label,()=>run(Op,{Target,ID}))}
+ function pinnedPack(room){
+  return room.Game==='Minecraft'&&/^GP1[.][a-zA-Z0-9_-]{16}[.][a-zA-Z0-9]{16}[.][a-zA-Z0-9_-]{24}$/.test(room.Session);
+ }
+ function loaderLabel(profile){
+  if(profile?.Loader==='vanilla')return 'Vanilla';
+  const label=({fabric:'Fabric',forge:'Forge',neoforge:'NeoForge',quilt:'Quilt'})[profile?.Loader];
+  return typeof label==='string'&&profile.LoaderVersion?label+' '+profile.LoaderVersion:'';
+ }
  function render(){
   const s=state,me=s.Me?.Name,alerts=s.Alerts||0;
   $('welcome').hidden=!!me;$('signedIn').hidden=!me;
@@ -65,7 +73,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
      button('Block',()=>confirm('Block '+n+' and leave shared chats?')&&run('block',{Target:n})));
     for(const room of s.Rooms||[]){
      if(room.Game==='Minecraft'&&room.Pack){
-      c.append(node('p',room.Pack+(room.Session.startsWith('GP1.')?' · Friends can check the matching pack from this invite.':room.Pack==='Vanilla'?'':' · No automatic pack. Share your client pack separately.')));
+      c.append(node('p',room.Pack+(pinnedPack(room)?' · Friends can check the matching pack from this invite.':room.Pack==='Vanilla'?'':' · No automatic pack. Share your client pack separately.')));
      }
      const invite=Relay=>{
        const msg=room.Game==='Minecraft'?'Invite '+n+' to Minecraft '+room.Version+'? On a restricted world check access for '+(friend.Minecraft||'their Java name')+'. Windows adds this player to the approved list. Verify the name before continuing.':'Send '+n+' the join details for '+room.Game+'?';
@@ -103,9 +111,24 @@ function startCommunity(rpc, phone=null, getPrism=null){
   for(const i of s.Invites||[]){
    const mine=i.From===me,r=i.Room,c=card(inbox,[r.Game,r.Version,r.Pack].filter(Boolean).join(' · '));
    c.append(node('p',(mine?'To '+i.To:'From '+i.From)+(i.Accepted?' · Accepted':' · Expires '+new Date(i.Until*1000).toLocaleTimeString())+(r.Relay?' · Game relay':'')));
+   const pinned=pinnedPack(r);
+   const job=pinned&&s.PackJob?.ID===i.ID?s.PackJob:null;
+   const vanilla=!pinned&&r.Pack==='Vanilla'&&(!r.Loader||r.Loader==='vanilla');
+   // GP1 client requirements come from the reviewed release, not the host runtime.
+   const reviewed=['review','installed'].includes(job?.State);
+   const target=pinned?(reviewed?{Loader:job.Loader,LoaderVersion:job.LoaderVersion||(job.Loader==='fabric'?job.Fabric:'')}:null):
+    vanilla?{Loader:'vanilla'}:r;
+   const loader=loaderLabel(target);
+   if(!mine&&r.Game==='Minecraft'&&!pinned){
+    if(vanilla)c.append(node('p','Vanilla Minecraft '+r.Version+' · No mod loader required.'));
+    else{
+     c.append(node('strong','Manual setup required · No automatic pack'));
+     c.append(node('p',loader?
+      'Use '+loader+' for Minecraft '+r.Version+'. Ask the host for the exact pack and mods before joining. Game Harbor cannot check these files.':
+      'This invite does not specify the loader and version. Ask the host for the exact pack and setup instructions. After accepting, copy the address to join manually.'));
+    }
+   }
    const bar=row(c);
-   const pinned=r.Game==='Minecraft'&&r.Session.startsWith('GP1.');
-   const job=s.PackJob?.ID===i.ID?s.PackJob:null;
    if(phone&&(r.Relay||pinned)&&!mine)c.append(node('p',pinned?'Open this invite in Game Harbor on your gaming PC to install the pack and play.':'Accept this game relay on the PC where you will play.'));
    else if(!mine&&!i.Accepted){
     if(pinned)c.append(node('p','Check the published pack on Modrinth. You choose whether to install it.'));
@@ -124,14 +147,14 @@ function startCommunity(rpc, phone=null, getPrism=null){
        const status=node('p',text);status.setAttribute('role','status');c.append(status);
        if(job.Total){const meter=node('progress');meter.max=job.Total;meter.value=job.Done;meter.setAttribute('aria-label',text);c.append(meter)}
        bar.append(button('Cancel',cancel));
-      }else if(job.State==='review'){
+      }else if(job.State==='review'&&loader&&job.Loader!=='vanilla'){
        const mb=(job.Bytes/1048576).toFixed(1);
        c.append(node('p',job.Title+' · '+job.Version+' on Modrinth'));
-       c.append(node('p','Minecraft '+r.Version+' · '+({forge:'Forge',neoforge:'NeoForge',fabric:'Fabric'}[job.Loader]||'Fabric')+' '+(job.LoaderVersion||job.Fabric)+' · '+job.Total+' files · up to '+mb+' MB'));
+       c.append(node('p','Minecraft '+r.Version+' · '+loader+' · '+job.Total+' files · up to '+mb+' MB'));
        c.append(node('p','Game Harbor checks for a matching copy or creates a separate Prism profile. Your other profiles stay untouched. Mods run on your PC. Only install packs you trust.'));
        if(job.Loader==='forge'||job.Loader==='neoforge')c.append(node('p','New profiles go straight to the server. You can adjust narration in Minecraft’s Accessibility Settings.'));
        c.append(node('p','Allow up to '+Math.max(1,Math.ceil(2*job.Bytes/1048576))+' MB for the pack and temporary copies, plus space for Minecraft. If interrupted, choose Install & join again. Game Harbor rechecks saved files and skips extra copies when space is low.'));
-       if(job.Previous)c.append(node('p','You have played this release before. Install & join checks your profile first. If mods or launch settings changed, it makes a separate copy. To keep your changes, choose your existing profile below.'));
+       if(job.Previous)c.append(node('p','You have played this release before. Install & join checks your profile first. If mods or launch settings changed, it makes a separate copy. To keep your changes, use a profile from this release if it is listed below.'));
        if(job.Note)c.append(node('p',job.Note));
        const action=row(c);
        if(job.NeedPrism){
@@ -144,14 +167,14 @@ function startCommunity(rpc, phone=null, getPrism=null){
        }else action.append(button('Install & join',()=>run('installPack',{ID:i.ID}),true));
        action.append(button('Cancel',cancel));
       }else{
-       c.append(node('p',job.Note));
+       c.append(node('p',job.State==='review'?'Could not verify this pack’s loader. Ask the host for a new invite.':job.Note));
        if(job.State==='failed')bar.append(button('Try again',check));
       }
      }
      const details=pinned&&local?node('details'):c;
      if(details!==c){
       const previous=job?.State==='review'&&job.Previous;
-      details.append(node('summary',previous?'Use my existing profile':'Use my own profile or copy address'));
+      details.append(node('summary',loader?'Use a profile from this release or copy address':'Copy address'));
       if(previous)details.open=true;
       c.append(details)
      }
@@ -159,24 +182,35 @@ function startCommunity(rpc, phone=null, getPrism=null){
      const manual=details===c?bar:row(details);
      manual.append(copy('Copy join details',r.Address));
      if(phone)manual.append(button('Save server',()=>phone.save(i.From,r)));
-     if(local){
+     if(local&&loader&&(!pinned||job.Loader!=='vanilla')){
+      const required='Minecraft '+r.Version+' · '+loader;
+      const feedback=node('p');feedback.setAttribute('role','status');
       const choose=button('Play in Prism',async()=>{
        choose.disabled=true;
        try{
         const result=await rpc({Op:'matches',ID:i.ID});
-        if(!result.Profiles?.length){note('Install a Minecraft '+r.Version+' profile in Prism first.');return}
-        const picker=node('select');picker.setAttribute('aria-label','Matching Prism profile');
-        for(const p of result.Profiles){
-         const previous=p.ID===job?.Previous;
-         picker.add(new Option([previous?'Previous profile':'',p.ID,p.Pack].filter(Boolean).join(' · '),p.ID,false,previous));
+        if(!choose.isConnected)return;
+        const profiles=(result.Profiles||[]).filter(p=>p.Version===r.Version&&p.Loader===target.Loader&&
+         (p.Loader==='vanilla'||p.LoaderVersion===target.LoaderVersion)&&(!pinned||p.VerifiedRelease===true));
+        if(!profiles.length){
+         const help=pinned?'No profile from this exact release was found. '+(job.State==='review'&&!job.NeedPrism?'Choose Install & join above, or copy the address to join manually.':'Copy the address to join manually, or check the pack again in Game Harbor.'):
+          'No Prism profile found for '+required+'. '+(vanilla?'Create a Vanilla profile in Prism first.':'Set up the host’s pack in Prism first.');
+         feedback.textContent=help;return
         }
-        choose.remove();details.append(node('p','These profiles match Minecraft '+r.Version+'. Check the pack and any added mods. Extra gameplay mods may require the same mod on the server.'));
+        const picker=node('select');picker.setAttribute('aria-label','Prism profile for '+required);
+        for(const p of profiles){
+         const previous=p.ID===job?.Previous;
+         picker.add(new Option([previous?'Previous profile':'',p.ID,p.Pack,'Minecraft '+p.Version,loaderLabel(p),pinned?'Same release':''].filter(Boolean).join(' · '),p.ID,false,previous));
+        }
+        const warning=pinned?'These profiles were installed from this release. Their files may have changed. Check your mods before joining.':
+         vanilla?'Use a Vanilla profile without gameplay mods.':'Only Minecraft and the loader were checked. Confirm the pack and mods with the host.';
+        feedback.remove();choose.remove();details.append(node('p',required),node('p',warning));
         manual.append(picker,button('Launch and join',()=>{
-         if(confirm('Launch '+picker.value+' and join '+i.From+'? Check that your mods match and keep Game Harbor open.'))run('play',{ID:i.ID,Name:picker.value},'Opening Prism Launcher…')
+         if(confirm('Launch '+picker.value+' with '+required+' and join '+i.From+'? '+warning+' Keep Game Harbor open.'))run('play',{ID:i.ID,Name:picker.value},'Opening Prism Launcher…')
         },true));
-       }catch(e){note(String(e))}finally{choose.disabled=false}
+       }catch(e){feedback.textContent=String(e)}finally{choose.disabled=false}
       },true);
-      manual.append(choose)
+      manual.append(choose);details.append(feedback)
      }
     }else c.append(node('p','Use the device that accepted this invite and keep Game Harbor open.'));
    }
@@ -197,7 +231,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
   try{
    if(Op!=='poll'){hideCode();note('')}
    let s=await rpc({Op,...args});
-   if(!phone&&Op==='join'&&s.Invites?.some(i=>i.ID===args.ID&&i.Accepted&&i.Recipient&&i.Room.Game==='Minecraft'&&i.Room.Session.startsWith('GP1.'))){
+   if(!phone&&Op==='join'&&s.Invites?.some(i=>i.ID===args.ID&&i.Accepted&&i.Recipient&&pinnedPack(i.Room))){
      s=await rpc({Op:'reviewPack',ID:args.ID});
    }
    $('socialAlert').textContent='';wait=0;

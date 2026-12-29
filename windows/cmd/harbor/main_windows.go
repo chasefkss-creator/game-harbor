@@ -411,6 +411,6 @@ func (a *app) startApproved(w minecraft.World, players string, anyone, approved 
 		return err
 	}
 	a.world = w
-	a.live = social.Room{Game: "Minecraft", Session: social.PackSession(rand.Text(), w.Pack.Game, w.Pack.ClientCode()), Version: w.Pack.Game, Pack: w.Pack.Name}
+	a.live = social.Room{Game: "Minecraft", Session: social.PackSession(rand.Text(), w.Pack.Game, w.Pack.ClientCode()), Version: w.Pack.Game, Pack: w.Pack.Name, Loader: w.Pack.Family(), LoaderVersion: w.Pack.Loader}
 	return a.host.Start(minecraft.Launch{DataDirectory: a.home, World: w, Address: conf.Network.Address.String(), Port: conf.Port, Name: w.Name, Players: w.Players})
 }

@@ -107,6 +107,10 @@ func TestInstallClientPackLive(t *testing.T) {
 			if e != nil || id != again {
 				t.Fatal("verified profile not reused", again, e)
 			}
+			choices := matchingProfiles(dir, profileTarget{game: v.game, loader: p.Loader, version: p.LoaderVersion, digest: p.Digest})
+			if len(choices) != 1 || choices[0].ID != id || !choices[0].VerifiedRelease {
+				t.Fatal("new profile missing from picker", choices)
+			}
 			t.Log("verified and reused", p.Title, p.Version, p.Loader, p.LoaderVersion, done, "files", p.Omissions)
 		})
 	}

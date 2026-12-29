@@ -56,6 +56,23 @@ class Installer(Folder):
         spec.loader.exec_module(self.install)
         self.install.BASE = self.root
 
+    def test_java17_setup_check_prefers_installed_and_never_downloads(self):
+        with (mock.patch.object(self.install.home_network, "discover", return_value=[]),
+              mock.patch("profile_session.allowed", return_value=True),
+              mock.patch("platform_tools.java_runtime") as runtime,
+              mock.patch("managed_java.available") as automatic,
+              mock.patch("managed_java._fetch") as fetch):
+            for local, supported, message in ((True, False, "Java 17 found"),
+                                               (False, True, "prepares Java 17"),
+                                               (False, False, "Install OpenJDK 17")):
+                runtime.side_effect = lambda major: "/usr/bin/java" if local and major == 17 else None
+                automatic.return_value = supported
+                row = next(r for r in self.install.inspect()["checks"] if "1.20.1" in r["label"])
+                self.assertIn("Magic and rituals", row["label"])
+                self.assertEqual(row["ok"], local or supported)
+                self.assertIn(message, row["detail"])
+            fetch.assert_not_called()
+
     def test_only_its_own_unfinished_files_are_accepted(self):
         (self.root / ".lock").touch()
         (self.root / ("a1" * 12)).mkdir()

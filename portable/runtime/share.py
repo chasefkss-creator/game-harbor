@@ -40,11 +40,18 @@ def world_text(access, game, name, code, network=''):
     return '\n'.join(lines)
 
 
+def pack_steps(sync):
+    """A copied link or address is separate from a Friends & chat invitation."""
+    if sync.startswith("GH1."):
+        return ("For automatic setup, ask the host for a Friends & chat invite. On your gaming PC, "
+                "open Invitations → Accept & check pack. Review it and choose Install & join only if you trust it. "
+                "For manual setup, paste the code below into Game Harbor Pack Helper.")
+    return ("Custom pack. Paste the code below into Game Harbor Pack Helper and select the attached .mrpack. "
+            "Review it before importing.")
+
+
 def minecraft_text(address, sync=""):
-    steps = ""
-    if sync:
-        extra = " and choose the attached .mrpack" if sync.startswith("GH2.") else ""
-        steps = f"Paste this invite into Game Harbor Pack Helper{extra}. Check the pack before importing.\n{sync}\n"
+    steps = f"{pack_steps(sync)}\n{sync}\n" if sync else ""
     return f'Minecraft is up on the home network.\n{steps}In Minecraft Java, choose Multiplayer → Direct Connection.\nServer address: {address}'
 
 

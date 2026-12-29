@@ -45,6 +45,19 @@ def saved(request):
                 name=time.strftime("Saved %b %d, %Y at %H:%M", time.localtime(request["created"])))
 
 
+def invite_loader(item):
+    if item.get("modpack") == "vanilla":
+        return "vanilla", ""
+    version = item.get("loader") or ""
+    if item.get("modpack") == "fabric26":
+        return "fabric", version
+    family, _, number = version.partition(" ")
+    if family.lower() in {"fabric", "forge", "neoforge", "quilt"} and number:
+        return family.lower(), number
+    # Older saved worlds may not report a family. Never guess from a title.
+    return "", ""
+
+
 def minecraft_rooms(harbor, address=None):
     """The running home-network Minecraft world, or []. Raises when its state cannot be read."""
     if address is None:
@@ -72,9 +85,10 @@ def minecraft_rooms(harbor, address=None):
         raise ValueError("Unknown player restrictions.")
     restricted = mode == ["white-list=true"]
     players = [str(entry["name"]) for entry in json.loads(allowed.read_text())] if restricted else []
-    pack = item.get("pack_title") or item["loader"]
+    family, loader_version = invite_loader(item)
+    pack = item.get("pack_title") or ("Vanilla" if family == "vanilla" else item["loader"])
     return [dict(Game="Minecraft", Session=row["id"], Version=item["version"], Address=item["address"],
-                 SyncCode=item.get("syncCode", ""), Pack=pack.encode()[:120].decode(errors="ignore"), Restricted=restricted, Players=players)]
+                 Loader=family, LoaderVersion=loader_version, SyncCode=item.get("syncCode", ""), Pack=pack.encode()[:120].decode(errors="ignore"), Restricted=restricted, Players=players)]
 
 
 class Community:

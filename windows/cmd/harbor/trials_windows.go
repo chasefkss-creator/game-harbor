@@ -270,6 +270,6 @@ func (a *app) startTrial(world minecraft.World, pack minecraft.Pack, q trialRequ
 		return err
 	}
 	a.world = trial
-	a.live = social.Room{Game: "Minecraft", Session: rand.Text(), Version: pack.Game, Pack: pack.Name}
+	a.live = social.Room{Game: "Minecraft", Session: social.PackSession(rand.Text(), pack.Game, pack.ClientCode()), Version: pack.Game, Pack: pack.Name, Loader: pack.Family(), LoaderVersion: pack.Loader}
 	return a.host.StartTrial(a.home, trial, "", port)
 }

@@ -100,11 +100,15 @@ For **Project Zomboid**, open **Steam Workshop mods** under server settings and 
 
 ## Play with the same mods
 
-**Manage mods** opens Mod workshop. This Linux preview works with native Prism Launcher profiles for Minecraft Java with Fabric. Use it for customized profiles. **Java modpacks** finds published Modrinth releases, including the original version behind an installed profile. A published client-only pack gets a matching plain server. Supported releases include 1.20.5, 1.20.6, 1.21.x and 26.x.
+**Manage mods** opens Mod workshop. This Linux preview works with native Prism Launcher profiles for Minecraft Java with Fabric. Use it for customized profiles. **Java modpacks** finds published Modrinth releases, including the original version behind an installed profile. A published client-only pack gets a matching plain server. Supported releases include 1.20.1, 1.20.5, 1.20.6, 1.21.x and 26.x.
+
+For a supported published pack, start the server and choose **Friends & chat → Invite to Minecraft**. On their gaming PC, friends sign in to Prism Launcher, open **Invitations → Accept & check pack** in Game Harbor, review the release and choose **Install & join** if they trust it. A copied address or Discord message alone uses manual setup.
+
+### Share a custom pack manually
 
 1. Select the profile. Review which mods run on players’ PCs, on the server, or on both. Use **Make a copy** before experimenting. It copies the game version, enabled mods and their index entries. Worlds, options and accounts stay in the original profile. Close Prism and Minecraft before changing mods or memory. Harbor backs up each edited file. **Play on this PC** hands the selected instance to native Prism for sign-in and game launch.
 2. **Make a friend pack** exports enabled mods as a small .mrpack file listing download references and checksums. This works offline. **Prepare server & friend pack** also stages required mods separately and may download a Fabric launcher. Neither button starts a server. Review the result before choosing home or online play.
-3. Download the file, copy the Discord message and attach the file to the same private message. The code can be reused by every invited friend. It identifies a pack and grants no access to your PC. Published releases use a GH1 code alone. Custom releases use a GH2 code plus the matching file.
+3. Download the file, copy the Discord message and attach the file to the same private message. The code can be reused by every invited friend. It identifies a pack and grants no access to your PC. Custom releases use a GH2 code plus the matching file. For a published release shared manually, a GH1 code is enough.
 4. Friends on Windows or Linux x64 open the separate **Game Harbor Pack Helper** preview, paste the message, and select the attachment if asked. Some files need separate downloads from the mod author. The helper checks a local copy against the file size and SHA-512. Only import mods you trust. Review the file list and confirm a new instance in Prism. Prism downloads the listed mods. If all mods run on the server, use the matching Minecraft version directly.
 5. Launch the instance and join using the game address. When the host changes the pack, get a fresh export and repeat the import. Existing profiles are left intact. An invitation cannot silently update another PC. A published pack’s extra config files can affect compatibility. The custom export covers mods, game version and Fabric loader only. Test new worlds before relying on a pack.
 

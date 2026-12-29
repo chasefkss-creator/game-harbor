@@ -57,7 +57,9 @@ def inspect():
     sandbox = os.access("/usr/bin/bwrap", os.X_OK)
     sandbox_ok = sandbox and allowed()
     java = bool(java21())
-    automatic = os.uname().machine == "x86_64"
+    from managed_java import available
+    automatic = available()
+    java17 = bool(java_runtime(17))
     recent_java = bool(java_runtime(25) or java_runtime(27))
     return dict(name=current.get("name", "Game PC"), networks=options, installed=bool(current),
                 location=str(BASE), checks=[
@@ -71,6 +73,10 @@ def inspect():
                          "Bubblewrap is installed, but this system blocks it. Allow it to create user namespaces, "
                          "for example with its AppArmor profile on Ubuntu." if sandbox else
                          "Install bubblewrap to run a version you select separately."),
+                    dict(label="Minecraft 1.20.1 · Magic and rituals", ok=java17 or automatic,
+                         detail="Java 17 found." if java17 else
+                         "Game Harbor prepares Java 17 when you host this version. Stay online for first setup." if automatic else
+                         "Install OpenJDK 17 or Eclipse Temurin 17 to host this version."),
                     dict(label="Minecraft 26.x", ok=recent_java or automatic,
                          detail="Compatible Java found." if recent_java else
                          "Game Harbor prepares Java 25 if you host a 26.x world." if automatic else

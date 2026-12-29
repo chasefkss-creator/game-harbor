@@ -11,8 +11,10 @@ import uuid
 
 if __package__:
     from .access import DOMAIN
+    from .share import pack_steps
 else:
     from access import DOMAIN
+    from share import pack_steps
 
 MINECRAFT_PORT = 25577
 
@@ -136,7 +138,7 @@ def minecraft_session(root, key):
             else:
                 url = f"https://modrinth.com/modpack/{meta['project']}/version/{meta['release']}"
                 steps.append(f"Matching pack for {meta['loader']} · {url}")
-            steps.extend(["Paste this invite into Game Harbor Pack Helper. Review before importing.", sync])
+            steps.extend([pack_steps(sync), sync])
         return started, dict(game='minecraft', title='Minecraft Java', address=host, port=port, packFile=attachment,
                              code='', password='', version=version, steps=steps + [
                                  f'Open Minecraft Java {version} with the account your host added.',

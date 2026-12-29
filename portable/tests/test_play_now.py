@@ -89,6 +89,10 @@ class PlayNow(unittest.TestCase):
             self.assertIn("Fabric 0.16.12",invite)
             self.assertIn("modrinth.com/modpack/Pack1234/version/Cake6789",invite)
             self.assertIn("GH1.Pack1234.Cake6789.1.21.5.0.16.12."+"3"*128,invite)
+            self.assertIn("Friends & chat", invite)
+            self.assertLess(invite.index("Accept & check pack"), invite.index("Install & join"))
+            self.assertLess(invite.index("Install & join"), invite.index("manual setup"))
+            self.assertNotIn("attached .mrpack", invite)
         with self.h._db() as db:
             db.execute("UPDATE requests SET status='stopped', backup=1 WHERE id=?", (key,))
         saved = self.h.root / key / "backup"
@@ -138,6 +142,8 @@ class PlayNow(unittest.TestCase):
             self.assertEqual(info["packFile"],plan["packFile"])
             self.assertIn(plan["syncCode"],info["invite"])
             self.assertIn("attached .mrpack",info["invite"])
+            self.assertIn("Pack Helper", info["invite"])
+            self.assertNotIn("Install & join", info["invite"])
             for private in ("/export/","10.1.2.3","Alex","Jamie",revision):
                 self.assertNotIn(private,info["invite"])
 

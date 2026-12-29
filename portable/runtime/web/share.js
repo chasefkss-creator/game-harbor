@@ -157,8 +157,12 @@
         (room.password ? 'Fill in Server Password.' : 'Leave Server Password blank.'), 'Save the favorite and join with your in-game account.']
     };
     if (game === 'minecraft' && room.syncCode) {
-      steps.minecraft.unshift('Paste the pack code into Game Harbor Pack Helper.' +
-        (room.syncCode.startsWith('GH2.') ? ' Ask the host for the matching .mrpack file.' : ''));
+      if (room.syncCode.startsWith('GH1.')) {
+        steps.minecraft.unshift('For automatic setup, ask the host to choose Friends & chat → Invite to Minecraft. On your gaming PC, open Invitations → Accept & check pack. Review it and choose Install & join only if you trust it.',
+          'For manual setup, paste the pack code into Game Harbor Pack Helper, then follow the steps below.');
+      } else {
+        steps.minecraft.unshift('Ask the host for the matching .mrpack file. Paste the pack code into Game Harbor Pack Helper, select the file and review the import.');
+      }
     }
     showSteps(steps[game]);
     function field(label, value) {
@@ -178,8 +182,8 @@
     if (game === 'minecraft' && room.syncCode) {
       const pack = document.createElement('button');
       pack.className = 'nightButton';
-      pack.textContent = 'Copy pack code';
-      pack.onclick = () => copyPrivate(room.syncCode, 'Paste in Game Harbor Pack Helper.', current);
+      pack.textContent = 'Copy code for manual setup';
+      pack.onclick = () => copyPrivate(room.syncCode, 'Manual setup code copied for Game Harbor Pack Helper.', current);
       $('friendFields').append(pack);
     }
     if (room.password) {
@@ -248,6 +252,9 @@
         $('friendPassword').hidden = false;
         $('friendPassword').onclick = () => copyPrivate(room.password, 'Password copied. Send it separately in the private chat.', current);
       }
+    }
+    if (game === 'minecraft' && result.steps?.some(step => step.startsWith('GH1.'))) {
+      instructions.unshift('For automatic pack setup, use Friends & chat → Invite to Minecraft instead. The Discord message below includes a code for manual setup.');
     }
     if (game === 'minecraft' && /^\/export\/[a-f0-9]{64}\.mrpack$/.test(result.packFile || '')) {
       const download = document.createElement('a');

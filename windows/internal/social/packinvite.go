@@ -35,6 +35,7 @@ func PackSession(session, version, code string) string {
 // PackProgress belongs only to this device. The service never receives
 // profile paths, launcher settings, or the decision to install.
 type PackProgress struct {
+	receipt                                                                 string // Local archive fingerprint. Never accepted from the caller.
 	Previous                                                                string
 	NeedPrism                                                               bool
 	ID, State, Title, Version, Loader, LoaderVersion, Fabric, Note, Profile string
@@ -142,6 +143,7 @@ func (p *localPack) review(ctx context.Context, pin []string) {
 	p.info = info
 	p.status.Title = info.Title
 	p.status.Version = info.Version
+	p.status.receipt = info.Digest
 	p.status.Loader = info.Loader
 	p.status.LoaderVersion = info.LoaderVersion
 	p.status.Fabric = info.Fabric
@@ -260,6 +262,7 @@ func (c *Client) syncPack(request Request, s *Screen) error {
 			p.status.State = "installed"
 			p.status.Note = "Pack installed. Use Play in Prism when you are ready."
 			if time.Since(p.finished) < 30*time.Second {
+				s.PackJob = &p.status
 				if err := c.playLocal(Request{Op: "play", ID: p.invite.ID, Name: p.status.Profile}, s); err != nil {
 					p.status.Note = "Installed. " + err.Error()
 				} else {

@@ -11,7 +11,7 @@ import time
 from access import OWNER
 import friend_games
 from friend_games import public_name, relay
-from share import GAMES
+from share import GAMES, pack_steps
 
 PORT = 8801
 LIFETIME = 2 * 3600
@@ -161,8 +161,7 @@ class FriendLinks:
         if game == 'minecraft':
             receipt = next((step for step in steps if step.startswith(('GH1.', 'GH2.'))), None)
             if receipt:
-                attachment = ' and select the attached .mrpack' if receipt.startswith('GH2.') else ''
-                invite += f'\nPaste this message into Game Harbor Pack Helper{attachment}.\n{receipt}'
+                invite += f'\n{pack_steps(receipt)}\n{receipt}'
         reason = ('Only players on your Game Night list can join.' if game == 'minecraft' else
                   'Send privately. Anyone with this link can see this game’s password.')
         return result(reason, invite=invite, link=link, expires=expires, steps=steps)
