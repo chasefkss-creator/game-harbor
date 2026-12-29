@@ -44,7 +44,7 @@ func TestPresetsAndLibrary(t *testing.T) {
 		t.Fatal("bad name")
 	}
 	for _, r := range Releases {
-		if r.Java < 21 || r.Size < 1 || len(r.Object) != 40 {
+		if (r.Java < 21 && (r.Version != "1.20.1" || r.Java != 17)) || r.Size < 1 || len(r.Object) != 40 {
 			t.Fatal(r)
 		}
 	}

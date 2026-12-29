@@ -77,7 +77,7 @@ done
 "$tools/apksigner" verify --verbose "$work/signed.apk"
 "$tools/zipalign" -c -P 16 4 "$work/signed.apk"
 mkdir -p out
-apk=out/Game-Harbor-Android-Preview-2.apk
+apk=out/Game-Harbor-Android-Preview-3.apk
 install -m 644 "$work/signed.apk" "$apk.tmp"
 mv -f "$apk.tmp" "$apk"
 sha256sum "$apk"

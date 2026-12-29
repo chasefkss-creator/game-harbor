@@ -11,10 +11,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -31,6 +31,8 @@ func TestInstallClientPackLive(t *testing.T) {
 		project, release, game, prefix string
 		count                          int
 	}{
+		{"DrK7FwQ7", "rQYtNAVI", "1.20.1", "ea44acff66e5d113c014ab02f0dcdb9154fa", 80},
+		{"lO7bEBIc", "Mp1gCapq", "1.21.1", "995cb4ed266b2be8a399464a9997bc084acf", 23},
 		{"BYN9yKrV", "piNn0bLC", "26.4.1", "5922e3d9278c5045360573a7cbc7931d8e48", 26},
 		{"1KVo5zza", "TB8JallB", "26.3", "d239f59b18c2a5957dd09a0988dc9aba5326", 50},
 		{"kUSmramu", "6aL9CY00", "26.4.1", "bd26a4cfbf352346c991b6b624e41e488924", 170},
@@ -54,11 +56,55 @@ func TestInstallClientPackLive(t *testing.T) {
 			if done != v.count {
 				t.Fatal("incorrect file count", done)
 			}
+			if v.release == "rQYtNAVI" || v.release == "Mp1gCapq" {
+				if b, e := os.ReadFile(filepath.Join(dir, id, "minecraft", "options.txt")); e != nil || string(b) != "onboardAccessibility:false\n" {
+					t.Fatal("fresh invitation stalled at accessibility introduction", e)
+				}
+				uid, version, count := "net.neoforged", "21.1.90", 22
+				if v.release == "rQYtNAVI" {
+					b, e := os.ReadFile(filepath.Join(dir, id, "minecraft", "config", "fml.toml"))
+					if e != nil || runtime.GOOS == "linux" && !bytes.Contains(b, []byte("earlyWindowControl = false")) {
+						t.Fatal("Forge splash workaround", e)
+					}
+					uid, version, count = "net.minecraftforge", "47.2.17", 92
+					if !strings.Contains(p.Omissions, "Fabric-only") || !strings.Contains(p.Omissions, "CTOV") || !strings.Contains(p.Omissions, "tutorial.html") {
+						t.Fatal("missing warning")
+					}
+				}
+				raw, err := os.ReadFile(filepath.Join(dir, id, "mmc-pack.json"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var mmc struct {
+					Components []struct{ UID, Version string }
+				}
+				if json.Unmarshal(raw, &mmc) != nil || len(mmc.Components) != 2 || mmc.Components[0].UID != "net.minecraft" || mmc.Components[0].Version != v.game || mmc.Components[1].UID != uid || mmc.Components[1].Version != version {
+					t.Fatal("bad Prism components", string(raw))
+				}
+				n := 0
+				err = filepath.WalkDir(filepath.Join(dir, id, "minecraft", "config"), func(path string, d os.DirEntry, e error) error {
+					if e != nil {
+						return e
+					}
+					if !d.IsDir() {
+						n++
+					}
+					return nil
+				})
+				if err != nil || n != count {
+					t.Fatal("incorrect config count", n, err)
+				}
+				for _, entry := range p.Files {
+					if strings.Contains(entry.Path, "friendsandfoes") || strings.Contains(entry.Path, "friends-and-foes") {
+						t.Fatal("incompatible mod in Forge pack")
+					}
+				}
+			}
 			again, e := installClientPack(context.Background(), client, dir, v.game, p, nil)
 			if e != nil || id != again {
 				t.Fatal("verified profile not reused", again, e)
 			}
-			t.Log("verified and reused", p.Title, p.Version, done, "files")
+			t.Log("verified and reused", p.Title, p.Version, p.Loader, p.LoaderVersion, done, "files", p.Omissions)
 		})
 	}
 }
@@ -69,7 +115,7 @@ func (fn packTestSource) RoundTrip(q *http.Request) (*http.Response, error) { re
 
 func installFixture(t *testing.T, extra string) *packcheck.ReviewInfo {
 	t.Helper()
-	p := &packcheck.ReviewInfo{Title: "My Pack\nPreLaunchCommand=bad", Version: "2.0", Fabric: "0.20.1", Digest: strings.Repeat("a", 128)}
+	p := &packcheck.ReviewInfo{Title: "My Pack\nPreLaunchCommand=bad", Version: "2.0", Fabric: "0.20.1", Loader: "fabric", LoaderVersion: "0.20.1", Digest: strings.Repeat("a", 128)}
 	for _, n := range []string{"demo.jar", "quiet.jar.disabled", "extra.jar"} {
 		item := packcheck.Entry{Size: 4, Path: "mods/" + n, Downloads: []string{"https://cdn.modrinth.com/data/AAAAAAAA/versions/BBBBBBBB/" + strings.TrimSuffix(n, ".disabled")}}
 		item.Hashes.SHA1 = fmt.Sprintf("%x", sha1.Sum([]byte("demo")))

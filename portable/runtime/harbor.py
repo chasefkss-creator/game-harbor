@@ -547,7 +547,7 @@ class Harbor:
                 if not required or len(required) != len(meta["files"]):
                     continue
                 result.append(dict(project=meta["project"], release=meta["release"], revision=revision,
-                                   minecraft=meta["version"], loader=meta["loader"].removeprefix("Fabric "),
+                                   minecraft=meta["version"], loader=meta["loader"].split()[-1],
                                    required=required))
             except (OSError, ValueError, KeyError, TypeError, AttributeError):
                 continue
@@ -883,7 +883,11 @@ class Harbor:
         if row["modpack"]=="vanilla" and row["mod_revision"]:
             args = profile_session.command(directory,row["mod_revision"],limits)
         elif row["modpack"] == "catalog":
-            args = profile_session.command(directory, json.loads(row["_profile"])["version"], limits)
+            profile = json.loads(row["_profile"])
+            if profile["loader"].startswith("Fabric "):
+                args = profile_session.command(directory, profile["version"], limits)
+            else:
+                args = runtimes.forge_server.command(directory, (profile["version"], profile["loader"]), limits)
         elif modded:
             args += ["-Dfabric.gameJarPath=" + fabric.BUNDLE, "-jar", fabric.LAUNCHER]
         else:

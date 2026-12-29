@@ -138,11 +138,15 @@ func (s *session) dispatch(command, code, approval string, reader io.Reader) res
 			return response
 		}
 		s.pack = data.Data
+		fabric := ""
+		if data.Loader == "fabric" {
+			fabric = data.LoaderVersion
+		}
 		s.approval = ticket()
 		return result{
 			"omissions": data.Omissions(),
 			"summary":   fmt.Sprintf("Prism will see %d client files in this pack.", len(data.Files)),
-			"title":     title, "minecraft": c.Minecraft, "fabric": c.Fabric,
+			"title":     title, "minecraft": c.Minecraft, "loader": data.Loader, "loaderVersion": data.LoaderVersion, "fabric": fabric,
 			"release": c.Release, "url": c.Page(), "approval": s.approval,
 		}
 	case "import":

@@ -1,11 +1,17 @@
-"""Owner-only pack browsing and Fabric server preparation. Preparation and launching are separate decisions.
+"""Owner-only pack browsing and server preparation. Preparation and launching are separate decisions.
 
 The host route must authorize the local owner before calling handle(). A Modrinth
 version ID selects the download. Only a verified local revision can start a world.
 """
+import itertools
+import os
+import re
+
 from access import OWNER
 import catalog
 import client_packs
+import forge_server
+import prism
 import runtimes
 
 _FIELDS = {"search": {"query"}, "versions": {"project"}, "download": {"project", "version"}, "prepare": {"project", "version"},
@@ -26,8 +32,13 @@ def _catalog(body):
             raise ValueError("Modrinth returned incomplete release information.")
         if release["environment"] == "singleplayer_only":
             reason = "This release is for single-player games only."
+        elif release.get("unverified"):
+            reason = "This file no longer matches the reviewed release."
         elif "fabric" not in release["loaders"]:
-            reason = "Game Harbor can only prepare Fabric packs for hosting."
+            if release.get("requires") and release["environment"] not in ("client_only", "client_only_server_optional"):
+                reason = ""
+            else:
+                reason = "This release is download only. Game Harbor hosts only reviewed Forge and NeoForge releases."
         elif not any(isinstance(v, str) and runtimes.MC.fullmatch(v) for v in release["minecraft"]):
             reason = "Game Harbor cannot host this Minecraft version."
         else:
@@ -56,6 +67,39 @@ def review(h, revision):
     return _source(h, runtimes.profile(h.root, revision))
 
 
+def _downloads(profiles):
+    """Discover local candidates without trusting or unpacking their contents.
+
+    Filenames are hints only. Preparing rechecks both IDs and all bytes against
+    the selected public Modrinth release, exactly as for a new download.
+    """
+    seen = {(row.get("project"), row.get("release")) for row in profiles}
+    found = []
+    try:
+        with prism._directory(catalog.DOWNLOADS) as folder, os.scandir(folder) as entries:
+            for entry in itertools.islice(entries, 1024):
+                match = re.fullmatch(r"([A-Za-z0-9_-]{1,64})-([A-Za-z0-9]{8})-([A-Za-z0-9]{8})[.]mrpack", entry.name)
+                if not match or (match[2], match[3]) in seen:
+                    continue
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if not prism._regular(info) or not 0 < info.st_size <= catalog.MAX_PACK:
+                    continue
+                title = re.sub("[-_]+", " ", match[1]).strip().title()
+                # Legacy slugs differ from the current project names, notably
+                # magic-n-dungeons. Labels never select a release or loader.
+                policy = forge_server.REVIEWED.get((match[2], match[3]))
+                if policy:
+                    title = policy.title
+                found.append(dict(title=title or match[2], project=match[2], release=match[3]))
+                seen.add((match[2], match[3]))
+    except (ValueError, OSError):
+        pass
+    return sorted(found, key=lambda row: row["title"])
+
+
 def handle(h, body):
     if body is None:
         # Capture the active job before listing. If it completes during this
@@ -71,6 +115,9 @@ def handle(h, body):
                 result["profiles"].append(_source(h, row))
             except ValueError:
                 continue  # A missing or invalid source cannot be shared or started.
+        downloads = _downloads(result["profiles"])
+        if downloads:
+            result["downloads"] = downloads
         return result
 
     action = body.get("action") if isinstance(body, dict) else None

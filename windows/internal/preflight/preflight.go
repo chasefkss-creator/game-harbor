@@ -57,6 +57,8 @@ func JavaVersion(ctx context.Context, needed int) (string, int) {
 		bundled, _ := filepath.Glob(filepath.Join(appdata, "PrismLauncher", "java", "*", "bin", "java.exe"))
 		candidates = append(candidates, bundled...)
 	}
+	var fallback string
+	var version int
 	for _, path := range candidates {
 		if ctx.Err() != nil {
 			break
@@ -64,11 +66,13 @@ func JavaVersion(ctx context.Context, needed int) (string, int) {
 		if !filepath.IsAbs(path) {
 			continue
 		}
-		if exe, major := probe(ctx, path); major >= needed {
+		if exe, major := probe(ctx, path); major == needed {
 			return exe, major
+		} else if major > needed && fallback == "" {
+			fallback, version = exe, major
 		}
 	}
-	return "", 0
+	return fallback, version
 }
 
 func probe(ctx context.Context, executable string) (string, int) {

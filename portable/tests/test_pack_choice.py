@@ -13,6 +13,7 @@ import zipfile
 
 import catalog
 import client_packs
+import forge_server
 import harbor
 import minecraft_versions
 import pack_choice
@@ -144,6 +145,98 @@ class PackChoice(unittest.TestCase):
         with self.assertRaises(ValueError):
             pack_choice.handle(self.h, body)
         self.launch.assert_not_called()
+
+    def _forge_profile(self, game, label):
+        family, version = label.split()
+        self.release.update(loaders=[family.lower()], game_versions=[game], environment="client_and_server")
+        self.index["dependencies"] = {"minecraft":game, family.lower():version}
+        self.mod = archive({"META-INF/mods.toml":b"fixture"})
+        self.index["files"][0].update(fileSize=len(self.mod), hashes=dict(sha512=sha512(self.mod)))
+        self.index["files"].append(dict(path="mods/client.jar", fileSize=12, hashes={"sha512":"c"*128},
+            downloads=["https://cdn.modrinth.com/data/Client01/versions/Abcd1234/client.jar"]))
+        self.make_pack()
+
+        policy = forge_server.Release("Pinned title", (game,label), sha512(self.pack), frozenset({"Client01"}))
+        self.enterContext(patch.dict(forge_server.REVIEWED, {(PROJECT,VERSION):policy}))
+
+        def api(path, **kwargs):
+            if path.endswith("/version"):
+                return [self.release]
+            return self.metadata(path)
+        self.api.side_effect = api
+        info, = pack_choice.handle(self.h, dict(action="versions", project=PROJECT))["versions"]
+        self.assertEqual(info["requires"], label)
+        self.assertEqual(info["reviewedTitle"], "Pinned title")
+        self.assertFalse(info["hostingIssue"])
+        # A download made before server support was added can be prepared later.
+        pack_choice.handle(self.h, dict(PREPARE, action="download"))
+        saved, = pack_choice.handle(self.h,None)["downloads"]
+        self.assertEqual((saved["project"], saved["release"]), (PROJECT,VERSION))
+        with patch.object(forge_server, "installer", return_value=b"verified installer") as installer:
+            ready = self.prepare()
+        installer.assert_called_once_with((game,label))
+        self.assertEqual(ready["syncCode"], f"GH1.{PROJECT}.{VERSION}.{game}.{version}.{sha512(self.pack)}")
+        self.assertEqual((ready["version"],ready["loader"]), (game,label))
+        self.assertFalse(ready.get("clientOnly"))
+        self.assertEqual(pack_choice.handle(self.h,None), {"profiles":[ready]})
+        directory = self.root / "session"
+        directory.mkdir()
+        with patch.object(forge_server, "install") as install:
+            runtimes.stage(self.root, ready["revision"], directory)
+        install.assert_called_once_with(directory, (game,label))
+        self.assertEqual([f.read_bytes() for f in (directory/"mods").iterdir()], [self.mod])
+        with patch.object(forge_server, "java_args", return_value=["java"]):
+            command = forge_server.command(directory, (game,label), "-Xmx3G")
+        self.assertTrue(command[-1].startswith("@libraries/net/"))
+        self.assertTrue(command[-1].endswith("/unix_args.txt"))
+        self.assertNotIn("-jar", command)
+        self.launch.assert_not_called()
+
+    def test_forge_download_recovery(self):
+        self._forge_profile("1.20.1", "Forge 47.2.17")
+
+    def test_neoforge_download_recovery(self):
+        self._forge_profile("1.21.1", "NeoForge 21.1.90")
+
+    def test_forge_no_vanilla_or_unpinned_installer(self):
+        key = ("1.20.1", "Forge 47.2.17")
+        self.transfer.side_effect = None
+        self.transfer.return_value = b"modified"
+        with self.assertRaisesRegex(ValueError, "integrity"):
+            forge_server.installer(key)
+        with patch.object(forge_server.subprocess, "run") as run:
+            (self.root/"server.jar").write_bytes(b"untrusted")
+            with self.assertRaisesRegex(ValueError, "installer changed"):
+                forge_server.install(self.root,key)
+            run.assert_not_called()
+        self.index["dependencies"] = {"minecraft":"1.20.1", "forge":"47.2.18"}
+        meta = dict(index=self.index, minecraft=["1.20.1"], loaders=["forge"])
+        with self.assertRaisesRegex(ValueError, "Hosting requires"):
+            runtimes._plan(meta)
+        self.index["dependencies"]["forge"] = "47.2.17"
+        with self.assertRaisesRegex(ValueError, "Hosting requires"):
+            runtimes._plan(meta)
+        meta.update(project=forge_server.MAGIC[0],version=forge_server.MAGIC[1],
+                    sha512=forge_server.REVIEWED[forge_server.MAGIC].digest)
+        self.index["files"][0]["downloads"][0] = self.index["files"][0]["downloads"][0].replace(PROJECT,"POQ2i9zu")
+        with self.assertRaisesRegex(ValueError, "No required Forge"):
+            runtimes._plan(meta)
+        self.api.assert_not_called()
+        self.launch.assert_not_called()
+
+    def test_unreviewed_same_loader_and_modified_archive_are_download_only(self):
+        self.release.update(loaders=["forge"], game_versions=["1.20.1"])
+        self.api.side_effect = None
+        self.api.return_value = [self.release]
+        for pins in ({}, {(PROJECT,VERSION):forge_server.REVIEWED[forge_server.MAGIC]}):
+            with patch.dict(forge_server.REVIEWED,pins):
+                release, = pack_choice.handle(self.h,dict(action="versions",project=PROJECT))["versions"]
+                self.assertTrue(release["hostingIssue"])
+                self.assertNotIn("requires",release)
+                self.assertNotIn("sha512",release)
+                with patch.object(catalog,"_api",side_effect=self.metadata), self.assertRaises(ValueError):
+                    catalog.verified_pack(PROJECT,VERSION)
+        self.transfer.assert_not_called()
 
     def test_host_dropdown_pack_options(self):
         from app import GameHarbor
@@ -351,7 +444,9 @@ class PackChoice(unittest.TestCase):
         result = self.finish(pack_choice.handle(self.h, PREPARE))
         self.assertEqual(result["state"], "failed")
         self.assertIn("Fabric mod descriptor", result["message"])
-        self.assertEqual(pack_choice.handle(self.h, None), {"profiles":[]})
+        data = pack_choice.handle(self.h, None)
+        self.assertEqual(data["profiles"], [])
+        self.assertEqual(data["downloads"][0]["release"], VERSION)
         self.launch.assert_not_called()
 
     def test_no_vanilla_fallback_on_invalid_required_mod(self):

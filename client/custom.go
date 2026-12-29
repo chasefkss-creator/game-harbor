@@ -125,7 +125,7 @@ func customManifest(input []byte, code string) (*customPack, error) {
 		}
 	}
 	info := new(packverify.Prepared)
-	c := packverify.Invitation{Project: "Custom " + p.code + "-" + ticket()[:8], Release: p.code, Minecraft: game, Fabric: loader}
+	c := packverify.Invitation{Project: "Custom " + p.code + "-" + ticket()[:8], Release: p.code, Minecraft: game, LoaderVersion: loader}
 	p.index, e = c.Index(index, info, len(m.Files)+len(missing) > 0)
 	if e != nil {
 		return nil, invalidCustom

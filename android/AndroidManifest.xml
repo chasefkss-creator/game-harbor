@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="app.gameharbor.mobile" android:versionCode="2" android:versionName="1.0-preview2">
+    package="app.gameharbor.mobile" android:versionCode="3" android:versionName="1.0-preview3">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
     <uses-permission android:name="android.permission.INTERNET" />
     <application android:label="Game Harbor"

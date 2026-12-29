@@ -17,13 +17,14 @@
 <h2 id="communityTitle">Friends &amp; chat</h2>
 <div id="socialStatus" role="status"></div><div id="socialAlert" role="alert"></div>
 <div id="socialSecret"></div>
+<div id="connectionChoice" class="bar"></div>
 <div id="welcome">
-<p>Use one community for your friends and devices. The computer hosting it needs to stay online.</p>
+<p>Play across homes with a free online account. Keep Game Harbor open while you play.</p>
 <div class="card"><strong>Create your account</strong>
-<p>Have a community code? Paste it below. If you’re the first person here, start a community on this PC. This opens a private service on your home network while Game Harbor is running.</p>
-<button id="hostCommunity">Start a home community</button>
-<div class="bar"><input id="registration" class="wide" type="password" placeholder="Community code" aria-label="Community code"><input id="handle" placeholder="Username" aria-label="Username" maxlength="24"><button id="register" class="go">Create account</button></div>
-<p>Only join a host you trust. The host stores accounts, messages and connection details. Anyone with the community code can register.</p></div>
+<p>Choose a username. If a friend sent you a one-use code, paste it here to add them automatically.</p>
+
+<div class="bar"><input id="handle" placeholder="Username" aria-label="Username" maxlength="24"><input id="newMC" placeholder="Minecraft Java name (optional)" aria-label="Minecraft Java name (optional)" maxlength="16"><input id="registration" class="wide" type="password" placeholder="Invite code (optional)" aria-label="Friend or community code (optional)"><button id="register" class="go">Create online account</button></div>
+<p>Without a code you join the public Game Harbor service in Toronto. Signup and relay capacity are limited. Community operators can read chat and relayed traffic. Keep recovery codes private.</p><button id="hostCommunity">Start a community for this home only</button></div>
 <div class="card"><strong>Already have an account?</strong><p>On a signed-in device open Profile → Link a device, or use your saved recovery code.</p>
 <div class="bar"><input id="signCode" class="wide" type="password" placeholder="Device or recovery code" aria-label="Device or recovery code"><button id="linkDevice">Link device</button><button id="recoverAccount">Recover account</button></div></div>
 </div>
@@ -31,6 +32,13 @@
 <nav id="socialTabs"></nav>
 <section id="friendsPage">
 <div class="bar"><input id="lookup" placeholder="Exact username" aria-label="Exact username" maxlength="24"><button id="sendRequest" class="go">Add friend</button></div>
+<div id="shareFriend" hidden>
+<button id="friendCode" class="go">Create a one-use friend code</button>
+<button id="revokeFriendCode" hidden>Cancel unused code</button>
+<details id="originalCode"><summary>Have the original community code?</summary>
+<p>Enter it here to create a separate one-use code for a new friend.</p>
+<div class="bar"><input type="password" id="issuerCode" class="wide" aria-label="Original community code" placeholder="Original community code"><button id="enableShare">Create friend code</button></div></details>
+</div>
 <div id="socialFriends"></div></section>
 <section id="messagesPage" hidden>
 <details><summary>New group chat</summary><div class="bar"><input id="groupName" placeholder="Group name" maxlength="40"><input class="wide" id="groupMembers" placeholder="Friends, separated by commas"><button id="makeGroup">Create group</button></div><p>Everyone in the group must be friends with each other.</p></details>

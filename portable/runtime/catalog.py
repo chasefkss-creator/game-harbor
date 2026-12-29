@@ -181,6 +181,19 @@ def _release(project, release):
                 sha512=digest.lower(), path=urlsplit(url).path)
 
 
+def _review(entry):
+    if __package__:
+        from . import forge_server
+    else:
+        import forge_server
+    policy = forge_server.reviewed(entry)
+    if policy:
+        entry["requires"] = policy.key[1]
+        entry["reviewedTitle"] = policy.title
+    elif (entry["project"], entry["version"]) in forge_server.REVIEWED:
+        entry["unverified"] = True
+
+
 def _versions(body):
     project = _id(body.get("project"))
     loader, game = _filters(body)
@@ -196,6 +209,7 @@ def _versions(body):
         except (KeyError, TypeError, ValueError, AttributeError):
             continue
         if (not loader or loader in entry["loaders"]) and (not game or game in entry["minecraft"]):
+            _review(entry)
             del entry["path"], entry["sha512"]
             entries.append(entry)
     entries.sort(key=lambda entry: entry["published"], reverse=True)
@@ -268,12 +282,14 @@ def verified_pack(project, version, *, server=True, match_client=False):
             raise ValueError("Modrinth returned a different version.")
         meta["clientOnly"] = (info.get("server_side") == "unsupported" or
                               meta["environment"] in ("client_only", "client_only_server_optional"))
-        if server and (not isinstance(meta["loaders"], list) or "fabric" not in meta["loaders"]
+        _review(meta)
+        if server and (not isinstance(meta["loaders"], list)
                        or not isinstance(meta["minecraft"], list)
+                       or meta.get("unverified") or ("fabric" not in meta["loaders"] and not meta.get("requires"))
                        or meta["environment"] == "singleplayer_only" or
                        (meta["clientOnly"] and not match_client)):
-            raise ValueError("Choose a multiplayer Fabric release.")
-        meta["title"] = info["title"]
+            raise ValueError("Choose a supported multiplayer Fabric, Forge or NeoForge release.")
+        meta["title"] = meta.get("reviewedTitle") or info["title"]
         path = meta.pop("path")
         slug = re.sub("[^A-Za-z0-9_-]+", "-", info["slug"])[:64]
         filename = meta["filename"] = f"{slug}-{project}-{version}.mrpack"

@@ -1,4 +1,4 @@
-"""Run an approved Modrinth Fabric profile with only its own game directory writable."""
+"""Run an approved Modrinth profile with only its own game directory writable."""
 import os
 from pathlib import Path
 from platform_tools import java_runtime
@@ -7,7 +7,7 @@ BWRAP = "/usr/bin/bwrap"
 
 
 def java(version):
-    major = 27 if version.startswith("26.") else 21
+    major = 27 if version.startswith("26.") else 17 if version == "1.20.1" else 21
     executable = java_runtime(major)
     if executable is None:
         raise ValueError(f"Install OpenJDK {major} or Temurin {major} on the host for this release.")
@@ -15,7 +15,8 @@ def java(version):
 
 
 def ready(meta):
-    if not all(os.access(exe, os.X_OK) for exe in (BWRAP, java(meta["version"]))):
+    provision = meta.get("loader") == "Forge 47.2.17" and meta["version"] == "1.20.1" and not java_runtime(17)
+    if not os.access(BWRAP, os.X_OK) or (not provision and not os.access(java(meta["version"]), os.X_OK)):
         raise ValueError("Game Harbor needs bubblewrap and the matching Java runtime for this profile.")
 
 
@@ -30,7 +31,7 @@ def sandbox(directory):
     # Fedora uses /etc/java and a system Java policy. Bind only the trust
     # store and policy file Java uses, never the whole PKI directory.
     for path in ("/usr/bin", "/usr/lib", "/usr/share", "/etc/java", "/etc/java-openjdk",
-                 "/etc/java21-openjdk", "/etc/java-21-openjdk", "/etc/java-27-openjdk",
+                 "/etc/java17-openjdk", "/etc/java-17-openjdk", "/etc/java21-openjdk", "/etc/java-21-openjdk", "/etc/java-27-openjdk",
                  "/etc/java27-openjdk", "/etc/java-latest-openjdk",
                  "/etc/ssl/certs/java/cacerts", "/etc/pki/java/cacerts",
                  "/etc/pki/ca-trust/extracted/java/cacerts", "/etc/crypto-policies/back-ends/java.config",

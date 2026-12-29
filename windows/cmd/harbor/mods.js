@@ -1,3 +1,12 @@
+async function packRequest(operation, data = {}) {
+  const send = (ID, value) => call("mods", {ID, Players:JSON.stringify(value)});
+  let result = await send(operation, data);
+  while (result?.job) {
+    await new Promise(done => setTimeout(done, 300));
+    result = await send("poll", {Job:result.job});
+  }
+  return result;
+}
 function initMods() {
   const root = el("modsPanel");
   if (!root || root.dataset.ready) return;
@@ -46,15 +55,7 @@ function initMods() {
     if (className) node.className = className;
     return node;
   }
-  async function rpc(operation, data = {}) {
-    const send = (ID, value) => call("mods", {ID, Players:JSON.stringify(value)});
-    let result = await send(operation, data);
-    while (result?.job) {
-      await new Promise(done => setTimeout(done, 300));
-      result = await send("poll", {Job:result.job});
-    }
-    return result;
-  }
+  const rpc = packRequest;
   async function run(message, action, feedback) {
     if (busy) return;
     busy = true;
@@ -128,8 +129,8 @@ function initMods() {
       const select = document.createElement("select");
       select.setAttribute("aria-label", "Version of " + pack.title);
       select.style.maxWidth = "100%";
-      for (const v of versions) select.add(new Option([v.name || v.number, "Minecraft "+(v.game || v.games), v.loaders, v.type, megabytes(v.size)].filter(Boolean).join(" · "), v.version));
-      const preferred = versions.find(v => !pack.clientOnly && !v.clientOnly && v.fabric && v.supported && !v.oversize);
+      for (const v of versions) select.add(new Option([v.name || v.number, "Minecraft "+(v.game || v.games), v.loaders, v.type, (!pack.clientOnly && !v.clientOnly && v.supported && !v.oversize ? "Server" : "File only"), megabytes(v.size)].filter(Boolean).join(" · "), v.version));
+      const preferred = versions.find(v => !pack.clientOnly && !v.clientOnly && v.supported && !v.oversize);
       if (preferred) select.value = preferred.version;
       const selection = () => versions[select.selectedIndex];
       const compatibility = make("p");
@@ -138,22 +139,22 @@ function initMods() {
         const result = await rpc("import", {Project:pack.project, Version:v.version, Game});
         return finishPack(result);
       }, true);
-      const download = button("Save pack file", "Downloading and verifying the archive…", async () => {
+      const download = button("Save file only", "Downloading and verifying the archive…", async () => {
         const result = await rpc("download", {Project:pack.project, Version:selection().version});
-        return "Saved to " + result.path + ". Import it into a new instance in a compatible launcher only if you trust the author.";
+        if(typeof refreshPackDownloads==="function")refreshPackDownloads();
+        return "File saved only. No server was added. Saved to " + result.path + ". Import it into a new instance in a compatible launcher only if you trust the author.";
       });
       select.onchange = () => {
         const v = selection();
         const reasons = [];
         if (pack.clientOnly || v.clientOnly) reasons.push("Client only");
-        if (!v.fabric) reasons.push("Game Harbor hosts Fabric servers only");
-        if (!v.supported) reasons.push("Unsupported Minecraft version for hosting");
+        if (!v.supported) reasons.push("This Minecraft and loader combination is not supported for hosting. Forge and NeoForge require a tested pack release");
         if (v.oversize) reasons.push("Over the 64 MiB server pack limit");
         add.hidden = !!reasons.length;
-        download.classList.toggle("primary",add.hidden);
+        download.classList.toggle("link",!add.hidden);
         const label = [v.games && "Minecraft "+v.games, v.loaders].filter(Boolean).join(" · ");
         compatibility.textContent = label + (add.hidden ? " — " + reasons.join(". ") + ". Save the file to Downloads for manual import, or open the official page." :
-          ". Choose Use this pack to verify the download and select " + (v.game ? "Minecraft " + v.game : "the Minecraft version in the pack") + " for a new server. Save pack file only downloads the archive.");
+          ". Choose Use this pack to verify the download and select " + (v.game ? "Minecraft " + v.game : "the Minecraft version in the pack") + " for a new server. Save file only puts a copy in Downloads without adding a server.");
         feedback.textContent = "";
       };
       choose.replaceWith(select,add,download);

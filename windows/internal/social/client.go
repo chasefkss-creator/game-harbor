@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,8 +14,13 @@ import (
 	"time"
 )
 
+// Only the public signup address and certificate fingerprint ship with the app.
+// Private communities keep independent keys, accounts, messages and limits.
+const PublicCommunity = "GH7/155.138.135.102:18880/20d829e8e7e5d743d695430260c76afcfdb4d6f96b57d759f892a568f75b7249/public-register-v1"
+
 type Client struct {
-	pack *localPack
+	outgoing bool
+	pack     *localPack
 	// Companion disables all local hosting, game launch and relay listeners.
 	// Set it before the first Handle call and leave it fixed for the client's lifetime.
 	Companion bool
@@ -29,9 +35,10 @@ type Screen struct {
 	PackJob  *PackProgress
 	Profiles []Installation
 	View
-	Rooms  []Room
-	Hosted bool
-	Code   string
+	Rooms                                []Room
+	Hosted                               bool
+	LocalOnly, Alternate, HasAlternative bool
+	Code                                 string
 }
 
 func (c *Client) Close() {
@@ -44,6 +51,7 @@ func (c *Client) Close() {
 	}
 }
 func (c *Client) stop() {
+	c.outgoing = false
 	c.dropPack()
 	if c.beat != nil {
 		c.beat()
@@ -58,9 +66,13 @@ func (c *Client) Handle(q Request, rooms []Room) (Screen, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var result Screen
+	if q.Op == "registerOnline" {
+		q.Op = "register"
+		q.Key = PublicCommunity
+	}
 	if c.Companion {
 		switch q.Op {
-		case "register", "link", "recover", "move", "forget", "logout", "poll", "unlink", "device", "backup",
+		case "friendCode", "revokeFriendCode", "register", "link", "recover", "move", "forget", "logout", "poll", "unlink", "device", "backup",
 			"profile", "request", "accept", "remove", "block", "unblock", "mute", "chat", "say", "read", "join", "close":
 		default:
 			return result, errors.New("Use Game Harbor on your gaming PC for this action.")
@@ -69,6 +81,35 @@ func (c *Client) Handle(q Request, rooms []Room) (Screen, error) {
 		q.Device, q.Room = "", Room{}
 	}
 	file := filepath.Join(c.Home, "community-login.json")
+	alt := filepath.Join(c.Home, "community-online.json")
+	marker := filepath.Join(c.Home, "community-use-online.json")
+	useAlt := exists(marker)
+	if q.Op == "selectOnline" || q.Op == "selectHome" {
+		if c.Companion {
+			return result, denied
+		}
+		if c.outgoing || len(c.streams) != 0 || c.pack != nil {
+			return result, errors.New("Close active invitations and pack setup before switching communities.")
+		}
+		useAlt = q.Op == "selectOnline"
+		if useAlt {
+			if e := save(marker, true); e != nil {
+				return result, e
+			}
+		} else if e := os.Remove(marker); e != nil && !os.IsNotExist(e) {
+			return result, e
+		}
+		c.stop()
+		q = Request{Op: "poll"}
+	}
+	result.Alternate = useAlt
+	result.HasAlternative = exists(alt)
+	if useAlt {
+		file = alt
+	}
+	if useAlt && (q.Op == "host" || q.Op == "rotate" || q.Op == "code") {
+		return result, errors.New("Switch to your home community first.")
+	}
 	var l login
 	data, e := os.ReadFile(file)
 	if e == nil {
@@ -110,7 +151,7 @@ func (c *Client) Handle(q Request, rooms []Room) (Screen, error) {
 			return result, errors.New("Cannot start this community. Check your network or close the other Game Harbor window.")
 		}
 	}
-	result.Hosted = c.server != nil
+	result.Hosted = c.server != nil && !useAlt
 	result.Rooms = rooms
 	if q.Op == "host" || q.Op == "code" || q.Op == "rotate" {
 		if c.server == nil {
@@ -159,6 +200,9 @@ func (c *Client) Handle(q Request, rooms []Room) (Screen, error) {
 			}
 			l.Address = next.Address
 		}
+		if useAlt && homeCode(l.Address) {
+			return result, errors.New("This is a home network code. Ask for the online community code to play across homes.")
+		}
 		q.Key = l.Token
 		l.Token = ""
 		if c.Companion {
@@ -175,6 +219,14 @@ func (c *Client) Handle(q Request, rooms []Room) (Screen, error) {
 		}
 		return result, expired
 	}
+	if q.Op == "friendCode" && q.Key != "" {
+		admin, err := parse(q.Key)
+		if err != nil || admin.Pin != l.Pin || strings.HasPrefix(admin.Token, "friend-") {
+			return result, errors.New("Use the original community code for this community.")
+		}
+		q.Key = admin.Token
+	}
+	result.LocalOnly = homeCode(l.Address)
 	local := q
 	if local.Op == "play" || local.Op == "matches" || localPackOp(local.Op) {
 		q = Request{Op: "poll"}
@@ -240,6 +292,9 @@ func (c *Client) Handle(q Request, rooms []Room) (Screen, error) {
 			return result, e
 		}
 	}
+	if v.FriendPass != "" {
+		v.FriendPass = strings.Join([]string{"GH7", l.Address, l.Pin, v.FriendPass}, "/")
+	}
 	if v.Secret != "" {
 		v.Secret = strings.Join([]string{"GH7", l.Address, l.Pin, v.Secret, v.Me.Name}, "/")
 	}
@@ -259,6 +314,13 @@ func (c *Client) Handle(q Request, rooms []Room) (Screen, error) {
 			}
 		}()
 	}
+	c.outgoing = false
+	for _, i := range v.Invites {
+		if i.Source != "" {
+			c.outgoing = true
+			break
+		}
+	}
 	result.View = v
 	result.Rooms = rooms
 	if !c.Companion {
@@ -271,6 +333,14 @@ func (c *Client) Handle(q Request, rooms []Room) (Screen, error) {
 		return result, c.playLocal(local, &result)
 	}
 	return result, nil
+}
+func homeCode(address string) bool {
+	ap, e := netip.ParseAddrPort(address)
+	if e != nil {
+		return true
+	}
+	a := ap.Addr()
+	return a.IsPrivate() || !a.IsGlobalUnicast() || netip.MustParsePrefix("100.64.0.0/10").Contains(a)
 }
 func exists(file string) bool { _, e := os.Stat(file); return e == nil }
 

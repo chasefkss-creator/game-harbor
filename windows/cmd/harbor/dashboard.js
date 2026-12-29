@@ -86,26 +86,92 @@ for (const [id, title, scene] of games) {
 }
 
 
+function pendingDownload(){
+  return el("pack").selectedIndex<0 || el("pack").value.startsWith("download:");
+}
 function updateButtons() {
-  el("submit").disabled = pending || active || !library || (!!el("world").value && !el("accepted").checked);
+  el("submit").disabled = pending || active || !library || pendingDownload() || (!!el("world").value && !el("accepted").checked);
   el("world").disabled = active || pending;
+  el("pack").disabled = active || pending || !!el("world").value;
+  el("verifyDownload").disabled = active || pending;
   el("network").disabled = active || pending;
   el("import").disabled = active || pending;
   el("differentPack").disabled=el("findPack").disabled=active||pending;
   for (const id of ["copyWorld","saveSettings","profileSave","profileRemove","resetSettings","joinMode","players","serverProfile"]) el(id).disabled = active || pending;
+  if (pendingDownload()) el("profileSave").disabled = true;
 }
 function selectedWorld() {
   return library.worlds.find(w => w.ID === el("world").value);
 }
+function packLoader(p) {
+  return ({forge:"Forge",neoforge:"NeoForge",fabric:"Fabric"})[p.LoaderFamily || "fabric"] || p.LoaderFamily;
+}
+let downloadScan;
+async function refreshPackDownloads() {
+  if(!library || selectedWorld()) return;
+  const picker=el("pack"), hint=el("downloadHint");
+  const anchor=picker.options[0];
+  if(!anchor)return;
+  try{
+    downloadScan ||= packRequest("saved").finally(()=>{downloadScan=null});
+    const {files}=await downloadScan;
+    if(anchor!==picker.options[0] || pendingDownload())return;
+    picker.querySelector("optgroup")?.remove();
+    const group=document.createElement("optgroup");
+    group.label="Saved files in Downloads · check before use";
+    for(const file of files){
+      if(library.packs.some(p=>p.SyncCode?.startsWith("GH1."+file.Project+"."+file.Version+".")))continue;
+      const label=[file.Name,file.Game && "Minecraft "+file.Game,file.Loader,file.Reason?"File only":"Check and use"].filter(Boolean).join(" · ");
+      const option=new Option(label,"download:"+file.ID);
+      option.downloadInfo=file;
+      group.append(option);
+    }
+    if(group.children.length)picker.append(group);
+    hint.hidden=!group.children.length;
+    hint.textContent=group.children.length?"Saved files are at the bottom of the Modpack list. Select one to check it.":"";
+  }catch(error){
+    if(anchor===picker.options[0] && !pendingDownload()){hint.textContent=String(error);hint.hidden=false}
+  }
+}
+on("verifyDownload",async()=>{
+  const picker=el("pack"), option=picker.selectedOptions[0], file=option?.downloadInfo;
+  if(!file || file.Reason || selectedWorld() || active)return;
+  updateButtons();
+  const hint=el("downloadHint");
+  hint.textContent="Checking the file against its official Modrinth release…";
+  try{
+    const result=await packRequest("recover",{ID:file.ID,Project:file.Project,Version:file.Version});
+    if(option!==picker.selectedOptions[0] || selectedWorld() || active){library.packs[result.index]=result.pack;return}
+    finishPack(result);
+  }catch(error){hint.textContent=String(error)}
+});
 function populatePacks(packs, locked = false) {
+  el("downloadHint").hidden=true;
+  el("verifyDownload").hidden=true;
   const picker = el("pack");
-  picker.replaceChildren(...packs.map((p,i) => new Option(!p.Game ? "Vanilla · No mods" : p.Name+" · Minecraft "+p.Game,i)));
+  picker.replaceChildren(...packs.map((p,i) => new Option(!p.Game ? "Vanilla · No mods" : p.Name+" · Minecraft "+p.Game+(p.Loader?" · "+packLoader(p)+" "+p.Loader:""),i)));
   if (!locked) {
     picker.add(new Option("Browse more packs…","browse"));
     picker.add(new Option("Manage my mods…","mods"));
+    refreshPackDownloads();
   }
 }
 function describePack() {
+  const picker=el("pack"), file=picker.selectedOptions[0]?.downloadInfo;
+  const hint=el("downloadHint");
+  el("verifyDownload").hidden=!file || !!file.Reason;
+  updateButtons();
+  if(file){
+    picker.dataset.current=picker.selectedIndex;
+    hint.hidden=false;
+    hint.textContent=file.Reason || "This saved file needs an online check against Modrinth before it can be used on a server.";
+    for(const id of ["versionField","packResult","chosenVersion"])el(id).hidden=true;
+    el("version").disabled=true;
+    el("requirements").textContent="";
+    return;
+  }
+  hint.hidden=!picker.querySelector("optgroup");
+  hint.textContent=hint.hidden?"":"Saved files are at the bottom of the Modpack list. Select one to check it.";
   const pack = selectedWorld()?.Pack || library.packs[el("pack").selectedIndex];
   if (!pack) return;
   el("pack").dataset.current = el("pack").selectedIndex;
@@ -117,9 +183,9 @@ function describePack() {
   el("packResult").hidden=true;
   el("version").disabled = !!pack.Game||!!selectedWorld();
   const release = library.versions.find(v => v.Version === el("version").value);
-  const detail = pack.Loader ? "Fabric " + pack.Loader + " · " + (pack.Mods || []).length + " listed mods. Client-only files stay off the server." :
+  const detail = pack.Loader ? packLoader(pack) + " " + pack.Loader + " · " + (pack.Mods || []).length + " listed mods. Client-only files stay off the server." :
     pack.Name === "Vanilla" ? "Use the same Minecraft version on each PC." : "Client pack only. The server runs matching vanilla Minecraft.";
-  el("requirements").textContent = detail + " Requires Java " + release.Java + " or newer." +
+  el("requirements").textContent = detail + (["forge","neoforge"].includes(pack.LoaderFamily) ? " Game Harbor sets up Java "+release.Java+" and the loader if needed." : " Requires Java " + release.Java + " or newer.") +
     (pack.ServerDefaults ? " This server uses default settings. Pack overrides, textures and shaders stay on players’ PCs." : "") + (pack.Loader ? " Only use trusted mods." : "");
 }
 function showWorld() {
@@ -182,6 +248,7 @@ on("import",async () => {
 on("submit",async () => {
   const world = selectedWorld();
   if (!world) {
+    if(pendingDownload())throw Error("Check your saved pack before creating a server.");
     const created = await call("create",{Options:readSettings(),Name:el("name").value,Pack:el("pack").selectedIndex,Version:el("version").value});
     await load(created.ID);
     el("name").value = "";

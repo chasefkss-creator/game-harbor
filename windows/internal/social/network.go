@@ -26,6 +26,7 @@ import (
 type credentials struct {
 	Cert, Key []byte
 	Register  string
+	Public    bool
 }
 
 func keys(root string) (credentials, error) {
@@ -52,7 +53,7 @@ func keys(root string) (credentials, error) {
 	if e != nil {
 		return k, e
 	}
-	k = credentials{pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: raw}), secret()}
+	k = credentials{pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: raw}), secret(), false}
 	return k, save(file, k)
 }
 
@@ -63,9 +64,18 @@ type Service struct {
 	cancel   context.CancelFunc
 	done     chan struct{}
 	wg       sync.WaitGroup
+	lock     *os.File
 }
 
 func Start(root, bind, advertise string) (*Service, error) {
+	return startService(root, bind, advertise, false)
+}
+
+// StartPublic is opt-in and never reuses a private community database.
+func StartPublic(root, bind, advertise string) (*Service, error) {
+	return startService(root, bind, advertise, true)
+}
+func startService(root, bind, advertise string, public bool) (*Service, error) {
 	if e := os.MkdirAll(root, 0700); e != nil {
 		return nil, e
 	}
@@ -79,9 +89,31 @@ func Start(root, bind, advertise string) (*Service, error) {
 			raw.Close()
 		}
 	}()
-	k, e := keys(root)
+	var k credentials
+	var lock *os.File
+	var meter *publicMeter
+	if public {
+		lock, e = lockPublic(root)
+		if e != nil {
+			return nil, e
+		}
+		defer func() {
+			if !ok {
+				lock.Close()
+			}
+		}()
+		k, meter, e = preparePublic(root)
+	} else {
+		if _, err := os.Lstat(filepath.Join(root, "public-usage.json")); !os.IsNotExist(err) {
+			return nil, denied
+		}
+		k, e = keys(root)
+	}
 	if e != nil {
 		return nil, e
+	}
+	if k.Public != public {
+		return nil, denied
 	}
 	cert, e := tls.X509KeyPair(k.Cert, k.Key)
 	if e != nil {
@@ -94,17 +126,30 @@ func Start(root, bind, advertise string) (*Service, error) {
 	if advertise == "" {
 		advertise = raw.Addr().String()
 	}
-	code := strings.Join([]string{"GH7", advertise, hash(string(cert.Certificate[0])), k.Register}, "/")
+	registration := k.Register
+	if public {
+		registration = publicRegister
+		hub.public = true
+		hub.relay.limit = publicPairs
+	}
+	code := strings.Join([]string{"GH7", advertise, hash(string(cert.Certificate[0])), registration}, "/")
 	if _, e = parse(code); e != nil {
 		return nil, e
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Service{code, hub, tls.NewListener(raw, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13}), cancel, make(chan struct{}), sync.WaitGroup{}}
+	var listener net.Listener = raw
+	if public {
+		listener = &publicListener{Listener: raw, ctx: ctx, meter: meter, sources: map[string]*trafficWindow{}}
+	}
+	s := &Service{code, hub, tls.NewListener(listener, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13}), cancel, make(chan struct{}), sync.WaitGroup{}, lock}
 	ok = true
 	go s.serve(ctx)
 	return s, nil
 }
 func (s *Service) rotate(root string) error {
+	if s.hub.public {
+		return denied
+	}
 	k, e := keys(root)
 	if e != nil {
 		return e
@@ -126,6 +171,9 @@ func (s *Service) Close() {
 	s.listener.Close()
 	<-s.done
 	s.wg.Wait()
+	if s.lock != nil {
+		s.lock.Close()
+	}
 }
 func (s *Service) serve(ctx context.Context) {
 	defer close(s.done)
@@ -232,7 +280,7 @@ func (s *Service) handle(ctx context.Context, c net.Conn) {
 		h.relay.Pair(run, p.Request.ID, host, c)
 		return
 	}
-	v, e := s.hub.apply(p.Token, p.Request)
+	v, e := s.hub.apply(p.Token, p.Request, c.RemoteAddr().(*net.TCPAddr).IP.String())
 	if e != nil {
 		var pe *os.PathError
 		if errors.As(e, &pe) {
@@ -248,7 +296,7 @@ type login struct{ Address, Pin, Token string }
 
 func parse(code string) (login, error) {
 	parts := strings.Split(strings.TrimSpace(code), "/")
-	if len(parts) != 4 || parts[0] != "GH7" || len(parts[2]) != 64 || len(parts[3]) < 20 || len(code) > 512 {
+	if len(parts) != 4 || parts[0] != "GH7" || len(parts[2]) != 64 || (len(parts[3]) < 20 && parts[3] != publicRegister) || len(code) > 512 {
 		return login{}, errors.New("Paste the complete Game Harbor code.")
 	}
 	addr, e := netip.ParseAddrPort(parts[1])

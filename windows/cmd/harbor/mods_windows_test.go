@@ -404,3 +404,29 @@ func TestModrinthDreamcraftLive(t *testing.T) {
 		t.Fatal("manual archive unavailable", err)
 	}
 }
+
+func TestModrinthNoFabricToolsForOtherLoaders(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := os.WriteFile(filepath.Join(dir, "instance.cfg"), []byte("name=Local"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	fabric := `{"uid":"net.fabricmc.fabric-loader","version":"0.20.1"}`
+	for _, components := range []string{
+		fabric + `,{"uid":"net.neoforged","version":"21.1.90"}`,
+		`{"uid":"net.minecraftforge","version":"47.2.17"},` + fabric,
+		`{"uid":"net.fabricmc.fabric-loader","version":"0.20.1","disabled":true}`,
+	} {
+		data := `{"components":[{"uid":"net.minecraft","version":"1.21.1"},` + components + `]}`
+		if err := os.WriteFile(filepath.Join(dir, "mmc-pack.json"), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if p, err := readPrismProfile(root, "Local"); err != nil || p.Fabric {
+			t.Fatal(p, err)
+		}
+	}
+}

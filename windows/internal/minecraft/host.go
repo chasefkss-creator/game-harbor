@@ -91,7 +91,7 @@ func (h *Host) Start(options Launch) error {
 	if strings.ContainsAny(options.Name, "\r\n\\") {
 		return errors.New("Save a valid PC name first.")
 	}
-	if !filepath.IsAbs(options.DataDirectory) || options.Java == "" {
+	if !filepath.IsAbs(options.DataDirectory) || (options.Java == "" && options.World.Pack.loaderRelease() == nil) {
 		return errors.New("Check your Java installation and settings first.")
 	}
 	h.mu.Lock()
@@ -258,6 +258,33 @@ func (h *Host) runServer(ctx context.Context, run *session, opts Launch) error {
 	if err := lockFile(lock); err != nil {
 		return errors.New("This world is already open in another Game Harbor window.")
 	}
+	spec := opts.World.Pack.loaderRelease()
+	phase := func(text string) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.current == run && !run.stopping {
+			h.status.Message = text
+		}
+	}
+	if spec != nil {
+		if opts.Java == "" {
+			rel, _ := FindRelease(spec.game)
+			phase(fmt.Sprintf("Setting up Java %d for %s…", rel.Java, spec.title))
+			path, cleanup, e := managedJava(ctx, opts.DataDirectory, rel.Java)
+			if e != nil {
+				return e
+			}
+			defer cleanup()
+			opts.Java = path
+		}
+		phase(fmt.Sprintf("Installing %s %s for %s. First setup can take a few minutes…", spec.family, spec.version, spec.title))
+		installCtx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+		defer cancel()
+		if e := spec.install(installCtx, dir, opts.Java); e != nil {
+			return e
+		}
+		phase(fmt.Sprintf("Checking %d server mods for %s…", len(opts.World.Pack.Mods), spec.title))
+	}
 	if err := h.prepare(ctx, dir, opts.World.Pack); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -281,7 +308,13 @@ func (h *Host) runServer(ctx context.Context, run *session, opts Launch) error {
 		jar = "fabric.jar"
 	}
 	settings := opts.World.Settings(opts.DataDirectory)
-	command := h.command(opts.Java, "-Xms512M", fmt.Sprintf("-Xmx%dG", settings.RAM-1), "-jar", jar, "nogui")
+	args := []string{"-Xms512M", fmt.Sprintf("-Xmx%dG", settings.RAM-1)}
+	if spec != nil {
+		args = append(args, "@"+spec.argPath(), "nogui")
+	} else {
+		args = append(args, "-jar", jar, "nogui")
+	}
+	command := h.command(opts.Java, args...)
 	command.Dir = dir
 	isolateConsole(command)
 	lines := &serverOutput{answer: func(v string) { h.mu.Lock(); defer h.mu.Unlock(); run.reply = v }, count: func(zero bool) {
@@ -401,7 +434,7 @@ check:
 }
 
 func runningStatus(version, endpoint string) Status {
-	return Status{Version: version, State: "running", Message: "Share this address with players on your home network.", Address: endpoint}
+	return Status{Version: version, State: "running", Message: "Use Invite for friends away from home. This address works on your home network.", Address: endpoint}
 }
 
 func whitelistContains(path string, names []string) bool {

@@ -139,7 +139,7 @@ func (a *app) nights(op, payload string) (any, error) {
 		if w.Anyone || len(w.Players) == 0 {
 			return nil, errors.New("Save this world with a list of Minecraft players before giving start permission.")
 		}
-		if len(w.Pack.Mods) > 0 && a.window.Message("Trust server mods?", fmt.Sprintf("Allow automatic starts with %s and %d mods?", w.Pack.Name, len(w.Pack.Mods)), 0x134) != 6 {
+		if (bundledLoader(w.Pack) || len(w.Pack.Mods) > 0) && a.window.Message("Trust server mods?", modConsent(w.Pack, true), 0x134) != 6 {
 			return nil, errors.New("Cancelled")
 		}
 		n.Plans = append(n.Plans, nightPlan{ID: rand.Text(), World: w.ID, Title: w.Name, Signature: nightHash(w), When: q.When, Status: "Ready"})

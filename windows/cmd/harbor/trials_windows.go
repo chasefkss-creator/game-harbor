@@ -1,14 +1,12 @@
 package main
 
 import (
-	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"gameharbor/windows/internal/minecraft"
 	"gameharbor/windows/internal/preflight"
 	"gameharbor/windows/internal/social"
@@ -28,8 +26,8 @@ type trialRequest struct {
 }
 
 type trialPack struct {
-	Key, Name, Game, Loader string
-	Mods                    int
+	Key, Name, Game, Loader, Family string
+	Mods                            int
 }
 
 type trialWorld struct{ ID, Name, Game, Pack, Players string }
@@ -223,7 +221,7 @@ func (a *app) trialList() any {
 	note(err)
 	packs := []trialPack{}
 	for _, p := range available {
-		packs = append(packs, trialPack{Key: trialPackKey(p), Name: p.Name, Game: p.Game, Loader: p.Loader, Mods: len(p.Mods)})
+		packs = append(packs, trialPack{Key: trialPackKey(p), Name: p.Name, Game: p.Game, Loader: p.Loader, Family: loaderLabel(p), Mods: len(p.Mods)})
 	}
 	saved, err := minecraft.Backups(a.home)
 	note(err)
@@ -256,17 +254,11 @@ func (a *app) startTrial(world minecraft.World, pack minecraft.Pack, q trialRequ
 	if !a.minecraftIdle() {
 		return errors.New("Save and stop the current Minecraft server first.")
 	}
-	release, ok := minecraft.FindRelease(pack.Game)
-	if !ok {
-		return errors.New("This Minecraft version isn’t in this build.")
+	java, err := serverJava(pack)
+	if err != nil {
+		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	java, major := preflight.JavaVersion(ctx, release.Java)
-	if major < release.Java {
-		return fmt.Errorf("Minecraft %s requires Java %d or newer. Install Java with the PATH option and reopen Game Harbor.", release.Version, release.Java)
-	}
-	if len(pack.Mods) > 0 && a.window.Message("Trust server mods?", fmt.Sprintf("Run %s with Fabric %s and %d mods? Only run trusted code.", pack.Name, pack.Loader, len(pack.Mods)), 0x134) != 6 {
+	if (bundledLoader(pack) || len(pack.Mods) > 0) && a.window.Message("Trust server mods?", modConsent(pack, false), 0x134) != 6 {
 		return errors.New("Trial cancelled.")
 	}
 	port := 25565

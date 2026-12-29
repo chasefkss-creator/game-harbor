@@ -1,4 +1,4 @@
-// Standalone private community service and Linux companion.
+// Standalone community service and Linux companion.
 package main
 
 import (
@@ -19,22 +19,35 @@ import (
 )
 
 func main() {
-	base, err := os.UserConfigDir()
-	if err != nil {
-		log.Fatal(err)
-	}
-	dir := flag.String("data", filepath.Join(base, "game-harbor-community"), "Private storage directory")
+	dir := flag.String("data", "", "Private storage directory (defaults to the per-user config directory)")
 	bind := flag.String("listen", "", "Start community service on this IPv4 address and port")
 	addr := flag.String("advertise", "", "Public service IPv4 address and port, if different")
 	codeFile := flag.String("code-file", "", "Save the private registration code here instead of printing it")
+	public := flag.Bool("public", false, "Enable limited public signup with separate Linux service storage")
 	flag.Parse()
-	if err = os.MkdirAll(*dir, 0700); err != nil {
+	if *public {
+		if *bind == "" || !filepath.IsAbs(*dir) {
+			log.Fatal("-public requires -listen and a separate absolute -data directory")
+		}
+	}
+	if *dir == "" {
+		base, err := os.UserConfigDir()
+		if err != nil {
+			log.Fatal(err)
+		}
+		*dir = filepath.Join(base, "game-harbor-community")
+	}
+	if err := os.MkdirAll(*dir, 0700); err != nil {
 		log.Fatal(err)
 	}
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, os.Interrupt)
 	if *bind != "" {
-		service, e := social.Start(*dir, *bind, *addr)
+		start := social.Start
+		if *public {
+			start = social.StartPublic
+		}
+		service, e := start(*dir, *bind, *addr)
 		if e != nil {
 			log.Fatal(e)
 		}

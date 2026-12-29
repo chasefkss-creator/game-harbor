@@ -316,7 +316,7 @@ func (h *Host) StartTrial(root string, w World, java string, port int) error {
 			return errors.New("Enter the exact Minecraft Java player names.")
 		}
 	}
-	if !filepath.IsAbs(root) || java == "" || port < 1024 || port > 65535 {
+	if !filepath.IsAbs(root) || (java == "" && w.Pack.loaderRelease() == nil) || port < 1024 || port > 65535 {
 		return errors.New("Check your Java installation and settings first.")
 	}
 	trials := TrialRoot(root)

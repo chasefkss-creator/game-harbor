@@ -57,17 +57,20 @@ func (p Pack) validate() error {
 	if !validTitle(p.Name) {
 		return errors.New("Invalid pack name.")
 	}
+	if p.LoaderFamily != "" && p.loaderRelease() == nil || p.Family() == "fabric" && !SupportsLoader(p.Game, "fabric") {
+		return errors.New("Unsupported Minecraft loader and game version.")
+	}
 	if len(p.Mods) == 0 && p.Loader == "" {
 		return nil
 	}
-	if len(p.Mods) == 0 || len(p.Mods) > 500 || !loaderID.MatchString(p.Loader) {
-		return errors.New("Use a Fabric pack with 1–500 required server mods.")
+	if len(p.Mods) == 0 || len(p.Mods) > 500 || (!loaderID.MatchString(p.Loader) && p.loaderRelease() == nil) {
+		return errors.New("Use a supported pack with 1–500 required server mods.")
 	}
 	var total int64
 	seen := map[string]bool{}
 	for _, m := range p.Mods {
 		total += m.Size
-		if (!validURL(m.URL) && m.URL != "harbor-local:"+m.SHA512) || !shaPattern.MatchString(m.SHA512) || seen[m.SHA512] || m.Size <= 0 || m.Size > 256<<20 || total > 1536<<20 {
+		if (!validURL(m.URL) && (p.loaderRelease() != nil || m.URL != "harbor-local:"+m.SHA512)) || !shaPattern.MatchString(m.SHA512) || seen[m.SHA512] || m.Size <= 0 || m.Size > 256<<20 || total > 1536<<20 {
 			return errors.New("A server mod is missing a supported Modrinth link or checksum, is duplicated, or exceeds the download limit.")
 		}
 		seen[m.SHA512] = true
@@ -106,7 +109,7 @@ func ignorableExtra(name string) bool {
 				return false
 			}
 			switch path.Ext(key) {
-			case ".jpg", ".jpeg", ".config", ".lewidget", ".md", ".db", ".local", ".mcmeta", ".unpack_finished", ".json", ".json5", ".jsonc", ".toml", ".properties", ".cfg", ".ini", ".txt", ".yaml", ".yml", ".conf", ".png", ".lang", ".xml", ".snbt":
+			case ".html", ".bak", ".jpg", ".jpeg", ".config", ".lewidget", ".md", ".db", ".local", ".mcmeta", ".unpack_finished", ".json", ".json5", ".jsonc", ".toml", ".properties", ".cfg", ".ini", ".txt", ".yaml", ".yml", ".conf", ".png", ".lang", ".xml", ".snbt":
 				return true
 			}
 		}
@@ -150,12 +153,16 @@ func Import(file string) (Pack, error) {
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 64<<20 {
 		return Pack{}, errors.New("Choose a .mrpack file up to 64 MB.")
 	}
-	z, err := zip.OpenReader(file)
+	f, err := os.Open(file)
+	if err != nil {
+		return Pack{}, err
+	}
+	defer f.Close()
+	z, err := zip.NewReader(f, info.Size())
 	if err != nil {
 		return Pack{}, errors.New("Could not open this Modrinth pack.")
 	}
-	defer z.Close()
-	manifest, defaults, err := checkPackArchive(&z.Reader)
+	manifest, defaults, err := checkPackArchive(z)
 	if err != nil {
 		return Pack{}, err
 	}
@@ -175,13 +182,31 @@ func Import(file string) (Pack, error) {
 			FileSize  int64
 		}
 	}
-	if json.Unmarshal(raw, &idx) != nil || idx.Game != "minecraft" || idx.FormatVersion != 1 || len(idx.Dependencies) != 2 || idx.Dependencies["fabric-loader"] == "" {
-		return Pack{}, errors.New("Choose a Minecraft Java Fabric .mrpack. Other loaders are unsupported.")
+	if json.Unmarshal(raw, &idx) != nil || idx.Game != "minecraft" || idx.FormatVersion != 1 || len(idx.Dependencies) != 2 {
+		return Pack{}, errors.New("Choose a supported Minecraft Java pack with one mod loader.")
 	}
 	p := Pack{Name: idx.Name, Game: idx.Dependencies["minecraft"], Loader: idx.Dependencies["fabric-loader"], ServerDefaults: defaults}
 	if v := strings.TrimSpace(idx.VersionID); v != "" && !strings.Contains(p.Name, v) && validTitle(p.Name+" · "+v) {
 		p.Name += " · " + v
 	}
+	if p.Loader != "" && !SupportsLoader(p.Game, "fabric") {
+		return Pack{}, errors.New("Choose a Fabric release compatible with automatic guest setup.")
+	}
+	if p.Loader == "" {
+		for _, family := range []string{"forge", "neoforge"} {
+			if v := idx.Dependencies[family]; v != "" {
+				p.LoaderFamily = family
+				p.Loader = v
+			}
+		}
+		r := p.loaderRelease()
+		if r == nil || !r.verifyArchive(f, info.Size()) {
+			return Pack{}, errors.New("Game Harbor can’t host this release. Choose a pack marked for server setup.")
+		}
+		p.Name = r.title
+		p.SyncCode = "GH1." + r.project + "." + r.release + "." + r.game + "." + r.version + "." + r.archive
+	}
+	spec := p.loaderRelease()
 	if len(idx.Files) > 5000 {
 		return Pack{}, errors.New("Too many entries in the Modrinth manifest.")
 	}
@@ -230,7 +255,9 @@ func Import(file string) (Pack, error) {
 		if m.URL == "" {
 			return Pack{}, fmt.Errorf("No verified Modrinth download is available for %q.", f.Path)
 		}
-		p.Mods = append(p.Mods, m)
+		if !spec.omit(m.URL) {
+			p.Mods = append(p.Mods, m)
+		}
 	}
 	if clientMods && len(p.Mods) == 0 && loaderID.MatchString(p.Loader) {
 		p.Loader = ""
@@ -425,7 +452,7 @@ func ensureArtifact(ctx context.Context, dir, name, link string, max int64, veri
 		return err
 	}
 	if !verify(raw) {
-		return errors.New("A Fabric download did not pass verification. Check the loader, version and dedicated server compatibility.")
+		return errors.New("A download did not pass verification. Check the loader, version and dedicated server compatibility.")
 	}
 	return writeText(dir, name, string(raw))
 }
@@ -484,17 +511,22 @@ func preparePack(ctx context.Context, dir string, p Pack) error {
 		return err
 	}
 	r, _ := FindRelease(p.Game)
-	if err := prepareJar(ctx, dir, r.server(), downloader); err != nil {
-		return err
-	}
-	if p.Loader == "" {
-		return nil
+	if p.loaderRelease() == nil {
+		if err := prepareJar(ctx, dir, r.server(), downloader); err != nil {
+			return err
+		}
+		if p.Loader == "" {
+			return nil
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
-	link := "https://meta.fabricmc.net/v2/versions/loader/" + p.Game + "/" + p.Loader + "/2.0.1/server/jar"
-	if err := ensureArtifact(ctx, dir, "fabric.jar", link, 1<<20, func(b []byte) bool { return verifyFabric(b, p) }); err != nil {
-		return err
+	spec := p.loaderRelease()
+	if spec == nil {
+		link := "https://meta.fabricmc.net/v2/versions/loader/" + p.Game + "/" + p.Loader + "/2.0.1/server/jar"
+		if err := ensureArtifact(ctx, dir, "fabric.jar", link, 1<<20, func(b []byte) bool { return verifyFabric(b, p) }); err != nil {
+			return err
+		}
 	}
 	mods := filepath.Join(dir, "mods")
 	if err := os.Mkdir(mods, 0700); err != nil && !os.IsExist(err) {
@@ -520,6 +552,12 @@ func preparePack(ctx context.Context, dir string, p Pack) error {
 	for _, m := range p.Mods {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if spec != nil {
+			if err := stageLoaderMod(ctx, mods, m); err != nil {
+				return fmt.Errorf("Could not prepare %s. %w", path.Base(m.URL), err)
+			}
+			continue
 		}
 		if m.URL == "harbor-local:"+m.SHA512 {
 			if err := stageLocalMod(dir, mods, m); err != nil {

@@ -76,7 +76,7 @@ func TestCodes(t *testing.T) {
 	code, _, _ := fake(t)
 	for _, v := range []string{"1.21.4", "1.21", "26.3", "26.1.2"} {
 		c, err := packverify.Parse("Join my world!\n" + strings.Replace(code, "1.21.4", v, 1) + "\nSee you there.")
-		if err != nil || c.Minecraft != v || c.Fabric != "0.16.10" {
+		if err != nil || c.Minecraft != v || c.LoaderVersion != "0.16.10" {
 			t.Fatal(c, err)
 		}
 	}
@@ -244,7 +244,7 @@ func entries(t *testing.T, data []byte) (packverify.Manifest, map[string][]byte)
 	return m, files
 }
 func TestOmissionsRequireReview(t *testing.T) {
-	c := packverify.Invitation{Project: "1KVo5zza", Release: "TB8JallB", Minecraft: "1.21.4", Fabric: "0.16.10"}
+	c := packverify.Invitation{Project: "1KVo5zza", Release: "TB8JallB", Minecraft: "1.21.4", LoaderVersion: "0.16.10"}
 	m := fixture()
 	first := m.Files[0]
 	first.Path = "mods/server.jar"
@@ -295,7 +295,7 @@ func TestFabulouslyOptimized15(t *testing.T) {
 	raw := read("fo.mrpack")
 	meta := read("fo.json")
 	hash := sha512.Sum512(raw)
-	c := packverify.Invitation{Project: "1KVo5zza", Release: "TB8JallB", Minecraft: "26.3", Fabric: "0.20.1", Digest: hex.EncodeToString(hash[:])}
+	c := packverify.Invitation{Project: "1KVo5zza", Release: "TB8JallB", Minecraft: "26.3", LoaderVersion: "0.20.1", Digest: hex.EncodeToString(hash[:])}
 	client := &http.Client{Transport: mockTransport(func(r *http.Request) (*http.Response, error) {
 		var data []byte
 		switch r.URL.String() {

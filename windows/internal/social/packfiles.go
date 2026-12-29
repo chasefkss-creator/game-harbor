@@ -84,16 +84,28 @@ func planClientPack(game string, info *packcheck.ReviewInfo) (packPlan, error) {
 	if err != nil || len(z.File) > 2000 {
 		return nil, invalidPack
 	}
+	var key, uid string
+	version := info.LoaderVersion
+	switch info.Loader {
+	case "fabric":
+		key, uid = "fabric-loader", "net.fabricmc.fabric-loader"
+	case "forge":
+		key, uid = "forge", "net.minecraftforge"
+	case "neoforge":
+		key, uid = "neoforge", "net.neoforged"
+	default:
+		return nil, invalidPack
+	}
 	files := packPlan{}
 	seen := map[string]bool{}
 	indexed := false
 	var expanded uint64
 	for _, f := range z.File {
-		key := strings.ToLower(f.Name)
-		if seen[key] || !f.Mode().IsRegular() || f.UncompressedSize64 > 8<<20 {
+		entryKey := strings.ToLower(f.Name)
+		if seen[entryKey] || !f.Mode().IsRegular() || f.UncompressedSize64 > 8<<20 {
 			return nil, invalidPack
 		}
-		seen[key] = true
+		seen[entryKey] = true
 		expanded += f.UncompressedSize64
 		if expanded > 24<<20 {
 			return nil, invalidPack
@@ -112,7 +124,7 @@ func planClientPack(game string, info *packcheck.ReviewInfo) (packPlan, error) {
 				Dependencies map[string]string
 				Files        []packcheck.Entry
 			}
-			if json.Unmarshal(b, &m) != nil || game == "" || info.Fabric == "" || len(m.Dependencies) != 2 || m.Dependencies["minecraft"] != game || m.Dependencies["fabric-loader"] != info.Fabric || !reflect.DeepEqual(info.Files, m.Files) {
+			if json.Unmarshal(b, &m) != nil || game == "" || version == "" || len(m.Dependencies) != 2 || m.Dependencies["minecraft"] != game || m.Dependencies[key] != version || !reflect.DeepEqual(info.Files, m.Files) {
 				return nil, invalidPack
 			}
 			indexed = true
@@ -127,6 +139,11 @@ func planClientPack(game string, info *packcheck.ReviewInfo) (packPlan, error) {
 			return nil, invalidPack
 		}
 		seen[strings.ToLower(dest)] = true
+		// The optional Forge splash window can stall GLFW on XWayland before
+		// Minecraft opens its own window. Scope the workaround to fresh profiles.
+		if runtime.GOOS == "linux" && info.Loader == "forge" && name == "config/fml.toml" {
+			b = bytes.Replace(b, []byte("earlyWindowControl = true"), []byte("earlyWindowControl = false"), 1)
+		}
 		files[dest] = packFile{data: b}
 	}
 	if !indexed {
@@ -157,7 +174,7 @@ func planClientPack(game string, info *packcheck.ReviewInfo) (packPlan, error) {
 		}
 		files["minecraft/"+f.Path] = packFile{remote: f}
 	}
-	components := []map[string]string{{"uid": "net.minecraft", "version": game}, {"uid": "net.fabricmc.fabric-loader", "version": info.Fabric}}
+	components := []map[string]string{{"uid": "net.minecraft", "version": game}, {"uid": uid, "version": version}}
 	mmc, _ := json.Marshal(map[string]any{"formatVersion": 1, "components": components})
 	files["mmc-pack.json"] = packFile{data: mmc}
 	cfg := "[General]\nConfigVersion=1.3\nInstanceType=OneSix\nOverrideCommands=true\nPreLaunchCommand=\nPostExitCommand=\nWrapperCommand=\nname=Game Harbor - " + prismLabel(info.Title) + " " + prismLabel(info.Version) + "\n"
@@ -305,7 +322,7 @@ func samePackComponents(got, want []byte) bool {
 		return false
 	}
 	parts, _ := actual["components"].([]any)
-	if len(parts) != 2 && len(parts) != 4 {
+	if len(parts) < 2 || len(parts) > 4 {
 		return false
 	}
 	expected, ok := base["components"].([]any)
@@ -341,6 +358,10 @@ func samePackComponents(got, want []byte) bool {
 					if dep["uid"] != "net.minecraft" || dep["equals"] != version {
 						return false
 					}
+				case "net.minecraftforge", "net.neoforged":
+					if dep["uid"] != "net.minecraft" || dep["equals"] != game {
+						return false
+					}
 				case "net.fabricmc.fabric-loader":
 					if dep["uid"] != "net.fabricmc.intermediary" {
 						return false
@@ -364,14 +385,22 @@ func samePackComponents(got, want []byte) bool {
 			delete(c, k)
 		}
 	}
-	if len(parts) == 4 {
+	if len(parts) > 2 {
+		loader := expected[1].(map[string]any)["uid"]
+		if (loader == "net.fabricmc.fabric-loader") != (len(parts) == 4) {
+			return false
+		}
 		if !lwjglVersion.MatchString(lwjgl) {
 			return false
 		}
-		base["components"] = []any{
+		rebuilt := []any{
 			map[string]any{"uid": "org.lwjgl3", "version": lwjgl, "dependencyOnly": true}, expected[0],
-			map[string]any{"uid": "net.fabricmc.intermediary", "version": game, "dependencyOnly": true}, expected[1],
 		}
+
+		if len(parts) == 4 {
+			rebuilt = append(rebuilt, map[string]any{"uid": "net.fabricmc.intermediary", "version": game, "dependencyOnly": true})
+		}
+		base["components"] = append(rebuilt, expected[1])
 	}
 	return reflect.DeepEqual(actual, base)
 }
@@ -817,6 +846,16 @@ func installClientPack(ctx context.Context, client *http.Client, instances, game
 	wg.Wait()
 	if err = context.Cause(ctx); err != nil {
 		return "", err
+	}
+	// A fresh profile with no options otherwise stops on Minecraft's first-run
+	// narrator introduction before it processes Quick Play. Leave accessibility
+	// choices at their defaults and never change an existing profile or pack file.
+	if info.Loader == "forge" || info.Loader == "neoforge" {
+		if _, ok := plan["minecraft/options.txt"]; !ok {
+			if err := stage.WriteFile("minecraft/options.txt", []byte("onboardAccessibility:false\n"), 0600); err != nil {
+				return "", err
+			}
+		}
 	}
 	// Add Prism's discoverable configuration only once every payload is verified.
 	if err = stage.WriteFile("instance.cfg", plan["instance.cfg"].data, 0600); err != nil {

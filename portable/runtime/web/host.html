@@ -1055,7 +1055,7 @@ function selectGame(id) {
 
 // Prepared packs are verified, local server profiles. Never request their metadata as a guest.
 let packRevision = '', javaRelease = '', packOwner = false, packGeneration = 0;
-let packProfiles = [], javaReleases = [], packError = '', versionError = '';
+let packProfiles = [], packDownloads = [], javaReleases = [], packError = '', versionError = '';
 const minecraftDefault = () => state.games.find(game => game.id === 'minecraft')?.version || '';
 const ownerMinecraft = () => state?.owner && selected === 'minecraft';
 const selectedPack = () => ownerMinecraft() && packProfiles.find(p => p.revision === packRevision);
@@ -1071,7 +1071,8 @@ function packChoices() {
     const duplicate = packProfiles.some(other => other !== p && other.title === p.title);
     return new Option(p.title + ' · ' + p.version + (duplicate ? ' · ' + p.revision.slice(0,7) : ''), p.revision);
   });
-  picker.replaceChildren(new Option('Vanilla',''), ...profiles, new Option('Find a modpack…','browse'),
+  const downloads = packDownloads.map(d => new Option('Review download · ' + d.title, 'download=' + d.project + '.' + d.release));
+  picker.replaceChildren(new Option('Vanilla',''), ...profiles, ...downloads, new Option('Find a modpack…','browse'),
     new Option('Manage my mods…','mods'));
   picker.value = packRevision;
 }
@@ -1110,6 +1111,7 @@ function refreshPacks() {
   const generation = ++packGeneration;
   api('/api/packs').then(data => {
     if (generation !== packGeneration || !state?.owner) return;
+    packDownloads = data.downloads || [];
     packProfiles = data.profiles.filter(p => p.state === 'ready' && p.revision && p.version);
     packError = '';
     packChoices();
@@ -1149,6 +1151,7 @@ function configurePacks(id) {
     ++packGeneration;
     packOwner = false;
     packRevision = javaRelease = packError = versionError = '';
+    packDownloads = [];
     packProfiles = [];
     javaReleases = [];
     $('modpack').replaceChildren();
@@ -1166,10 +1169,10 @@ function configurePacks(id) {
 $('modpack').onchange = () => {
   if (!ownerMinecraft()) return;
   const value = $('modpack').value;
-  if (value === 'browse' || value === 'mods') {
+  if (value === 'browse' || value === 'mods' || value.startsWith('download=')) {
     $('modpack').value = packRevision;
     rememberSetup();
-    location.assign(value === 'browse' ? '/packs' : '/workshop');
+    location.assign(value.startsWith('download=') ? '/packs#' + value : value === 'browse' ? '/packs' : '/workshop');
     return;
   }
   packRevision = value;

@@ -18,7 +18,7 @@ from zipfile import ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 FOLDER = "Game-Harbor-Setup"
-ARCHIVE = "Game-Harbor-Lighthouse-Preview-12-linux-x64.zip"
+ARCHIVE = "Game-Harbor-Lighthouse-Preview-13-linux-x64.zip"
 LAUNCHER = "Install Game Harbor.sh"
 # Explicit approvals, independent of the generated integrity manifest.
 RUNTIME = """
@@ -27,7 +27,7 @@ dedicated.py dedicated_games.py dedicated_hosts.py dedicated_status.py
 terraria.py terraria.html fabric.py friend_games.py friends.py game_night.py games.html harbor.py
 harbor_lan.py harbor_vault.py home_network.py host.py minecraft.html
 minecraft_versions.py open.html platform_tools.py preview/art.js prism.py
-profile_session.py remote_games.py runtimes.py server_options.py share.py
+profile_session.py forge_server.py remote_games.py runtimes.py server_options.py share.py
 valheim.py valheim_mods.py valheim_rooms.py web.py web/approvals.html
 web/dedicated.js web/game-night.js web/harbor.js web/host.html web/play.html
 web/share.js web/valheim.js pack_choice.py web/packs.html bedrock.html client_packs.py

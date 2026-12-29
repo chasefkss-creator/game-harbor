@@ -357,6 +357,50 @@ func (a *app) open(target string) error {
 	return nil
 }
 
+func bundledLoader(p minecraft.Pack) bool {
+	return p.Family() == "forge" || p.Family() == "neoforge"
+}
+func loaderLabel(p minecraft.Pack) string {
+	switch p.Family() {
+	case "forge":
+		return "Forge"
+	case "neoforge":
+		return "NeoForge"
+	case "fabric":
+		return "Fabric"
+	default:
+		return "Vanilla"
+	}
+}
+func modConsent(p minecraft.Pack, automatic bool) string {
+	action := "Run"
+	if automatic {
+		action = "Allow automatic starts for"
+	}
+	text := fmt.Sprintf("%s %s with %s %s and %d mods? Only run trusted code.", action, p.Name, loaderLabel(p), p.Loader, len(p.Mods))
+	if bundledLoader(p) {
+		release, _ := minecraft.FindRelease(p.Game)
+		text += fmt.Sprintf(" Game Harbor will set up the loader and download Java %d for this app if needed.", release.Java)
+	}
+	return text
+}
+func serverJava(p minecraft.Pack) (string, error) {
+	release, ok := minecraft.FindRelease(p.Game)
+	if !ok {
+		return "", errors.New("This Minecraft version isn’t in this build.")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	java, major := preflight.JavaVersion(ctx, release.Java)
+	if bundledLoader(p) && major != release.Java {
+		return "", nil
+	}
+	if major < release.Java {
+		return "", fmt.Errorf("Minecraft %s requires Java %d or newer. Install Java with the PATH option and reopen Game Harbor.", release.Version, release.Java)
+	}
+	return java, nil
+}
+
 func (a *app) start(w minecraft.World, players string, anyone bool) error {
 	return a.startApproved(w, players, anyone, false)
 }
@@ -375,18 +419,15 @@ func (a *app) startApproved(w minecraft.World, players string, anyone, approved 
 	if err != nil || preflight.ValidateNetwork(conf.Network) != nil {
 		return errors.New("Choose your current home connection in Network settings.")
 	}
-	if !approved && len(w.Pack.Mods) > 0 && a.window.Message("Trust server mods?", fmt.Sprintf("Run %s with Fabric %s and %d mods? Only run trusted code.", w.Pack.Name, w.Pack.Loader, len(w.Pack.Mods)), 0x134) != 6 {
+	if !approved && (bundledLoader(w.Pack) || len(w.Pack.Mods) > 0) && a.window.Message("Trust server mods?", modConsent(w.Pack, false), 0x134) != 6 {
 		return errors.New("Start cancelled.")
 	}
 	if err = w.Store(a.home); err != nil {
 		return err
 	}
-	release, _ := minecraft.FindRelease(w.Pack.Game)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	java, major := preflight.JavaVersion(ctx, release.Java)
-	if major < release.Java {
-		return fmt.Errorf("Minecraft %s requires Java %d or newer. Install Java with the PATH option and reopen Game Harbor.", release.Version, release.Java)
+	java, err := serverJava(w.Pack)
+	if err != nil {
+		return err
 	}
 	a.world = w
 	a.live = social.Room{Game: "Minecraft", Session: social.PackSession(rand.Text(), w.Pack.Game, w.Pack.ClientCode()), Version: w.Pack.Game, Pack: w.Pack.Name}

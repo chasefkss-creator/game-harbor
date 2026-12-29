@@ -149,6 +149,9 @@ func (c *Client) playLocal(q Request, s *Screen) error {
 					cmd.Env = append(cmd.Env, item)
 				}
 			}
+			if err := prepareGuestLaunch(cmd, dir, p.ID); err != nil {
+				return err
+			}
 			if err := cmd.Start(); err != nil {
 				return errors.New("Unable to open Prism Launcher.")
 			}

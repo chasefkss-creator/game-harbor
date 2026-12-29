@@ -1,6 +1,6 @@
-# Game Harbor for Windows · Lighthouse Preview 12
+# Game Harbor for Windows · Lighthouse Preview 13
 
-## [Download Game Harbor for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.12/Game-Harbor-Lighthouse-Setup-x64.exe)
+## [Download Game Harbor for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.13/Game-Harbor-Lighthouse-Setup-x64.exe)
 
 Run **Game-Harbor-Lighthouse-Setup-x64.exe** on Windows 10 or 11. Choose your trusted home network and click **Install Game Harbor**. The installer opens the lighthouse dashboard and adds Game Harbor to Start. Setup installs Microsoft WebView2 if needed.
 
@@ -8,30 +8,34 @@ Run **Game-Harbor-Lighthouse-Setup-x64.exe** on Windows 10 or 11. Choose your tr
 - **Valheim, Project Zomboid and Palworld** — install and launch dedicated server tools through Steam.
 - **Terraria** — use a dedicated server or open the game through Steam and select **Host & Play**.
 
-**Play together** · Open Friends & chat, register different usernames with the same private community code, and accept each other's friend requests. Start a server and choose Invite. To play across homes use a community reachable by both players. Valheim uses Crossplay. Keep both apps open. Use matching game versions and client mods. Only use a trusted community as its operator can read messages and relay traffic.
+**Play across homes** · In **Friends & chat**, choose **Create online account**. If you see **Home network only**, choose **Play across homes** first. Enter your Minecraft Java name for restricted worlds. Keep your recovery code private. Choose **Create a one-use friend code** and send it privately to your friend. They enter it during signup and you appear in each other’s friends list. Each code expires in 24 hours or when replaced. If you both already have accounts, add each other by username.
 
-Minecraft Java 26.3 players joined in both directions through an internet relay in testing. Both PCs used the same home internet connection. Other games and separate households still need live tests. This unsigned Windows preview includes Pack Helper. Minecraft requires Java.
+Start your server and use **Invite** next to your friend. On Linux, approve their Minecraft name in advance for a restricted world. Keep both apps open. The relay connects your PCs without router changes. A copied home address works only on the host’s network. Valheim uses Crossplay.
+
+The limited public preview uses the Toronto service, separate from any private community. The operator can read messages and relayed game traffic. Signup is limited to 5 accounts per source address and 40 total per rolling day, with 250 accounts overall. Up to 8 simultaneous relay pairs share 200 GiB of outbound service traffic per UTC month. The service may refuse new connections when full. Use a private community code instead if you already have one.
+
+Windows joined Iron’s Magic hosted on Linux, and Linux joined Magic and rituals hosted on Windows, using the Toronto relay. Both PCs shared a home internet connection. An additional client in Toronto read the Windows server’s Minecraft status. Full gameplay from two households remains untested. This unsigned Windows preview includes Pack Helper. Minecraft requires Java.
 
 ## Create a Minecraft server
 
 1. Choose **Minecraft → Find a modpack**. Select a compatible release and choose **Use this pack**. Game Harbor sets the Minecraft version. For an unmodded server, choose Vanilla and pick the version. Give your world a name and choose **Create server**.
-2. Enter your exact Minecraft Java name and up to seven friends’ names. On each start this list replaces the previous game allowlist. Online account checks remain enabled.
-3. Install a suitable [Java runtime](https://adoptium.net/temurin/releases/) if needed. The included 26.x releases need Java 25 or newer. The included 1.20.5–1.21.11 releases need Java 21 or newer. Reopen Game Harbor from Start after installing Java.
+2. Enter your exact Minecraft Java name and up to eleven friends’ names. On each start this list replaces the previous game allowlist. Online account checks remain enabled.
+3. Install a suitable [Java runtime](https://adoptium.net/temurin/releases/) if needed. The included 26.x releases need Java 25 or newer. For the two reviewed Forge and NeoForge packs, Game Harbor can prepare the required Java 17 or 21 automatically. The included 1.20.5–1.21.11 releases need Java 21 or newer. Reopen Game Harbor from Start after installing Java.
 4. Review the [Minecraft EULA](https://www.minecraft.net/en-us/eula). Accept only if you agree. Choose **Start server** to download the game files from their providers and launch. Hosting requires internet access for initial downloads and account checks.
 5. Wait for **Running**. Players at home can enter the displayed address in Minecraft Java under **Multiplayer → Direct Connection** using the matching game version. Use **Save and stop** before leaving. Run one server at a time and keep this PC awake.
 
 ## Versions and packs
 
-- **Vanilla** gives you 21 Minecraft Java releases from 1.20.5 through 26.4.1, including 26.3. Each saved server has its own version and world.
+- **Vanilla** gives you 22 Minecraft Java releases from 1.20.1 through 26.4.1, including 26.3. Each saved server has its own version and world.
 - **[Fabulously Optimized 15.0.0](https://modrinth.com/modpack/fabulously-optimized/version/TB8JallB)** matches the server to vanilla 26.3. The graphics and client mods stay on the players’ PCs. This preset does not include any personal additions to the pack.
 - **Fabric performance** selects 26.3, Fabric Loader 0.20.1, [Lithium](https://modrinth.com/mod/lithium/version/W9og9eYF) and [FerriteCore](https://modrinth.com/mod/ferrite-core/version/d5ddUdiB). The server downloads these when you start it.
-- **Import .mrpack** reads a trusted Fabric pack and matches Minecraft and Fabric automatically. Only required server JARs with direct Modrinth CDN links and SHA-512 checksums are supported. Disabled, optional and client-only mods stay off the server. The host uses default settings for supported packs that include configuration, texture and shader files. Packs requiring server overrides, custom datapacks, embedded server downloads, scripts, Forge, NeoForge, Quilt or manual downloads are unsupported. Mods run with your Windows account’s permissions. Review the source before starting a modded server. Players install their matching client packs separately.
+- **Import .mrpack** reads a trusted Fabric pack and matches Minecraft and Fabric automatically. Only required server JARs with direct Modrinth CDN links and SHA-512 checksums are supported. Disabled, optional and client-only mods stay off the server. The host uses default settings for supported packs that include configuration, texture and shader files. Packs requiring server overrides, custom datapacks, embedded server downloads, scripts, Quilt or manual downloads are unsupported. Mods run with your Windows account’s permissions. Review the source before starting a modded server. Players install their matching client packs separately.
 
-Game Harbor includes no game or mod binaries. Files are downloaded on demand from Mojang, Fabric and Modrinth. This Windows preview focuses on Minecraft Java. Game Night, Open Door and photo sharing are home-network features. No router changes are made. Steam Workshop support depends on the game. The Prism tools are for Minecraft Java.
+Game Harbor includes no game or mod binaries. Game Harbor downloads the selected files on demand from their providers. This Windows preview focuses on Minecraft Java. Game Night, Open Door and photo sharing are home-network features. No router changes are made. Steam Workshop support depends on the game. The Prism tools are for Minecraft Java.
 
 ## Mods and friend packs
 
-**Use this pack** saves the pack information under **Game settings → Modpack** even if you close the app before creating a world. An existing world keeps its own pack. Select **Create new world with this pack** to use the download. **Save pack file** keeps an archive for manual import in Downloads and shows its location. A Forge download requires a compatible launcher and cannot be hosted by this Fabric server setup.
+**Use this pack** saves the pack information under **Game settings → Modpack** even if you close the app before creating a world. An existing world keeps its own pack. Select **Create new world with this pack** to use the download. If you downloaded a pack with an earlier preview, select its name in the Modpack list and choose **Check and use this pack**. Game Harbor compares it with the publisher’s release first. **Save file only** keeps a separate archive in Downloads.
 
 **World rules & performance → Saved settings** is optional. Give the settings a name only if you want to reuse this combination of pack, rules and memory settings. Applying a preset to a saved world does not replace its pack. Player lists and worlds are separate.
 
@@ -41,7 +45,14 @@ Use **Manage mods → Prepare & share** to review the player and server files. S
 
 For a supported Minecraft pack, open **Friends & chat → Invitations** on your gaming PC. Choose **Accept & check pack** to check the exact Modrinth release. Review the publisher’s pack, version, size and any skipped extras. Choose **Install & join** only if you trust it. The mods run with your permissions. Sign in to [Prism Launcher](https://prismlauncher.org/download/) first and leave Game Harbor open. A matching Game Harbor profile can be reused. Otherwise, the app creates a separate profile and checks each file. Your existing profiles remain intact.
 
-Both players need Preview 12 for automatic setup. It works with supported published Modrinth Fabric packs selected in the catalog and the Fabulously Optimized 15.0.0 preset. Custom packs, old saves that lack a release reference, local file imports, manually added mods and packs requiring unsupported files still need manual setup. You can use **Play in Prism** to choose an existing matching profile. A Minecraft version alone cannot guarantee that mods match.
+Supported packs include published Fabric releases in the catalog and Fabulously Optimized 15.0.0. These two additional releases set up their own Minecraft mod loader.
+
+- [Magic and rituals](https://modrinth.com/modpack/magic-n-dungeons/version/rQYtNAVI) · The archive calls itself Magic n’ Dungeons. It uses Minecraft 1.20.1 and Forge 47.2.17. Game Harbor excludes the Fabric-only Friends & Foes file and its dependent village add-on from both computers.
+- [Iron’s Magic 1.0.1](https://modrinth.com/modpack/irons-magic/version/Mp1gCapq) · Minecraft 1.21.1 with NeoForge 21.1.90.
+
+For first-time Forge setup on Linux x64, close Prism, including its tray icon, before selecting **Install & join**. On systems with zlib-ng, Game Harbor uses a verified compression library for the installer. If Prism was open, quit it and retry **Play in Prism**.
+
+Other Forge and NeoForge releases remain file downloads. The server uses default settings and omits client-only files. The player profile includes verified supported client settings. Both players should use Preview 13. Custom packs, old saves that lack a release reference, local file imports, manually added mods and packs requiring unsupported files still need manual setup. You can use **Play in Prism** to choose an existing matching profile. A Minecraft version alone cannot guarantee that mods match.
 
 ## Accounts and invitations
 

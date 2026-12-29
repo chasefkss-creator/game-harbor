@@ -62,7 +62,7 @@ function initTrials() {
     const world = chosen();
     choices("trialPack",world ? [["","Keep original · "+world.Pack],
       ...data.packs.filter(p => p.Game === world.Game).map(p => [p.Key,
-        p.Name+(p.Loader ? " · Fabric "+p.Loader+" · "+p.Mods+" mods" : " · vanilla server")])] : []);
+        p.Name+(p.Loader ? " · "+p.Family+" "+p.Loader+" · "+p.Mods+" mods" : " · vanilla server")])] : []);
   }
   function worldChanged() {
     packs();

@@ -136,7 +136,7 @@ $('hostCommunity').hidden=$('restartHost').hidden=true;
 $('forgetLogin').textContent='Clear login from this phone';
 $('welcome').querySelector('p').textContent='Use your Windows or Linux account, or join a community with a new username.';
 const registration=$('register').closest('.card');
-registration.querySelector('p').textContent='Ask the host for the community code and choose a username.';
+registration.querySelector('p').textContent='Choose a username to join online. A one-use friend code adds the person who shared it.';
 $('welcome').append(registration);
 $('communityTitle').hidden=true;
 const account=startCommunity(rpc,{

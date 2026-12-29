@@ -1,6 +1,6 @@
-"""Prepare a private, content-addressed Fabric profile for owner review.
+"""Prepare a private, content-addressed modpack profile for owner review.
 
-No extraction of pack overrides, execution, EULA changes or access to live
+No extraction of pack overrides, mod execution, EULA changes or access to live
 servers. Only Harbor's approved-session path calls stage() to make a copy.
 """
 import hashlib
@@ -18,9 +18,10 @@ from urllib.parse import unquote
 import zipfile
 
 if __package__:
-    from . import catalog, prism, server_options
+    from . import catalog, prism, server_options, forge_server
 else:
     import catalog
+    import forge_server
     import prism
     import server_options
 
@@ -66,7 +67,10 @@ def _plan(meta):
     index = meta["index"]
     deps = index["dependencies"]
     game, loader = deps.get("minecraft"), deps.get("fabric-loader")
-    if (not isinstance(game, str) or not MC.fullmatch(game) or game not in meta["minecraft"]
+    key = forge_server.select(meta)
+    if key:
+        game, loader = key
+    elif (not isinstance(game, str) or not MC.fullmatch(game) or game not in meta["minecraft"]
             or not isinstance(loader, str) or not LOADER.fullmatch(loader) or "fabric" not in meta["loaders"]
             or any(k in deps for k in ("forge","neoforge","quilt-loader"))):
         raise ValueError("Choose a Fabric modpack for Minecraft 1.20.5–1.21.x or 26.x.")
@@ -106,12 +110,14 @@ def _plan(meta):
         mods[digest] = (url, size)
         if total > MAX_TOTAL or len(mods) > MAX_MODS:
             raise ValueError("The server exceeds the limit of 500 mods or 1.5 GiB.")
+    if key:
+        mods = forge_server.server_mods(mods, meta)
     if not mods and not client_mod:
         raise ValueError("This pack has no required server mod JARs on Modrinth.")
     return game, loader, mods
 
 
-def _download(folder, digest, url, size):
+def _download(folder, digest, url, size, forge=False):
     # Never use filenames from a modpack as filesystem paths.
     path = folder / (digest + ".jar")
     with path.open("x+b") as f:
@@ -119,6 +125,11 @@ def _download(folder, digest, url, size):
         f.seek(0)
         if os.fstat(f.fileno()).st_size != size or hashlib.file_digest(f, "sha512").hexdigest() != digest:
             raise ValueError("A required server mod failed download verification.")
+        if forge:
+            with zipfile.ZipFile(f) as archive:
+                if not ({"META-INF/mods.toml", "META-INF/neoforge.mods.toml", "META-INF/MANIFEST.MF"} & set(archive.namelist())):
+                    raise ValueError("A required Forge mod has no recognized metadata.")
+            return True
         # Use the same bounded, unambiguous Fabric descriptor as local Prism exports.
         if __package__:
             from . import custom_packs
@@ -194,11 +205,13 @@ def _publish(root, folder, encoded, manifest, launcher_size):
 def _prepare(root, project, version, update, expected=None):
     _, meta = catalog.verified_pack(project, version, match_client=True)
     game, loader, mods = _plan(meta)
-    if expected and (game, "Fabric " + loader) != expected:
-        raise ValueError("The published pack differs from the installed Minecraft or Fabric version. Pick a release manually.")
+    key = forge_server.select(meta)
+    label = key[1] if key else "Fabric " + loader
+    if expected and (game, label) != expected:
+        raise ValueError("The published pack differs from the installed Minecraft or loader version. Pick a release manually.")
     client_only = not mods
     title = (meta["title"] + " · " + meta["number"])[:180]
-    update(title=title, version=game, loader="Fabric " + loader,
+    update(title=title, version=game, loader=label,
            message="Matching Minecraft…" if client_only else "Checking required server mods…")
     profiles = root / "profiles"
     with prism._directory(profiles, create=True):
@@ -215,7 +228,7 @@ def _prepare(root, project, version, update, expected=None):
             if time.monotonic() > deadline:
                 raise ValueError("Preparation timed out. Check the connection and try again.")
             update(message=f"Verifying required server mods · {i} of {len(mods)}")
-            if _download(folder / "mods", digest, path, size):
+            if _download(folder / "mods", digest, path, size, forge=bool(key)):
                 files[digest] = size
         # Some releases mark client-only JARs as required on both sides. Only
         # a verified client descriptor returns False. Bad downloads still fail.
@@ -224,10 +237,10 @@ def _prepare(root, project, version, update, expected=None):
             client_only = True
         launcher = b""
         if not client_only:
-            update(message="Verifying the Fabric launcher…")
-            launcher = _launcher(game, loader)
+            update(message="Verifying " + label + "…")
+            launcher = forge_server.installer(key) if key else _launcher(game, loader)
             (folder / "server.jar").write_bytes(launcher)
-        manifest = dict(title=title, version=game, loader="Fabric " + loader, files=files,
+        manifest = dict(title=title, version=game, loader=label, files=files,
                         project=project, release=version, pack=meta["sha512"],
                         launcher="" if client_only else hashlib.sha512(launcher).hexdigest())
         if client_only:
@@ -254,7 +267,13 @@ def _load(root, revision):
         elif ("clientOnly" in meta or not re.fullmatch("[a-f0-9]{128}", meta["launcher"])
               or not 0 < len(files) <= MAX_MODS):
             raise ValueError()
-        if (not MC.fullmatch(meta["version"]) or not re.fullmatch("Fabric " + LOADER.pattern, meta["loader"])
+        forge = (meta["version"], meta["loader"]) in forge_server.PINS
+        policy = forge_server.REVIEWED.get((meta.get("project"), meta.get("release")))
+        if forge or policy:
+            if (not policy or policy.key != (meta["version"], meta["loader"])
+                    or meta.get("pack") != policy.digest or meta.get("clientOnly") or "custom" in meta):
+                raise ValueError()
+        if ((not forge and (not MC.fullmatch(meta["version"]) or not re.fullmatch("Fabric " + LOADER.pattern, meta["loader"])))
                 or any(not re.fullmatch("[a-f0-9]{128}", key) or type(n) is not int or not 0 < n <= MAX_JAR
                        for key, n in files.items()) or sum(files.values()) > MAX_TOTAL):
             raise ValueError()
@@ -272,7 +291,7 @@ def sync_code(meta):
             raise ValueError("Choose a valid custom pack.")
         return "GH2." + meta["pack"]
     project, release = (catalog._id(meta.get(k)) for k in ("project", "release"))
-    return ".".join(("GH1", project, release, meta["version"], meta["loader"].removeprefix("Fabric "), meta["pack"]))
+    return ".".join(("GH1", project, release, meta["version"], meta["loader"].split()[-1], meta["pack"]))
 
 
 def profile(root, revision):
@@ -291,7 +310,9 @@ def profile(root, revision):
     return dict(state="ready", title=meta["title"], version=meta["version"], loader=meta["loader"],
                 revision=revision, message=f"{count} required server mod{'s' if count!=1 else ''} verified. "
                 "Client and optional mods, overrides, scripts and custom configs are omitted. "
-                "Packs that depend on them may not work. Review before starting.")
+                "Packs that depend on them may not work. Review before starting." +
+                (" Friends & Foes is a Fabric mod in this Forge release. It and its CTOV add-on are excluded."
+                 if (meta.get("project"), meta.get("release")) == forge_server.MAGIC else ""))
 
 
 def _copy(source, dest, name, expected, size):
@@ -330,16 +351,20 @@ def stage(root, revision, directory):
         minecraft_versions.install(root, meta["version"])
         minecraft_versions.stage(root, meta["version"], directory)
         return
+    key = (meta["version"], meta["loader"])
+    forge = key in forge_server.PINS
     try:
         with prism._directory(directory) as dest, prism._directory(source) as src:
+            size = os.stat("server.jar", dir_fd=src, follow_symlinks=False).st_size
+            if size > (forge_server.MAX if forge else 1024**2):
+                raise ValueError("The server launcher changed.")
+            _copy(src, dest, "server.jar", meta["launcher"], size)
+            if forge:
+                forge_server.install(directory, key)
             os.mkdir("mods", mode=0o700, dir_fd=dest)
             with prism._directory(source/"mods") as mods, prism._directory(directory/"mods") as out:
                 for digest, size in meta["files"].items():
                     _copy(mods, out, digest+".jar", digest, size)
-            size = os.stat("server.jar", dir_fd=src, follow_symlinks=False).st_size
-            if size > 1024**2:
-                raise ValueError("The server launcher changed.")
-            _copy(src, dest, "server.jar", meta["launcher"], size)
     except OSError:
         raise ValueError("Server profile files are missing or changed. Prepare the pack again.") from None
 
@@ -353,7 +378,7 @@ def _worker(root, job, project, version, expected=None):
     except ValueError as exc:
         update(state="failed", message=str(exc) if type(exc) is ValueError else "The pack metadata is invalid.")
     except Exception:
-        update(state="failed", message="Could not verify the Fabric files. Check the pack and available disk space.")
+        update(state="failed", message="Could not verify the modpack files. Check the pack and available disk space.")
 
 
 def handle(h, body):

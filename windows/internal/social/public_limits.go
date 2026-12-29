@@ -1,0 +1,317 @@
+package social
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+const (
+	publicRegister = "public-register-v1"
+	publicMonthly  = int64(200) << 30
+	publicReserve  = int64(16) << 20
+	publicPairs    = 8
+)
+
+var publicLimit = errors.New("This community is at its public service limit. Please try again later.")
+
+// Public signup history is saved in the same transaction as the account.
+// Retain only salted source identifiers for the last day of successful signups.
+type publicSignup struct {
+	Source string
+	At     int64
+}
+
+func (h *Hub) recordSignup(source string, now int64) error {
+	if source == "" {
+		return denied
+	}
+	source = hash(h.registration + "/" + source)
+	recent := h.db.Signups[:0]
+	count := 0
+	for _, entry := range h.db.Signups {
+		if entry.At <= now-86400 {
+			continue
+		}
+		if entry.Source == source {
+			count++
+		}
+		recent = append(recent, entry)
+	}
+	if len(recent) >= 40 || count >= 5 {
+		return publicLimit
+	}
+	h.db.Signups = append(recent, publicSignup{source, now})
+	return nil
+}
+
+func (h *Hub) publicAction(me string, q Request) error {
+	count := 0
+	switch q.Op {
+	case "chat":
+		for _, t := range h.db.Threads {
+			for _, name := range t.Members {
+				if name == me {
+					count++
+				}
+			}
+		}
+		if count >= 24 || len(h.db.Threads) >= 256 {
+			return publicLimit
+		}
+	case "invite":
+		for _, i := range h.db.Invites {
+			if i.From == me {
+				count++
+			}
+		}
+		if count >= 8 || len(h.db.Invites) >= 96 {
+			return publicLimit
+		}
+	case "request":
+		for _, rel := range h.db.Users[me].Relations {
+			if rel == "sent" {
+				count++
+			}
+		}
+		if count >= 8 {
+			return publicLimit
+		}
+	}
+	return nil
+}
+
+// Reserve outbound bytes durably BEFORE use. A crash sacrifices any remaining
+// credit in the current block. The meter is below TLS so replies, handshakes
+// and both relay directions all share one allowance.
+type publicUsage struct {
+	Month    string
+	Reserved int64
+	Check    string
+}
+type publicMeter struct {
+	mu         sync.Mutex
+	file, seal string
+	usage      publicUsage
+	credit     int64
+	failed     bool
+}
+
+func (m *publicMeter) check(u publicUsage) string {
+	return hash(fmt.Sprintf("%s/%s/%d", m.seal, u.Month, u.Reserved))
+}
+func (m *publicMeter) commit(u publicUsage) error {
+	u.Check = m.check(u)
+	if err := save(m.file, u); err != nil {
+		return err
+	}
+	if err := syncPublicDir(filepath.Dir(m.file)); err != nil {
+		return err
+	}
+	m.usage = u
+	return nil
+}
+func openMeter(root, seal string, now time.Time, fresh bool) (*publicMeter, error) {
+	m := &publicMeter{file: filepath.Join(root, "public-usage.json"), seal: seal}
+	month := now.UTC().Format("2006-01")
+	if fresh {
+		if err := m.commit(publicUsage{Month: month}); err != nil {
+			return nil, err
+		}
+		return m, nil
+	}
+	b, e := os.ReadFile(m.file)
+	if e != nil {
+		return nil, e
+	}
+	if json.Unmarshal(b, &m.usage) != nil || m.usage.Check != m.check(m.usage) || m.usage.Month > month || m.usage.Reserved < 0 || m.usage.Reserved > publicMonthly {
+		return nil, errors.New("Public usage ledger invalid. Restore service storage before restarting.")
+	}
+	return m, nil
+}
+func (m *publicMeter) charge(now time.Time, n int64) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	month := now.UTC().Format("2006-01")
+	if m.failed || month < m.usage.Month || n < 0 {
+		return false
+	}
+	next := m.usage
+	if month > next.Month {
+		m.credit = 0
+		next = publicUsage{Month: month}
+	}
+	if m.credit < n {
+		reserve := min(max(publicReserve, n-m.credit), publicMonthly-next.Reserved)
+		if reserve < n-m.credit {
+			return false
+		}
+		next.Reserved += reserve
+		if m.commit(next) != nil {
+			m.failed = true
+			return false
+		}
+		m.credit += reserve
+	}
+	m.credit -= n
+	return true
+}
+
+type trafficWindow struct {
+	epoch       int64
+	count, open int
+	next        time.Time
+}
+
+func (w *trafficWindow) roll(epoch int64) {
+	if w.epoch != epoch {
+		w.epoch = epoch
+		w.count = 0
+	}
+}
+
+type publicListener struct {
+	net.Listener
+	ctx     context.Context
+	meter   *publicMeter
+	mu      sync.Mutex
+	global  trafficWindow
+	sources map[string]*trafficWindow
+}
+
+func (l *publicListener) admit(ip string, now time.Time) *trafficWindow {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	epoch := now.Unix() / 10
+	if l.global.epoch != epoch {
+		for k, s := range l.sources {
+			if s.open == 0 && s.epoch < epoch-1 {
+				delete(l.sources, k)
+			}
+		}
+		l.global.roll(epoch)
+	}
+	if l.global.open >= 64 || l.global.count >= 300 {
+		return nil
+	}
+	s := l.sources[ip]
+	if s == nil {
+		s = &trafficWindow{}
+		l.sources[ip] = s
+	}
+	s.roll(epoch)
+	if s.open >= 12 || s.count >= 40 {
+		return nil
+	}
+	s.count++
+	s.open++
+	l.global.count++
+	l.global.open++
+	return s
+}
+func (l *publicListener) Accept() (net.Conn, error) {
+	for {
+		c, e := l.Listener.Accept()
+		if e != nil {
+			return nil, e
+		}
+		source := l.admit(c.RemoteAddr().(*net.TCPAddr).IP.String(), time.Now())
+		if source == nil {
+			c.Close()
+			continue
+		}
+		return &publicConn{Conn: c, parent: l, source: source}, nil
+	}
+}
+
+type publicConn struct {
+	net.Conn
+	parent *publicListener
+	source *trafficWindow
+	once   sync.Once
+}
+
+func (c *publicConn) Close() error {
+	c.once.Do(func() {
+		c.parent.mu.Lock()
+		c.source.open--
+		c.parent.global.open--
+		c.parent.mu.Unlock()
+	})
+	return c.Conn.Close()
+}
+func (c *publicConn) Write(b []byte) (int, error) {
+	l := c.parent
+	l.mu.Lock()
+	now := time.Now()
+	start := now
+	if l.global.next.After(start) {
+		start = l.global.next
+	}
+	if c.source.next.After(start) {
+		start = c.source.next
+	}
+	// Each TCP source can send up to 1 MiB/s, shared budget 4 MiB/s.
+	cost := time.Duration(len(b)) * time.Second
+	l.global.next = start.Add(cost / (4 << 20))
+	c.source.next = start.Add(cost / (1 << 20))
+	l.mu.Unlock()
+	if wait := time.Until(start); wait > 0 {
+		select {
+		case <-l.ctx.Done():
+			return 0, net.ErrClosed
+		case <-time.After(wait):
+		}
+	}
+	if !l.meter.charge(time.Now(), int64(len(b))) {
+		return 0, publicLimit
+	}
+	return c.Conn.Write(b)
+}
+
+// A host may provision a certificate before deploying the public binary.
+// An explicit one-time marker is required for existing keys. Never convert
+// an existing community database, even if the marker is present.
+func preparePublic(root string) (credentials, *publicMeter, error) {
+	exists := func(name string) bool { _, e := os.Lstat(filepath.Join(root, name)); return !os.IsNotExist(e) }
+	hasKey := exists("service-key.json")
+	if !hasKey && (exists("community.json") || exists("public-usage.json")) {
+		return credentials{}, nil, denied
+	}
+	k, e := keys(root)
+	if e != nil {
+		return k, nil, e
+	}
+	fresh := !k.Public
+	if fresh {
+		if exists("community.json") || exists("public-usage.json") {
+			return k, nil, errors.New("Public signup requires a separate empty data directory.")
+		}
+		if hasKey {
+			marker := filepath.Join(root, "allow-public-init")
+			st, err := os.Lstat(marker)
+			if err != nil || !st.Mode().IsRegular() || st.Size() != 0 {
+				return k, nil, errors.New("Refusing to enable public signup with private credentials.")
+			}
+			if err = os.Remove(marker); err != nil {
+				return k, nil, err
+			}
+		}
+		k.Register = secret()
+		k.Public = true
+		if err := save(filepath.Join(root, "service-key.json"), k); err != nil {
+			return k, nil, err
+		}
+	}
+	if len(k.Register) < 20 {
+		return k, nil, denied
+	}
+	m, e := openMeter(root, k.Register, time.Now(), fresh)
+	return k, m, e
+}

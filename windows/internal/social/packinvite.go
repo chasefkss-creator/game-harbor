@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -21,27 +20,25 @@ import (
 // Retain a per-run nonce, the two public Modrinth IDs and 144 bits of the
 // publisher's digest. Always verify the entire SHA-512 from Modrinth locally.
 // Custom GH2 files, local paths, mod lists and credentials never travel here.
-var publishedPin = regexp.MustCompile("^GH1[.]([a-zA-Z0-9]{8})[.]([a-zA-Z0-9]{8})[.]([0-9.]{3,16})[.](0[.][0-9]{1,3}[.][0-9]{1,3})[.]([0-9a-f]{128})$")
 var sessionPin = regexp.MustCompile("^GP1[.][a-zA-Z0-9_-]{16}[.]([a-zA-Z0-9]{8})([a-zA-Z0-9]{8})[.]([a-zA-Z0-9_-]{24})$")
 
 func PackSession(session, version, code string) string {
-	pin := publishedPin.FindStringSubmatch(code)
-	if session == "" || pin == nil || pin[3] != version {
+	project, release, digest := packcheck.InvitePin(code, version)
+	if session == "" || digest == nil {
 		return session
 	}
 	nonce := sha256.Sum256([]byte(session))
-	digest, _ := hex.DecodeString(pin[5])
 	enc := base64.RawURLEncoding.EncodeToString
-	return "GP1." + enc(nonce[:12]) + "." + pin[1] + pin[2] + "." + enc(digest[:18])
+	return "GP1." + enc(nonce[:12]) + "." + project + release + "." + enc(digest)
 }
 
 // PackProgress belongs only to this device. The service never receives
 // profile paths, launcher settings, or the decision to install.
 type PackProgress struct {
-	NeedPrism                                        bool
-	ID, State, Title, Version, Fabric, Note, Profile string
-	Done, Total                                      int
-	Bytes                                            int64
+	NeedPrism                                                               bool
+	ID, State, Title, Version, Loader, LoaderVersion, Fabric, Note, Profile string
+	Done, Total                                                             int
+	Bytes                                                                   int64
 }
 type localPack struct {
 	invite Invite
@@ -144,6 +141,8 @@ func (p *localPack) review(ctx context.Context, pin []string) {
 	p.info = info
 	p.status.Title = info.Title
 	p.status.Version = info.Version
+	p.status.Loader = info.Loader
+	p.status.LoaderVersion = info.LoaderVersion
 	p.status.Fabric = info.Fabric
 	p.status.Note = info.Omissions
 	optional := 0

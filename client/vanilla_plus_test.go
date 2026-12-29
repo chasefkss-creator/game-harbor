@@ -14,7 +14,7 @@ import (
 func TestVanillaPlusSettings(t *testing.T) {
 	m := fixture()
 	m.Dependencies = map[string]string{"minecraft": "26.4.1", "fabric-loader": "0.20.1"}
-	c := packverify.Invitation{Project: "kUSmramu", Release: "6aL9CY00", Minecraft: "26.4.1", Fabric: "0.20.1"}
+	c := packverify.Invitation{Project: "kUSmramu", Release: "6aL9CY00", Minecraft: "26.4.1", LoaderVersion: "0.20.1"}
 	for _, path := range []string{"mods/voicechat.jar.disabled", "shaderpacks/§lE-LITE shaders.zip", "resourcepacks/Theone's textures & icons.zip"} {
 		file := m.Files[0]
 		file.Path = path
@@ -86,7 +86,7 @@ func TestPublishedVanillaPlus(t *testing.T) {
 }
 
 func TestFOPreview(t *testing.T) {
-	c := packverify.Invitation{Project: "1KVo5zza", Release: "WeBjFcra", Minecraft: "26.4.1", Fabric: "0.20.1", Digest: "cc00d1f19c807dcdcc8601e453d7efab1445a2c7c6450cd2239a3e64bab182d26f091ca7afa5bf40291dfbc757b7c4012873aeb01776c34c109b4f422822cfc3"}
+	c := packverify.Invitation{Project: "1KVo5zza", Release: "WeBjFcra", Minecraft: "26.4.1", LoaderVersion: "0.20.1", Digest: "cc00d1f19c807dcdcc8601e453d7efab1445a2c7c6450cd2239a3e64bab182d26f091ca7afa5bf40291dfbc757b7c4012873aeb01776c34c109b4f422822cfc3"}
 	const extra = "overrides/config/crash_assistant/scripts/log_analysis/blame-mods.jexl"
 	other := c
 	other.Project = "other123"

@@ -128,7 +128,7 @@ function display(data){
   el('downloadList').open=false;
   el('downloads').textContent=data.downloads||'';
   el('omissions').textContent=data.omissions||'';
-  el('versions').textContent='Minecraft Java '+data.minecraft+' · Fabric '+data.fabric+' · '+(data.url?'Release ':'Custom ')+data.release;
+  el('versions').textContent='Minecraft Java '+data.minecraft+' · '+({forge:'Forge',neoforge:'NeoForge',fabric:'Fabric'}[data.loader]||'Fabric')+' '+(data.loaderVersion||data.fabric)+' · '+(data.url?'Release ':'Custom ')+data.release;
   el('approve').textContent=data.url?'Open a new import in Prism':'Import this pack and its listed mods in Prism';
  }
 }

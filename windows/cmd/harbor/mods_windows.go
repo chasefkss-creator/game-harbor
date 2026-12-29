@@ -139,6 +139,13 @@ func (a *app) mods(operation, payload string) (any, error) {
 			return nil, a.open("https://steamcommunity.com/sharedfiles/filedetails/?id=" + q.ID)
 		}
 		return nil, errors.New("Choose an item from the list.")
+	case "saved":
+		return startModJob(20*time.Second, savedModpacks)
+	case "recover":
+		if !validSavedPack(q.ID, q.Project, q.Version) {
+			return nil, errors.New("Choose a saved Game Harbor download.")
+		}
+		return startModJob(time.Minute, func(ctx context.Context) (any, error) { return recoverPack(ctx, q.ID, q.Project, q.Version) })
 	case "search", "versions", "import", "download":
 		if _, ok := minecraft.FindRelease(q.Game); !ok && q.Game != "" {
 			return nil, errors.New("Choose a supported Minecraft version.")
@@ -341,6 +348,7 @@ type packDownload struct {
 	URL, SHA512 string
 	Size        int64
 	Games       []string
+	Loaders     []string
 }
 
 func (r modrinthRelease) clientOnly() bool {
@@ -351,13 +359,23 @@ func (r modrinthRelease) clientOnly() bool {
 	return false
 }
 
+func supportedServerPack(game, family, project, version string) bool {
+	return minecraft.SupportsLoader(game, family) && (family == "fabric" || minecraft.SupportsRelease(project, version))
+}
+
 // Tags describe compatible versions, not necessarily the manifest target.
 // Preserve all supported candidates until the verified archive is imported.
 func (r modrinthRelease) supportedGames(filter string) []string {
 	var games []string
 	for _, game := range r.GameVersions {
-		if _, ok := minecraft.FindRelease(game); ok && (filter == "" || game == filter) {
-			games = append(games, game)
+		if filter != "" && filter != game {
+			continue
+		}
+		for _, family := range r.Loaders {
+			if supportedServerPack(game, family, r.ProjectID, r.ID) {
+				games = append(games, game)
+				break
+			}
 		}
 	}
 	return games
@@ -366,11 +384,12 @@ func (r modrinthRelease) supportedGames(filter string) []string {
 // Eligibility to download an archive does not imply eligibility to run a server.
 func (r modrinthRelease) download(project, game string) (packDownload, error) {
 	games := r.supportedGames(game)
-	if len(games) == 0 || !slices.Contains(r.Loaders, "fabric") || r.clientOnly() {
-		return packDownload{}, errors.New("Choose a multiplayer Fabric pack for a supported Minecraft version.")
+	if len(games) == 0 || r.clientOnly() {
+		return packDownload{}, errors.New("This pack needs a different Minecraft version or loader, or is client only. Choose a supported multiplayer Fabric, Forge or NeoForge release.")
 	}
 	file, err := r.archive(project, maxModpack)
 	file.Games = games
+	file.Loaders = r.Loaders
 	return file, err
 }
 
@@ -425,7 +444,7 @@ func modpackVersions(ctx context.Context, project, game string) (any, error) {
 		}
 		canHost := len(games) > 0
 		// Keep the newest hostable release visible even after 50 manual-only releases.
-		if canHost && !row.clientOnly() && slices.Contains(row.Loaders, "fabric") && file.Size <= maxModpack {
+		if canHost && !row.clientOnly() && file.Size <= maxModpack {
 			haveHostable = true
 		} else if len(result) == 50 {
 			continue
@@ -533,6 +552,10 @@ func downloadModpack(ctx context.Context, project, version, game string) (any, e
 		return nil, err
 	}
 	defer os.Remove(temp)
+	return importModpack(temp, file, project, version, game)
+}
+
+func importModpack(temp string, file packDownload, project, version, game string) (any, error) {
 	pack, err := minecraft.Import(temp)
 	if err != nil {
 		return nil, err
@@ -544,14 +567,17 @@ func downloadModpack(ctx context.Context, project, version, game string) (any, e
 		return nil, errors.New("The pack requires a different Minecraft version than its listing.")
 	}
 	loader := pack.Loader
+	family := pack.Family()
 	if loader == "" {
 		// A client-only Fabric manifest can legitimately stage a vanilla server.
 		// Preserve the verified client dependency without enabling a server loader.
 		loader = clientFabricVersion(temp)
+		family = "fabric"
 	}
-	if loader != "" {
-		pack.SyncCode = fmt.Sprintf("GH1.%s.%s.%s.%s.%s", project, version, pack.Game, loader, file.SHA512)
+	if loader == "" || !slices.Contains(file.Loaders, family) || !supportedServerPack(pack.Game, family, project, version) {
+		return nil, errors.New("The archive does not match a supported loader in the listing. No server was added.")
 	}
+	pack.SyncCode = fmt.Sprintf("GH1.%s.%s.%s.%s.%s", project, version, pack.Game, loader, file.SHA512)
 	return pack, nil
 }
 
@@ -673,26 +699,40 @@ func readPrismProfile(root *os.Root, id string) (prismProfile, error) {
 		return p, err
 	}
 	var manifest struct {
-		Components []struct{ UID, Version string }
+		Components []struct {
+			UID, Version string
+			Disabled     bool
+		}
 	}
 	if err = json.Unmarshal(raw, &manifest); err != nil {
 		return p, err
 	}
+	fabric, other := false, false
 	for _, c := range manifest.Components {
+		if c.Disabled {
+			continue
+		}
 		version := modText(c.Version, 40)
 		switch c.UID {
 		case "net.minecraft":
 			p.Minecraft = version
 		case "net.fabricmc.fabric-loader":
-			p.Loader, p.Fabric = "Fabric "+version, true
-		case "net.minecraftforge":
+			fabric = true
+			if !other {
+				p.Loader = "Fabric " + version
+			}
+		case "net.minecraftforge", "net.minecraftforge.forge":
+			other = true
 			p.Loader = "Forge " + version
-		case "net.neoforged":
+		case "net.neoforged", "net.neoforged.neoforge":
+			other = true
 			p.Loader = "NeoForge " + version
 		case "org.quiltmc.quilt-loader":
+			other = true
 			p.Loader = "Quilt " + version
 		}
 	}
+	p.Fabric = fabric && !other
 	if p.Minecraft == "" {
 		return p, errors.New("Missing Minecraft version.")
 	}

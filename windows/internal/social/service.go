@@ -1,4 +1,4 @@
-// Package social is the private, invitation-only Game Harbor community service.
+// Package social implements the Game Harbor community service.
 package social
 
 import (
@@ -39,11 +39,13 @@ type device struct {
 }
 type account struct {
 	Person
-	Visible                 bool
-	Recovery, Link, Pending string
-	Until                   int64
-	Relations               map[string]string
-	Muted                   map[string]bool
+	Visible                     bool
+	RegistrationHash, FriendKey string
+	FriendUntil                 int64
+	Recovery, Link, Pending     string
+	Until                       int64
+	Relations                   map[string]string
+	Muted                       map[string]bool
 }
 type Message struct {
 	From, Text string
@@ -62,12 +64,14 @@ type Invite struct {
 	Accepted                        bool
 }
 type database struct {
+	Signups []publicSignup `json:",omitempty"`
 	Users   map[string]*account
 	Devices map[string]device
 	Threads map[string]*Thread
 	Invites map[string]*Invite
 }
 type Hub struct {
+	public             bool
 	mu                 sync.Mutex
 	db                 database
 	file, registration string
@@ -78,6 +82,7 @@ type Hub struct {
 	streams            map[string]chan struct{}
 }
 type View struct {
+	Public                             bool
 	Me                                 Person
 	Visible                            bool
 	Friends                            []Person
@@ -88,6 +93,8 @@ type View struct {
 	Invites                            []Invite
 	Unread, Alerts                     int
 	Secret, Token, Error               string
+	FriendCodes, CanShare, PendingCode bool
+	FriendPass                         string
 }
 
 func secret() string       { return rand.Text() }
@@ -117,7 +124,7 @@ func save(file string, data any) error {
 }
 func openHub(root, key string) (*Hub, error) {
 	h := &Hub{streams: map[string]chan struct{}{}, file: filepath.Join(root, "community.json"), registration: key, last: map[string]int64{}, rate: map[string][]int64{}}
-	h.db = database{map[string]*account{}, map[string]device{}, map[string]*Thread{}, map[string]*Invite{}}
+	h.db = database{nil, map[string]*account{}, map[string]device{}, map[string]*Thread{}, map[string]*Invite{}}
 	b, e := os.ReadFile(h.file)
 	if !os.IsNotExist(e) {
 		if e != nil {
@@ -183,20 +190,27 @@ func (h *Hub) online(id string, now int64) bool {
 	}
 	return false
 }
-func (h *Hub) apply(token string, q Request) (View, error) {
+func (h *Hub) apply(token string, q Request, source string) (View, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := time.Now().Unix()
 	dirty := h.prune(now)
 	key := hash(token)
+	// Reject unauthenticated operations before allocating a database snapshot.
+	if _, ok := h.db.Devices[key]; !ok && q.Op != "register" && q.Op != "recover" && q.Op != "link" {
+		return View{}, expired
+	}
 	var before []byte
 	if q.Op != "poll" && q.Op != "heartbeat" || dirty {
 		before, _ = json.Marshal(h.db)
 	}
-	v := View{}
+	v := View{Public: h.public}
 	var e error
 	if q.Op == "register" || q.Op == "link" || q.Op == "recover" {
 		v.Token, e = h.signin(q, now)
+		if e == nil && h.public && q.Op == "register" {
+			e = h.recordSignup(source, now)
+		}
 		key = hash(v.Token)
 		dirty = true
 	} else if d, ok := h.db.Devices[key]; !ok {
@@ -278,8 +292,26 @@ func (h *Hub) signin(q Request, now int64) (string, error) {
 	u := h.db.Users[name]
 	switch q.Op {
 	case "register":
-		if q.Key != h.registration || h.registration == "" {
+		if q.Minecraft != "" && !mc.MatchString(q.Minecraft) {
+			return "", errors.New("Use your Minecraft Java player name or leave it blank.")
+		}
+		if h.registration == "" {
 			return "", denied
+		}
+		var sponsor *account
+		if h.public && q.Key != publicRegister || !h.public && q.Key != h.registration {
+			if strings.HasPrefix(q.Key, "friend-") {
+				k := hash(q.Key)
+				for _, a := range h.db.Users {
+					if a.FriendKey == k && a.FriendUntil > now && a.RegistrationHash == hash(h.registration) {
+						sponsor = a
+						break
+					}
+				}
+			}
+			if sponsor == nil {
+				return "", errors.New("That code is incorrect, expired or already used. Ask your friend for a new code.")
+			}
 		}
 		if len(h.registrations) >= 10 && h.registrations[0] > now-60 {
 			return "", errors.New("Wait a minute before creating another account.")
@@ -292,6 +324,20 @@ func (h *Hub) signin(q Request, now int64) (string, error) {
 			return "", errors.New("This community is full.")
 		}
 		u = &account{Person: Person{Name: name, Avatar: icons[0]}, Relations: map[string]string{}, Muted: map[string]bool{}}
+		u.Minecraft = q.Minecraft
+		if h.public {
+			u.RegistrationHash = hash(h.registration)
+		}
+		if sponsor == nil {
+			u.RegistrationHash = hash(h.registration)
+		} else {
+			// Only the intended host can approve a game invitation. A friend code
+			// grants a fresh account and mutual friendship, never access to a world.
+			sponsor.FriendKey = ""
+			sponsor.FriendUntil = 0
+			u.Relations[sponsor.Name] = "friend"
+			sponsor.Relations[name] = "friend"
+		}
 		h.db.Users[name] = u
 	case "link":
 		if u == nil || u.Link != hash(q.Key) || u.Until <= now {
@@ -312,7 +358,7 @@ func (h *Hub) signin(q Request, now int64) (string, error) {
 			count++
 		}
 	}
-	if count >= 10 && q.Op != "recover" {
+	if (count >= 10 || h.public && count >= 5) && q.Op != "recover" {
 		return "", errors.New("Remove an old device first.")
 	}
 	t := secret()
@@ -327,8 +373,24 @@ func (h *Hub) change(d device, key string, q Request, v *View, now int64) error 
 	u := h.db.Users[me]
 	name := strings.ToLower(strings.TrimSpace(q.Target))
 	other := h.db.Users[name]
+	if h.public && q.Op != "chat" {
+		if err := h.publicAction(me, q); err != nil {
+			return err
+		}
+	}
 	friends := other != nil && u.Relations[name] == "friend" && other.Relations[me] == "friend"
 	switch q.Op {
+	case "friendCode":
+		if h.registration == "" || u.RegistrationHash != hash(h.registration) && (h.public || q.Key != h.registration) {
+			return errors.New("Use your original community code to invite new members.")
+		}
+		u.RegistrationHash = hash(h.registration)
+		v.FriendPass = "friend-" + secret()
+		u.FriendKey = hash(v.FriendPass)
+		u.FriendUntil = now + 86400
+	case "revokeFriendCode":
+		u.FriendKey = ""
+		u.FriendUntil = 0
 	case "logout":
 		h.drop(key)
 	case "unlink":
@@ -436,6 +498,11 @@ func (h *Hub) change(d device, key string, q Request, v *View, now int64) error 
 				return nil
 			}
 		}
+		if h.public {
+			if err := h.publicAction(me, q); err != nil {
+				return err
+			}
+		}
 		if len(h.db.Threads) >= 1000 {
 			return denied
 		}
@@ -456,7 +523,11 @@ func (h *Hub) change(d device, key string, q Request, v *View, now int64) error 
 			if !valid(q.Text, 500) {
 				return errors.New("Use a message of 1–500 characters.")
 			}
-			t.Messages = append(t.Messages[max(0, len(t.Messages)-199):], Message{me, q.Text, now})
+			keep := 199
+			if h.public {
+				keep = 63
+			}
+			t.Messages = append(t.Messages[max(0, len(t.Messages)-keep):], Message{me, q.Text, now})
 			for _, m := range t.Members {
 				if m != me && !h.db.Users[m].Muted[me] {
 					t.Unread[m]++
@@ -481,7 +552,7 @@ func (h *Hub) change(d device, key string, q Request, v *View, now int64) error 
 			r.Address = ""
 		}
 		id := secret()
-		h.db.Invites[id] = &Invite{ID: id, From: me, To: name, Source: d.ID, Room: r, Until: now + 900}
+		h.db.Invites[id] = &Invite{ID: id, From: me, To: name, Source: d.ID, Room: r, Until: now + 7200}
 	case "join", "close":
 		i := h.db.Invites[q.ID]
 		if i == nil || i.To != me && i.From != me {
@@ -507,6 +578,9 @@ func (h *Hub) view(key string, v *View, now int64) {
 	me := d.Owner
 	u := h.db.Users[me]
 	v.Me = u.Person
+	v.FriendCodes = true
+	v.CanShare = h.registration != "" && u.RegistrationHash == hash(h.registration)
+	v.PendingCode = v.CanShare && u.FriendKey != "" && u.FriendUntil > now
 	v.Visible = u.Visible
 	for k, a := range h.db.Devices {
 		if a.Owner == me {

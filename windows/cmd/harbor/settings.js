@@ -62,6 +62,12 @@ function selectProfile(){
     return;
   }
   const index=library.packs.findIndex(p=>JSON.stringify(p)===JSON.stringify(profile.Pack));
+  if(index<0 && (profile.Pack.Name!=="Vanilla" || profile.Pack.Loader)){
+    el("profileStatus").textContent="This profile’s pack is missing. Choose a pack before creating a server.";
+    el("pack").selectedIndex=-1;
+    el("submit").disabled=el("profileSave").disabled=true;
+    return;
+  }
   el("pack").selectedIndex=index<0?0:index;
   el("version").value=profile.Pack.Game;
   describePack();

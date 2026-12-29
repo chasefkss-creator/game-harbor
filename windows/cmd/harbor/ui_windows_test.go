@@ -32,6 +32,7 @@ func TestSocialUI(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	home := os.Getenv("GH_UI_DATA")
+	useTempPackDownloads(t)
 	svc, e := social.Start(t.TempDir(), "127.0.0.1:0", "")
 	if e != nil {
 		t.Fatal(e)
@@ -83,8 +84,34 @@ func TestSocialUI(t *testing.T) {
  dream().querySelector("button").click();
  await wait(()=>dream().querySelector('option[value="oGMvaNza"]'));
  const dreamButtons=[...dream().querySelectorAll("button")].filter(b=>!b.hidden).map(b=>b.textContent);
- if(!dreamButtons.includes("Save pack file")||dreamButtons.includes("Use this pack")||!dream().textContent.includes("1.20.1")||!dream().textContent.toLowerCase().includes("forge"))throw Error("Dreamcraft download or compatibility");
+ if(!dreamButtons.includes("Save file only")||dreamButtons.includes("Use this pack")||!dream().textContent.includes("1.20.1")||!dream().textContent.toLowerCase().includes("forge"))throw Error("Dreamcraft download or compatibility");
  if(!el("modsPanel").textContent.includes("Browse CurseForge"))throw Error("Missing CurseForge option");
+ for(const [Project,Version,title,game,loader,java] of [["DrK7FwQ7","rQYtNAVI","Magic and rituals","1.20.1","Forge 47.2.17","17"],["lO7bEBIc","Mp1gCapq","Iron's Magic","1.21.1","NeoForge 21.1.90","21"]]){
+   await packRequest("download",{Project,Version});
+   el("closeMods").click();
+   await refreshPackDownloads();
+   const option=[...el("pack").options].find(o=>o.downloadInfo?.Version===Version);
+   if(!option||!option.textContent.includes(title))throw Error("Missing saved "+title);
+   setPack(option.value);
+   if(!visible("verifyDownload")||!el("submit").disabled||!el("profileSave").disabled)throw Error("Unverified selection not blocked");
+   el("verifyDownload").click();
+   await wait(()=>!pending);
+   if(!el("requirements").textContent.includes(loader)||!el("requirements").textContent.includes("Java "+java)||el("version").value!==game||!el("version").disabled||el("submit").disabled||el("name").value!=="Test server")throw Error("Failed to select "+title+" "+el("downloadHint").textContent);
+   el("findPack").click();
+   search.elements.game.value="";
+   search.elements.query.value=title;
+   search.requestSubmit();
+   const result=()=>packResults().find(c=>c.querySelector("strong")?.textContent===title);
+   await wait(()=>result());
+   result().querySelector("button").click();
+   await wait(()=>result().querySelector("select"));
+   const select=result().querySelector("select"), apply=result().querySelector("select+button");
+   if(select.value!==Version||apply.hidden||apply.textContent!=="Use this pack")throw Error("Missing preferred hostable release for "+title);
+   apply.click();
+   await wait(()=>!el("modCentre").open||el("modsPanel").querySelector("[role=alert]").textContent);
+   if(el("modCentre").open||library.packs.filter(p=>p.SyncCode?.startsWith("GH1."+Project+"."+Version+".")).length!==1||el("version").value!==game)throw Error("Failed to reuse "+title);
+   el("findPack").click();
+ }
  search.elements.game.value="26.4.1";
  search.elements.query.value="ultimate vanilla+";
  search.requestSubmit();
@@ -118,6 +145,16 @@ initializeDashboard();
  el('registration').value='` + svc.Code + `';el('handle').value='alextest';el('register').click();
  await wait(()=>el('communityTitle').textContent.includes('alextest'));
  if(!el('socialSecret').textContent.includes("GH7/"))throw Error("Missing recovery code");
+ if(!el("connectionChoice").textContent.includes("Home network only")||el("friendCode").hidden)throw Error("Expected home and friend signup choices");
+ el("friendCode").click();
+ await wait(()=>el("socialSecret").textContent.includes("/friend-"));
+ el("revokeFriendCode").click();
+ await wait(()=>el("socialStatus").textContent.includes("cancelled"));
+ el("connectionChoice").querySelector("button").click();
+ await wait(()=>!el("welcome").hidden&&el("connectionChoice").textContent.includes("Back to home account"));
+ if(!el("hostCommunity").hidden||el("register").textContent!=="Create online account")throw Error("Expected online registration");
+ el("connectionChoice").querySelector("button").click();
+ await wait(()=>el("communityTitle").textContent.includes("alextest"));
  el("socialTabs").lastChild.click();el("mcName").value="HarborTest";el('savePerson').click();
  await wait(()=>el("socialStatus").textContent==="Profile saved.");
  el("getDevice").click();await wait(()=>el("socialSecret").textContent.includes("GH7/"));

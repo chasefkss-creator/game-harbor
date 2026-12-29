@@ -30,6 +30,7 @@ var (
 type Relay struct {
 	mu    sync.Mutex
 	pairs map[string]*pair
+	limit int
 }
 
 // pair is one session. Index 0 is the host and index 1 is the guest.
@@ -137,7 +138,7 @@ func (r *Relay) join(id string, side int, conn net.Conn) (*pair, error) {
 	defer r.mu.Unlock()
 	p := r.pairs[id]
 	if p == nil {
-		if len(r.pairs) >= maxPairs {
+		if len(r.pairs) >= maxPairs || r.limit > 0 && len(r.pairs) >= r.limit {
 			return nil, ErrFull
 		}
 		if r.pairs == nil {

@@ -1,5 +1,6 @@
 function startCommunity(rpc, phone=null, getPrism=null){
  const $=id=>document.getElementById(id);
+ const allowHosting=!phone&&!$('hostCommunity').hidden;
  let priorInbox, state={},page='friends',thread='',busy=false,prior,first=true,dirty=false;
  const node=(tag,text='',cls='')=>{const e=document.createElement(tag);e.textContent=text;e.className=cls;return e};
  const button=(text,fn,primary)=>{const b=node('button',text,primary?'go':'');b.type='button';b.onclick=fn;return b};
@@ -30,6 +31,21 @@ function startCommunity(rpc, phone=null, getPrism=null){
   $('communityTitle').textContent=me?name(s.Me):'Friends & chat';
   $('people').textContent='Friends & chat'+(alerts?' ('+alerts+')':'');
   if(phone)phone.state(s,page);
+  const choices=$('connectionChoice');
+  choices.replaceChildren();
+  $('hostCommunity').hidden=$('restartHost').hidden=!allowHosting||!!s.Alternate;
+  if(s.Alternate){
+   choices.append(node('strong',me?'Online community':'Join an online community'),button('Back to home account',()=>run('selectHome')));
+  }else if(me){
+   choices.append(node('strong',s.LocalOnly?'Home network only':'Online community'));
+   if(s.LocalOnly&&!phone)choices.append(button(s.HasAlternative?'Switch to online account':'Play across homes',()=>run('selectOnline'),true));
+  }
+  if(s.Public)choices.append(node('span','Toronto · public'));
+  if(s.LocalOnly&&me&&!phone)choices.append(node('p','Play across homes keeps your home account saved and opens online signup.'));
+  $('shareFriend').hidden=!me||!s.FriendCodes;
+  $('friendCode').hidden=!s.CanShare;
+  $('revokeFriendCode').hidden=!s.PendingCode;
+  $('originalCode').hidden=!!s.CanShare;
   if(!me){priorInbox=undefined;$('liveInvites').replaceChildren();return;}
   const invites=(s.Invites||[]).filter(i=>i.To===me&&!i.Accepted).length;
   $('socialTabs').replaceChildren(...[['friends','Friends',s.Incoming?.length],['messages','Chat',s.Unread],['invites','Invitations',invites],['profile','Profile']].map(([id,label,n])=>{
@@ -37,10 +53,10 @@ function startCommunity(rpc, phone=null, getPrism=null){
    $(id+'Page').hidden=page!==id;return b;
   }));
   const list=$('socialFriends');list.replaceChildren();
-  if(s.Hosted)list.append(button('Share community code',()=>run('code')),button('Replace code',()=>confirm('Invalidate the old registration code? Signed-in users keep access.')&&run('rotate')));
+  if(s.Hosted){const admin=node('details');admin.append(node('summary','Manage home community'));list.append(admin);admin.append(button('Share community code',()=>run('code')),button('Replace code',()=>confirm('Invalidate the old registration code? Signed-in users keep access.')&&run('rotate')));}
   for(const n of s.Incoming||[])row(card(list,n+' wants to be friends')).append(action('Accept','accept',n),action('Decline','remove',n),action('Block','block',n));
   for(const n of s.Outgoing||[])row(card(list,'Waiting for '+n)).append(action('Cancel request','remove',n));
-  if(!s.Friends?.length)list.append(node('p','Ask a friend to join the same community, then add their username.'));
+  if(!s.Friends?.length)list.append(node('p',s.CanShare?'Send a friend code privately to someone new, or add an existing member by username.':'Ask a friend in the same community for their username.'));
   for(const friend of s.Friends||[]){
     const n=friend.Name,c=card(list,name(friend)+(friend.Online?' · Online':''));
     if(friend.Minecraft)c.append(node('p','Minecraft · '+friend.Minecraft));
@@ -57,12 +73,12 @@ function startCommunity(rpc, phone=null, getPrism=null){
      };
      const bar=row(c);
      bar.append(button('Invite to '+room.Game,()=>invite(room.Game!=='Valheim'),true));
-     if(room.Game!=='Valheim')bar.append(button('Same Wi-Fi or Ethernet',()=>invite(false)));
+     if(room.Game!=='Valheim'&&!s.LocalOnly)bar.append(button('Same Wi-Fi or Ethernet',()=>invite(false)));
     }
   }
   if(phone)list.append(node('p','Send a saved server address from Servers, or invite a friend from your hosting PC.'));
   else if(!s.Rooms?.length)list.append(node('p','Start a server to invite friends here.'));
-  else list.append(node('p','Invite works across homes when both players use the same online community. Keep Game Harbor open. Valheim needs Crossplay for friends away from home.'));
+  else if(!s.LocalOnly)list.append(node('p','Invite works across homes when both players use the same online community. Keep Game Harbor open. Valheim needs Crossplay for friends away from home.'));
   const chats=s.Threads||[];
   const title=t=>t.Title||t.Members.filter(n=>n!==me).join(', ')||'Archived chat';
   const current=chats.find(t=>t.ID===thread);
@@ -83,7 +99,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
   if(inboxKey!==priorInbox){
   priorInbox=inboxKey;
   const inbox=$('liveInvites');inbox.replaceChildren();
-  if(!s.Invites?.length)inbox.append(node('p','No game invitations yet. Invitations expire after 15 minutes or when the session ends.'));
+  if(!s.Invites?.length)inbox.append(node('p','No game invitations yet. Keep the host server running while you join.'));
   for(const i of s.Invites||[]){
    const mine=i.From===me,r=i.Room,c=card(inbox,[r.Game,r.Version,r.Pack].filter(Boolean).join(' · '));
    c.append(node('p',(mine?'To '+i.To:'From '+i.From)+(i.Accepted?' · Accepted':' · Expires '+new Date(i.Until*1000).toLocaleTimeString())+(r.Relay?' · Game relay':'')));
@@ -111,8 +127,9 @@ function startCommunity(rpc, phone=null, getPrism=null){
       }else if(job.State==='review'){
        const mb=(job.Bytes/1048576).toFixed(1);
        c.append(node('p',job.Title+' · '+job.Version+' on Modrinth'));
-       c.append(node('p','Minecraft '+r.Version+' · Fabric '+job.Fabric+' · '+job.Total+' files · up to '+mb+' MB'));
+       c.append(node('p','Minecraft '+r.Version+' · '+({forge:'Forge',neoforge:'NeoForge',fabric:'Fabric'}[job.Loader]||'Fabric')+' '+(job.LoaderVersion||job.Fabric)+' · '+job.Total+' files · up to '+mb+' MB'));
        c.append(node('p','Game Harbor checks for a matching copy or creates a separate Prism profile. Your other profiles stay untouched. Mods run on your PC. Only install packs you trust.'));
+       if(job.Loader==='forge'||job.Loader==='neoforge')c.append(node('p','New profiles go straight to the server. You can adjust narration in Minecraft’s Accessibility Settings.'));
        if(job.Note)c.append(node('p',job.Note));
        const action=row(c);
        if(job.NeedPrism){
@@ -175,16 +192,20 @@ function startCommunity(rpc, phone=null, getPrism=null){
    }
    $('socialAlert').textContent='';wait=0;
    if(s.Code){
-    if(Op==='host'&&page==='friends'&&!state.Me?.Name){$('registration').value=s.Code;note('Community started. Choose a username below.')}
+    if(Op==='host'&&page==='friends'&&!state.Me?.Name){$('registration').value=s.Code;updateSignup();note('Community started. Choose a username below.')}
     else showSecret('Share only with people you trust',s.Code);
     return
+   }
+   if(s.FriendPass){
+     showSecret((s.LocalOnly?'Same home only. ':'')+'Send this code privately to one friend. It adds them as a friend when they create an account. It expires in 24 hours or when replaced.',s.FriendPass);
+     s.FriendPass='';$('issuerCode').value='';
    }
    if(s.Secret)showSecret(Op==='device'?'Use once on your other device within 10 minutes':'Save privately. This replaces the old recovery code.',s.Secret);
    if(s.Current){page='messages';thread=s.Current;$('chatText').value=''}
    if(Op==='profile')dirty=false;
-   if(['register','link','recover','logout','forget'].includes(Op)){
-    $('registration').value=$('signCode').value=$('chatText').value='';dirty=false;thread='';page='friends';
-    if(!s.Me?.Name){$('timeline').replaceChildren();$('timeline').removeAttribute('data-last')}
+   if(['register','registerOnline','link','recover','logout','forget','selectHome','selectOnline'].includes(Op)){
+    $('newMC').value=$('issuerCode').value=$('registration').value=$('signCode').value=$('chatText').value='';dirty=false;thread='';page='friends';
+    updateSignup();if(!s.Me?.Name){$('timeline').replaceChildren();$('timeline').removeAttribute('data-last')}
    }
    if(Op==='say')$('chatText').value='';
    if(message)note(message);
@@ -198,9 +219,14 @@ function startCommunity(rpc, phone=null, getPrism=null){
  }
  for(const icon of ['⚓','🌊','🌙','🦊','🐙','🐳','🌲','🚀'])$('avatar').add(new Option(icon,icon));
  for(const id of ['avatar','mcName','visible'])$(id).oninput=()=>dirty=true;
+ on('friendCode',()=>run('friendCode'));
+ on('enableShare',()=>run('friendCode',{Key:value('issuerCode')}));
+ on('revokeFriendCode',()=>run('revokeFriendCode',{},'Unused friend code cancelled.'));
  on('hostCommunity',()=>run('host'));
  on('rejoin',()=>run('move',{Key:value('newEndpoint')}));on('restartHost',()=>run('host'));
- on('register',()=>run('register',{Name:value('handle'),Key:value('registration')},'Account created. Save the recovery code above.'));
+ function updateSignup(){$('register').textContent=value('registration')?'Join with code':'Create online account'}
+ $('registration').oninput=updateSignup;
+ on('register',()=>run(value('registration')?'register':'registerOnline',{Name:value('handle'),Key:value('registration'),Minecraft:value('newMC')},'Account created. Save the recovery code above.'));
  on('linkDevice',()=>run('link',{Key:value('signCode'),Text:value('newEndpoint')}));
  on('recoverAccount',()=>confirm('Sign out all devices and use this recovery code?')&&run('recover',{Key:value('signCode'),Text:value('newEndpoint')},'Recovered. Save the new recovery code above.'));
  on('savePerson',()=>run('profile',{Minecraft:value('mcName'),Avatar:value('avatar'),Visible:$('visible').checked},'Profile saved.'));
