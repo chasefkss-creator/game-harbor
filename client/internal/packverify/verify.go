@@ -372,6 +372,14 @@ func (c Invitation) Normalize(raw []byte) (*Prepared, error) {
 	if err != nil || len(z.File) > 2000 {
 		return nil, Unsupported
 	}
+	// This reviewed archive contains screenshots, menu art, backups and
+	// embedded resource ZIPs. Skip them without opening them, even when
+	// too large for text settings. Only the exact publisher bytes qualify.
+	perfected := false
+	if c.Project == "1ocGzRHv" && c.Release == "IFYAmjXO" {
+		sum := sha512.Sum512(raw)
+		perfected = hex.EncodeToString(sum[:]) == "0c75b9c58bf876ca4d4e012494ef00c511bc61cfc490a3f032fa75004db1a87c74fa82d734db8b452df53fa1977f4aa82e773263db3894b98d8820d723643190"
+	}
 	var out bytes.Buffer
 	target := zip.NewWriter(&out)
 	seen := map[string]bool{}
@@ -380,6 +388,10 @@ func (c Invitation) Normalize(raw []byte) (*Prepared, error) {
 	for _, f := range z.File {
 		name := strings.TrimSuffix(f.Name, "/")
 		key := strings.ToLower(name)
+		if perfected && name != "modrinth.index.json" && !option(key) {
+			result.Skipped = append(result.Skipped, name)
+			continue
+		}
 		if !LocalName(name) || seen[key] || f.Flags&1 != 0 {
 			return nil, Unsupported
 		}

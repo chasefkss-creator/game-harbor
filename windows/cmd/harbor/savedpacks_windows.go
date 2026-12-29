@@ -67,7 +67,7 @@ func (item *savedPack) inspect(f *os.File, size int64) {
 			item.Name = name
 		}
 		item.Game = modText(m.Dependencies["minecraft"], 24)
-		item.Reason = "This release is for manual setup. Choose a release marked Server to host."
+		item.Reason = "This release is for manual setup. Choose another release to check for hosting."
 		for _, key := range []string{"forge", "neoforge", "fabric-loader", "quilt-loader"} {
 			if version := modText(m.Dependencies[key], 24); version != "" {
 				family := strings.TrimSuffix(key, "-loader")

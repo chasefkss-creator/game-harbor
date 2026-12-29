@@ -102,7 +102,11 @@ func ignorableExtra(name string) bool {
 		return true
 	case "overrides":
 		switch key {
-		case "modlist.md", "essential/config.toml", "options.txt", "optionsof.txt", "optionsshaders.txt", "icon.png", "servers.dat", "config/punchy_moves/tutorial_seen_v1":
+		case "credits.txt", "config/controlify/profile-1.lock", "config/axiom/.axiom.json.backup", "modlist.md", "essential/config.toml", "options.txt", "optionsof.txt", "optionsshaders.txt", "icon.png", "servers.dat", "config/punchy_moves/tutorial_seen_v1":
+			return true
+		}
+		// Panorama screenshots are never extracted or sent to the server.
+		if strings.HasPrefix(key, "mods/.panorama/") && (strings.HasSuffix(key, "/panorama_name.txt") || path.Ext(key) == ".png") {
 			return true
 		}
 		root, _, _ := strings.Cut(key, "/")

@@ -2,7 +2,7 @@
 
 Host a game on your Linux PC. Use the dashboard in a browser on a trusted home network. For friends elsewhere, use Friends & chat in Game Harbor and a compatible copy of the game.
 
-## Lighthouse Preview 17 · Linux x64
+## Lighthouse Preview 18 · Linux x64
 
 Choose **Minecraft → Find a modpack** and search by name across Minecraft versions and loaders. Select a supported pack and choose **Download and add to Game settings**. The pack chooses its Minecraft version. For unsupported releases, **Download file only** saves the verified archive to Downloads/Game Harbor. For previously saved Game Harbor archives, use **Review download** to check a supported release and add it to Game settings.
 

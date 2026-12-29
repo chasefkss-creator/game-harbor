@@ -117,6 +117,22 @@ func TestSocialUI(t *testing.T) {
    if(el("modCentre").open||library.packs.filter(p=>p.SyncCode?.startsWith("GH1."+Project+"."+Version+".")).length!==1||el("version").value!==game)throw Error("Failed to reuse "+title);
    el("findPack").click();
  }
+ search.elements.game.value="";
+ search.elements.query.value="Light Craft";
+ search.requestSubmit();
+ const light=()=>packResults().find(c=>c.querySelector("strong")?.textContent==="Light Craft - FPS Boost Max"&&c.textContent.includes("26.4.1"));
+ await wait(()=>light());
+ light().querySelector("button").click();
+ await wait(()=>light().querySelector('option[value="vexk1awM"]'));
+ const lightVersion=light().querySelector("select");
+ lightVersion.value="vexk1awM";
+ lightVersion.dispatchEvent(new Event("change"));
+ const lightUse=light().querySelector("select+button");
+ if(lightUse.hidden||lightUse.textContent!=="Use matching vanilla server")throw Error("Light Craft hosting unavailable");
+ lightUse.click();
+ await wait(()=>!el("modCentre").open||el("modsPanel").querySelector("[role=alert]").textContent);
+ if(el("modCentre").open||library.packs[el("pack").selectedIndex]?.ClientRelease!=="dbISuLXJ.vexk1awM"||el("version").value!=="26.4.1"||el("submit").disabled)throw Error("Light Craft did not select its server");
+ el("findPack").click();
  search.elements.game.value="26.4.1";
  search.elements.query.value="ultimate vanilla+";
  search.requestSubmit();

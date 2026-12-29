@@ -126,3 +126,18 @@ type offlineTransport struct{}
 func (offlineTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return nil, fmt.Errorf("unexpected download from %s", r.URL.Host)
 }
+
+func TestPlayerPanoramas(t *testing.T) {
+	for name, want := range map[string]bool{
+		"overrides/credits.txt":                                   true,
+		"overrides/mods/.panorama/day/screenshots/panorama_0.png": true,
+		"overrides/mods/.panorama/day/panorama_name.txt":          true,
+		"overrides/mods/.panorama/day/evil.jar":                   false,
+		"overrides/mods/mod.jar":                                  false,
+		"overrides/credits.txt.exe":                               false,
+	} {
+		if ignorableExtra(name) != want {
+			t.Error(name)
+		}
+	}
+}

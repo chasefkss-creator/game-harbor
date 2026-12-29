@@ -130,7 +130,7 @@ function initMods() {
       select.setAttribute("aria-label", "Version of " + pack.title);
       select.style.maxWidth = "100%";
       const eligible=v=>(v.vanillaClient||(!pack.clientOnly&&!v.clientOnly))&&v.supported&&!v.oversize;
-      for (const v of versions) select.add(new Option([v.name || v.number, "Minecraft "+(v.game || v.games), v.loaders, v.type, (eligible(v)?(v.vanillaClient?"Vanilla server · player pack":"Server"):"File only"), megabytes(v.size)].filter(Boolean).join(" · "), v.version));
+      for (const v of versions) select.add(new Option([v.name || v.number, "Minecraft "+(v.game || v.games), v.loaders, v.type, (eligible(v)?(v.vanillaClient?"Vanilla server · player pack":"Server check required"):"Launcher only"), megabytes(v.size)].filter(Boolean).join(" · "), v.version));
       const preferred = versions.find(eligible);
       if (preferred) select.value = preferred.version;
       const selection = () => versions[select.selectedIndex];
@@ -156,7 +156,7 @@ function initMods() {
         download.textContent = add.hidden ? "Save for launcher only" : "Save file only";
         download.classList.toggle("link",!add.hidden);
         const label = [v.games && "Minecraft "+v.games, v.loaders].filter(Boolean).join(" · ");
-        compatibility.textContent = eligible(v)&&v.vanillaClient ? label+". This pack runs on players’ PCs. Host matching vanilla Minecraft. Players can join without mods. To use the optional visuals, save the file and import it in Prism." : label + (add.hidden ? " — " + reasons.join(". ") + ". Saving this file cannot create a server. Choose a release marked Server to host." :
+        compatibility.textContent = eligible(v)&&v.vanillaClient ? label+". This pack runs on players’ PCs. Host matching vanilla Minecraft. Players can join without mods. To use the optional player pack, save the file and import it in Prism." : label + (add.hidden ? " — " + reasons.join(". ") + ". Saving this file cannot create a server. Choose a different release to check for hosting." :
           ". Choose Use this pack to verify the download and select " + (v.game ? "Minecraft " + v.game : "the Minecraft version in the pack") + " for a new server. Save file only puts a copy in Downloads without adding a server.");
         feedback.textContent = "";
       };

@@ -394,7 +394,7 @@ func (r modrinthRelease) download(project, game string) (packDownload, error) {
 		return packDownload{}, errors.New("This release is for players only. Choose a multiplayer release to host a server.")
 	}
 	if len(games) == 0 {
-		return packDownload{}, fmt.Errorf("Game Harbor cannot host this release (%s, Minecraft %s). Choose another release marked Server.", modText(strings.Join(r.Loaders, ", "), 42), modText(strings.Join(r.GameVersions, ", "), 70))
+		return packDownload{}, fmt.Errorf("Game Harbor cannot host this release (%s, Minecraft %s). Choose another release to check for hosting.", modText(strings.Join(r.Loaders, ", "), 42), modText(strings.Join(r.GameVersions, ", "), 70))
 	}
 	file, err := r.archive(project, maxModpack)
 	file.VanillaClient = r.vanillaClient()

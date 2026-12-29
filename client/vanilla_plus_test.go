@@ -106,3 +106,29 @@ func TestFOPreview(t *testing.T) {
 		t.Fatal(len(m.Files), len(options), p.Skipped)
 	}
 }
+
+func TestInvitePreview18(t *testing.T) {
+	if os.Getenv("HARBOR_VANILLA_PLUS_CHECK") != "1" {
+		t.Skip()
+	}
+	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for _, code := range []string{
+		"GH1.1ocGzRHv.IFYAmjXO.26.3.0.19.5.0c75b9c58bf876ca4d4e012494ef00c511bc61cfc490a3f032fa75004db1a87c74fa82d734db8b452df53fa1977f4aa82e773263db3894b98d8820d723643190",
+		"GH1.BYN9yKrV.piNn0bLC.26.4.1.0.20.1.5922e3d9278c5045360573a7cbc7931d8e481c38925a0c6c8abe099b97e49025a16de3d7275553d78d6ab6eeda9dff6c5573f6506efbf17ebd6f32bee0b744a9",
+	} {
+		c, err := packverify.Parse(code)
+		if err != nil {
+			t.Fatal(err)
+		}
+		title, p, err := c.Check(client)
+		if err != nil {
+			t.Error(c.Project, err)
+			continue
+		}
+		m, settings := entries(t, p.Data)
+		t.Log(title, len(m.Files), len(settings), len(p.Skipped))
+		if len(m.Files) == 0 || c.Project == "1ocGzRHv" && !strings.Contains(p.Omissions(), "credits.txt") {
+			t.Error("missing files or disclosure")
+		}
+	}
+}
