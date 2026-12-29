@@ -185,7 +185,9 @@ func TestSlowLoserIsClosed(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer ln.Close()
+	drained := make(chan struct{})
 	go func() {
+		defer close(drained)
 		c, e := ln.Accept()
 		if e != nil {
 			return
@@ -197,12 +199,27 @@ func TestSlowLoserIsClosed(t *testing.T) {
 			return
 		}
 		defer up.Close()
-		go io.Copy(up, c)
+		// The proxy must forward the client's EOF even when the racing
+		// connection is cancelled before it sends a request. Otherwise the
+		// upstream waits forever and the reverse copy cannot finish.
+		forwarded := make(chan struct{})
+		go func() {
+			defer close(forwarded)
+			io.Copy(up, c)
+			up.(*net.TCPConn).CloseWrite()
+		}()
 		io.Copy(c, up)
+		c.Close()
+		<-forwarded
 	}()
 	useOnline(t, ln.Addr().String(), two.address, one.pin)
 	if _, e := (login{ln.Addr().String(), one.pin, "t"}).call(Request{Op: "say"}); e != nil {
 		t.Fatal(e)
+	}
+	select {
+	case <-drained:
+	case <-time.After(5 * time.Second):
+		t.Fatal("client left a connection open at the proxy")
 	}
 	eventually(t, "both to close", func() bool {
 		return one.closed.Load() == one.opened.Load() && two.closed.Load() == two.opened.Load()
