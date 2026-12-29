@@ -48,18 +48,18 @@ func TestLinuxPageKeepsConnectionText(t *testing.T) {
 	}
 	for _, text := range []string{
 		"Connecting through Game Harbor…",
-		"Waiting for your friend. Keep Game Harbor open.",
-		"Connected. You can join the game.",
+		"Open the game and join using the details below. Keep Game Harbor open.",
+		"Connected through Game Harbor. Check your game to finish joining.",
 		"Game Harbor is busy. Try again in a minute.",
 		"The monthly play limit has been reached. Try again next month.",
 		"Can’t reach Game Harbor. Check your internet connection and try again.",
-		"Your friend’s game is unavailable. Ask them to check that it’s running.",
+		"The server isn’t responding. Ask your friend to check that it’s running.",
 		"This invitation has ended. Ask your friend for a new one.",
 		"Checking your connection…",
 		"Game Harbor is reachable. There’s room right now. Try joining.",
 		"Game Harbor is reachable using the backup connection. Try joining.",
 		"Game Harbor is reachable. Sign in and test again.",
-		"Game Harbor couldn’t verify the connection. Try again later.",
+		"Game Harbor couldn’t verify the connection. Check the date and time on this PC and try again.",
 		"Game Harbor is reachable. Try joining to check whether there’s room.",
 	} {
 		if !strings.Contains(page, text) {

@@ -51,7 +51,7 @@ const realNow=Date.now;let skip=0;Date.now=()=>realNow()+skip;
   busy:'Game Harbor is busy. Try again in a minute.',
   month:'The monthly play limit has been reached. Try again next month.',
   unreachable:'Can’t reach Game Harbor. Check your internet connection and try again.',
-  identity:'Game Harbor couldn’t verify the connection. Try again later.',
+  identity:'Game Harbor couldn’t verify the connection. Check the date and time on this PC and try again.',
   unknown:'Game Harbor is reachable. Try joining to check whether there’s room.',
   home:'Your community is reachable. Try joining.',
   homedown:'Can’t reach your community. Check that Game Harbor is open on its host’s PC.',
@@ -74,7 +74,10 @@ const realNow=Date.now;let skip=0;Date.now=()=>realNow()+skip;
  const shown=n=>[...card(n).querySelectorAll('[role=status]')].filter(e=>e.offsetParent&&e.textContent).map(e=>e.textContent).join('|');
  const find=(n,label)=>[...card(n).querySelectorAll('button')].find(b=>b.textContent===label&&b.offsetParent);
  const usable=()=>assert(find(0,'Copy join details'),'join details gone');
- assert(shown(0)==='Waiting for your friend. Keep Game Harbor open.','waiting '+shown(0));
+ assert(shown(0)==='Open the game and join using the details below. Keep Game Harbor open.','waiting '+shown(0));
+ assert(shown(1)==='Waiting for your friend to join. Keep the server and Game Harbor open.','host waiting');
+ state.Links={a:'failed',mine:'failed'};await poll();
+ assert(shown(1)==='The game connection failed. Check the server in My servers, then ask your friend to try again.','host failed');
  assert(!shown(2)&&!shown(3)&&!shown(4),'status on an invite without a link');
  usable();
  // An open profile picker survives every state change.
@@ -82,10 +85,10 @@ const realNow=Date.now;let skip=0;Date.now=()=>realNow()+skip;
  const picker=card(0).querySelector('select');
  assert(picker,'picker');
  const guest={
-  connecting:'Connecting through Game Harbor…',ready:'Connected. You can join the game.',busy:results.busy,month:results.month,
-  unreachable:results.unreachable,offline:'Your friend’s game is unavailable. Ask them to check that it’s running.',
+  connecting:'Connecting through Game Harbor…',ready:'Connected through Game Harbor. Check your game to finish joining.',busy:results.busy,month:results.month,
+  unreachable:results.unreachable,offline:'The server isn’t responding. Ask your friend to check that it’s running.',
   ended:'This invitation has ended. Ask your friend for a new one.',denied:results.identity,
-  failed:'Couldn’t connect to your friend’s game. Ask them to check that it’s running, or try again in a minute.'
+  failed:'The game connection failed. Ask your friend to check the server, then try joining again.'
  };
  for(const code in guest){
   state.Links={a:code,mine:code};await poll();
@@ -94,11 +97,13 @@ const realNow=Date.now;let skip=0;Date.now=()=>realNow()+skip;
   assert(picker.isConnected,'picker closed by '+code);usable();
  }
  state.Links={a:'offline',mine:'offline'};await poll();
- assert(shown(1)==='Your game is unavailable. Check that it’s running.','host '+shown(1));
+ assert(shown(1)==='Your server isn’t responding. Check that it’s running in My servers.','host '+shown(1));
  answer='ok';find(0,'Test my connection').click();await flush();
- assert(shown(0).endsWith('|'+results.ok),'result beside the invite');
+ assert(shown(0).endsWith('|Your connection works. Wait for your friend to start the server.'),'result beside the invite');
  await poll();
- assert(shown(0).endsWith('|'+results.ok),'an unchanged poll cleared the result');
+ assert(shown(0).endsWith('|Your connection works. Wait for your friend to start the server.'),'an unchanged poll cleared the result');
+ answer='backup';find(1,'Test my connection').click();await flush();
+ assert(shown(1).endsWith('|Your connection works. Check your server in My servers.'),'host offline');
  assert(document.documentElement.scrollWidth<=innerWidth,'overflow');
  if(location.search==='?look')return;
  // Never leave "Connected" standing when it can no longer be checked.

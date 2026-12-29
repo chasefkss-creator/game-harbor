@@ -71,17 +71,17 @@ function startCommunity(rpc, phone=null, getPrism=null){
  // The app reports codes. Every word a player sees is here.
  const linkText={
   connecting:'Connecting through Game Harbor…',
-  waiting:'Waiting for your friend. Keep Game Harbor open.',
-  ready:'Connected. You can join the game.',
+  waiting:'Open the game and join using the details below. Keep Game Harbor open.',
+  ready:'Connected through Game Harbor. Check your game to finish joining.',
   busy:'Game Harbor is busy. Try again in a minute.',
   month:'The monthly play limit has been reached. Try again next month.',
   unreachable:'Can’t reach Game Harbor. Check your internet connection and try again.',
-  offline:'Your friend’s game is unavailable. Ask them to check that it’s running.',
+  offline:'The server isn’t responding. Ask your friend to check that it’s running.',
   ended:'This invitation has ended. Ask your friend for a new one.',
-  failed:'Couldn’t connect to your friend’s game. Ask them to check that it’s running, or try again in a minute.',
-  denied:'Game Harbor couldn’t verify the connection. Try again later.'
+  failed:'The game connection failed. Ask your friend to check the server, then try joining again.',
+  denied:'Game Harbor couldn’t verify the connection. Check the date and time on this PC and try again.'
  };
- const hostText={ready:'Connected through Game Harbor.',offline:'Your game is unavailable. Check that it’s running.',failed:'Couldn’t connect to your friend. Check that your game is running, or try again in a minute.',ended:'This invitation has ended.'};
+ const hostText={waiting:'Waiting for your friend to join. Keep the server and Game Harbor open.',ready:'Connected through Game Harbor.',offline:'Your server isn’t responding. Check that it’s running in My servers.',failed:'The game connection failed. Check the server in My servers, then ask your friend to try again.',ended:'This invitation has ended.'};
  const testText={
   ok:'Game Harbor is reachable. There’s room right now. Try joining.',
   backup:'Game Harbor is reachable using the backup connection. Try joining.',
@@ -91,10 +91,16 @@ function startCommunity(rpc, phone=null, getPrism=null){
   home:'Your community is reachable. Try joining.',
   homedown:'Can’t reach your community. Check that Game Harbor is open on its host’s PC.'
  };
- async function testConnection(b,out){
+ async function testConnection(b,out,row){
   b.disabled=true;out.textContent='Checking your connection…';
-  try{out.textContent=testText[(await rpc({Op:'testConnection'})).Connection]||testText.unknown}
-  catch(e){out.textContent=String(e)}
+  const previous=row?.status;
+  try{
+   const code=(await rpc({Op:'testConnection'})).Connection;
+   if(row&&row.status!==previous)return;
+   const reachable=previous==='offline'&&['ok','backup','home','unknown'].includes(code);
+   out.textContent=reachable?(row.mine?'Your connection works. Check your server in My servers.':'Your connection works. Wait for your friend to start the server.'):testText[code]||testText.unknown;
+  }
+  catch(e){if(!row||row.status===previous)out.textContent=String(e)}
   finally{b.disabled=false}
  }
  // Link states change often. Update them in place so that an open profile
@@ -102,20 +108,21 @@ function startCommunity(rpc, phone=null, getPrism=null){
  let linkRows=[],lost=false;
  function addLink(c,i,mine){
   if(phone||!i.Accepted||!i.Room.Relay)return;
-  const text=node('p'),tip=node('p'),help=node('div','','bar'),result=node('span');
+  const text=node('p'),help=node('div','','bar'),result=node('span');
   for(const e of [text,result])e.setAttribute('role','status');
-  help.append(button('Test my connection',e=>testConnection(e.currentTarget,result)),result);
-  c.append(text,tip,help);linkRows.push({id:i.ID,mine,text,tip,help,result});
+  const row={id:i.ID,mine,text,help,result};
+  help.append(button('Test my connection',e=>testConnection(e.currentTarget,result,row)),result);
+  c.append(text,help);linkRows.push(row);
  }
  function showLinks(){
   for(const l of linkRows){
    const link=state.Links?.[l.id]||'';
    // After a failed refresh nothing here is known to be true any more.
    const text=lost?'':l.mine&&hostText[link]||linkText[link]||'';
-   const tip=!lost&&!l.mine&&link==='waiting'?'Join from your game whenever you’re ready.':'';
+   const status=lost?'':link;
    if(l.text.textContent!==text)l.text.textContent=text;
-   if(l.tip.textContent!==tip)l.tip.textContent=tip;
-   l.tip.hidden=!tip;
+   if(l.status!==status)l.result.textContent='';
+   l.status=status;
    const failed=!!link&&(lost||!['connecting','waiting','ready','ended'].includes(link));
    if(!failed)l.result.textContent='';
    l.help.hidden=!failed;
