@@ -2,6 +2,8 @@ package install
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -24,6 +26,35 @@ func TestWritesNativeShortcut(t *testing.T) {
 		t.Fatal("not a Windows shell link")
 	}
 }
+
+func TestReleasePayloadCleanInstall(t *testing.T) {
+	source := os.Getenv("GH_SETUP_PAYLOAD")
+	digest := os.Getenv("GH_SETUP_SHA256")
+	if source == "" || digest == "" {
+		t.Skip("set GH_SETUP_PAYLOAD and GH_SETUP_SHA256 to test a private installer payload")
+	}
+	body, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprintf("%x", sha256.Sum256(body)) != digest {
+		t.Fatal("the release payload checksum does not match")
+	}
+	home, programs := t.TempDir(), t.TempDir()
+	exe, err := deploy(home, programs, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actual, err := checksum(exe)
+	if err != nil || actual != digest {
+		t.Fatal("the installed application checksum does not match", err)
+	}
+	if info, err := os.Stat(filepath.Join(programs, shortcutName)); err != nil || info.Size() == 0 {
+		t.Fatal("the Start menu shortcut was not created", err)
+	}
+	t.Log("Verified a clean install of the release payload and its Windows shortcut in fresh directories.")
+}
+
 func TestInstallAndReinstall(t *testing.T) {
 	home, start := t.TempDir(), t.TempDir()
 	body := []byte("MZapp fixture")

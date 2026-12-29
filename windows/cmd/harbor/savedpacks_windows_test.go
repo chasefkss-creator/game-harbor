@@ -25,6 +25,7 @@ func TestModrinthSavedFiles(t *testing.T) {
 		allowed                                bool
 	}{
 		{"DrK7FwQ7", "rQYtNAVI", "1.20.1", "forge", "47.2.17", true},
+		{"XwZZEnUI", "3GU7BA0G", "1.16.5", "forge", "36.2.39", true},
 		{"lO7bEBIc", "Mp1gCapq", "1.21.1", "neoforge", "21.1.90", true},
 		{"lO7bEBIc", "XXXXXXXX", "1.21.1", "neoforge", "21.1.90", false},
 		{"IiVeusYY", "oGMvaNza", "1.20.1", "forge", "47.2.17", false},
@@ -47,7 +48,7 @@ func TestModrinthSavedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	files := results["files"].([]any)
-	if len(files) != 4 || len(a.packs) != 0 {
+	if len(files) != 5 || len(a.packs) != 0 {
 		t.Fatal(results)
 	}
 	for _, v := range files {

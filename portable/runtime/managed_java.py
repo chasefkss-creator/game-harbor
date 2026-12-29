@@ -24,6 +24,7 @@ else:
 # Checksums and file lengths from the Adoptium GitHub release assets and
 # their corresponding .sha256.txt files. Never select a mutable latest URL.
 PINS = {
+    8: ("8u514", 1, 41870390, "b3e38dc60261a548fe83d297bf6faf7880f1b84f7d48e5741f3c6f3c3021cd4d"),
     17: ("17.0.21.1", 2, 46737725, "5a092a0bc21de4c3d855480edd7945be9cfe157b38cdb84dac280511893bb009"),
     21: ("21.0.13.1", 2, 52190567, "18f44fab9065217f3ba61d0eef8a7b5f3c3713aa7293001b0d4ac10ede3850f0"),
     25: ("25.0.5.1", 2, 61751939, "2edef9e4f81ec5ee426d023336d4cfbd7b4644e99884e7a73a6a867b70b17acf"),
@@ -54,6 +55,9 @@ def _fetch(major, cancelled=None):
     version, build, size, _ = PINS[major]
     url = (f"https://github.com/adoptium/temurin{major}-binaries/releases/download/"
            f"jdk-{version}%2B{build}/OpenJDK{major}U-jre_x64_linux_hotspot_{version}_{build}.tar.gz")
+    if major == 8:
+        url = (f"https://github.com/adoptium/temurin8-binaries/releases/download/"
+               f"jdk{version}-b{build:02}/OpenJDK8U-jre_x64_linux_hotspot_{version}b{build:02}.tar.gz")
     opener = build_opener(ProxyHandler({}), _AssetRedirect())
     request = Request(url, headers={"User-Agent":"GameHarbor/1.0 (Linux host runtime)"})
     # A socket timeout only limits idle time. Bound DNS, redirects and a slow
@@ -146,6 +150,8 @@ def prepare(root, major, cancelled=None):
 def _extract(raw, major, target):
     version, build, _, _ = PINS[major]
     prefix = f"jdk-{version}+{build}-jre"
+    if major == 8:
+        prefix = f"jdk{version}-b{build:02}-jre"
     total = 0
     # Extract regular files only. Temurin's duplicate legal notices are symlinks
     # to legal/java.base notices, which are retained in this private directory.
@@ -161,6 +167,12 @@ def _extract(raw, major, target):
                 dest.mkdir(exist_ok=True, parents=True, mode=0o700)
             elif member.issym() and pieces[1:2] == ["legal"]:
                 continue
+            elif major == 8 and member.issym() and pieces[1:] == ["man", "ja"]:
+                continue
+            elif (major == 8 and member.issym() and pieces[1:] == ["lib", "amd64", "server", "libjsig.so"]
+                  and member.linkname == "../libjsig.so"):
+                dest.parent.mkdir(exist_ok=True, parents=True, mode=0o700)
+                dest.symlink_to(member.linkname)
             elif member.isfile():
                 dest.parent.mkdir(exist_ok=True, parents=True, mode=0o700)
                 with archive.extractfile(member) as src, dest.open("xb") as out:

@@ -22,7 +22,7 @@ type Network struct {
 	Subnet  netip.Prefix
 }
 
-var versionLine = regexp.MustCompile(`(?m)^[ \t]*java\.version[ \t]*=[ \t]*([0-9]+)(?:[. +\r-]|$)`)
+var versionLine = regexp.MustCompile(`(?m)^[ \t]*java\.version[ \t]*=[ \t]*(?:1\.)?([0-9]+)(?:[. +\r-]|$)`)
 
 func javaMajor(output []byte) int {
 	match := versionLine.FindSubmatch(output)

@@ -25,7 +25,8 @@ CHECK = r"""
   invite('val',{Game:'Valheim',World:'Forest',Requirements:'Use Builder',Address:'Join code 123456'}),
   invite('terr',{Game:'Terraria',World:'Moon',Address:'127.0.0.1:7777'}),
   invite('pal',{Game:'Palworld',World:'Island',Address:'127.0.0.1:8211'}),
-  invite('busy',{Game:'Palworld',World:'Guest',Address:'',Relay:true})
+  invite('busy',{Game:'Palworld',World:'Guest',Address:'',Relay:true}),
+  invite('crazy',{Version:'1.16.5',Pack:'Crazy Craft',Session:pin})
  ]};
  state.JoinProblems={busy:'Game port busy.'};
  const received={ID:'right',Version:room.Version,...forge,VerifiedRelease:true};
@@ -38,7 +39,10 @@ CHECK = r"""
   if(request.Op==='checkSteam')return {SteamStatus:'Found 1 of 2 Workshop folders.'};
   if(request.Op==='matches')return {Profiles:profiles};
   if(request.Op==='join')state.Invites.find(i=>i.ID===request.ID).Accepted=true;
-  if(request.Op==='reviewPack')state.PackJob={ID:request.ID,State:'review',...forge,Total:4,Bytes:128,Title:'Release',Version:'1'};
+  if(request.Op==='reviewPack')state.PackJob=request.ID==='crazy'
+   ?{ID:'crazy',State:'manual',Note:'Import the original Crazy Craft release into Prism Launcher.',
+     ManualURL:'https://modrinth.com/modpack/XwZZEnUI/version/3GU7BA0G'}
+   :{ID:request.ID,State:'review',...forge,Total:4,Bytes:128,Title:'Release',Version:'1'};
   return structuredClone(state);
  });
  await flush();
@@ -73,6 +77,9 @@ CHECK = r"""
  assert(options(3)==='right'&&card(3).textContent.includes('files may have changed'),'release receipt and caveat');
  await click(3,'Install & join');
  assert(actions.at(-1)==='installPack','explicit install');
+ await click(10,'Check matching pack');
+ assert(button(10,'Copy exact Modrinth release link')&&button(10,'Copy join details')
+   &&card(10).querySelector('details').open&&!button(10,'Install & join'),'Crazy Craft manual import and direct join');
 })().then(()=>report('ok'),e=>report(String(e)));
 function report(value){
   const xhr = new XMLHttpRequest();

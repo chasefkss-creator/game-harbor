@@ -24,6 +24,11 @@ type loaderRelease struct {
 }
 
 var loaders = []loaderRelease{
+	{"XwZZEnUI", "3GU7BA0G", "Crazy Craft 5.0 (Chaos Edition)", "1.16.5", "forge", "36.2.39",
+		crazyDigest,
+		"https://maven.minecraftforge.net/net/minecraftforge/forge/1.16.5-36.2.39/forge-1.16.5-36.2.39-installer.jar",
+		"bc23bd0e0c6f17a7dfdddbea65f008c8126ad8f9bb84b9a47069a2ba8d02fccd",
+		"net/minecraftforge/forge/1.16.5-36.2.39", ""},
 	{"DrK7FwQ7", "rQYtNAVI", "Magic and rituals", "1.20.1", "forge", "47.2.17",
 		"ea44acff66e5d113c014ab02f0dcdb9154faf6e788ab3ee32b713b83eec5d6b8d007dd839d170c6880bce8c84bf4fd7291e986bcaf2359ea3ab579bac86fc1e8",
 		"https://maven.minecraftforge.net/net/minecraftforge/forge/1.20.1-47.2.17/forge-1.20.1-47.2.17-installer.jar",
@@ -50,7 +55,7 @@ func SupportsRelease(project, release string) bool { return ReleaseTitle(project
 func SupportsLoader(game, family string) bool {
 	if family == "fabric" {
 		_, ok := FindRelease(game)
-		return ok && game != "1.20.1"
+		return ok && game != "1.20.1" && game != "1.16.5"
 	}
 	for _, r := range loaders {
 		if r.game == game && r.family == family {
@@ -88,11 +93,18 @@ func (r *loaderRelease) omit(link string) bool {
 	return false
 }
 func (r *loaderRelease) verifyArchive(z io.ReaderAt, size int64) bool {
+	return verifyArchiveDigest(z, size, r.archive)
+}
+
+func verifyArchiveDigest(z io.ReaderAt, size int64, digest string) bool {
 	h := sha512.New()
 	n, e := io.Copy(h, io.NewSectionReader(z, 0, size))
-	return e == nil && n == size && hex.EncodeToString(h.Sum(nil)) == r.archive
+	return e == nil && n == size && hex.EncodeToString(h.Sum(nil)) == digest
 }
 func (r *loaderRelease) argPath() string {
+	if r.game == "1.16.5" {
+		return "forge-1.16.5-36.2.39.jar"
+	}
 	name := "unix_args.txt"
 	if runtime.GOOS == "windows" {
 		name = "win_args.txt"
@@ -143,7 +155,8 @@ func (r *loaderRelease) install(ctx context.Context, dir, java string) error {
 	if _, e := os.Lstat(libs); !os.IsNotExist(e) {
 		raw, err := libraryIndex(dir)
 		check, readErr := os.ReadFile(filepath.Join(dir, marker))
-		if err != nil || readErr != nil || string(check) != string(raw) || !regular(filepath.Join(dir, r.argPath())) {
+		if err != nil || readErr != nil || string(check) != string(raw) || !regular(filepath.Join(dir, r.argPath())) ||
+			r.game == "1.16.5" && !legacyJarsOK(dir) {
 			return errors.New("This world's loader files changed. Close the server and move its libraries folder aside to reinstall them.")
 		}
 		return nil
@@ -157,12 +170,26 @@ func (r *loaderRelease) install(ctx context.Context, dir, java string) error {
 		return fmt.Errorf("Could not download the verified %s installer. %w", r.family, e)
 	}
 	// Only the official installer runs. Never execute run.bat or scripts from a pack.
-	cmd := exec.CommandContext(ctx, java, "-Djava.awt.headless=true", "-jar", "installer.jar", "--installServer")
+	args := []string{"-Djava.awt.headless=true"}
+	if r.game == "1.16.5" {
+		// Legacy Forge's post-processors use Java's temp directory directly.
+		args = append(args, "-Djava.io.tmpdir="+tmp, "-Xmx1536M", "-XX:ActiveProcessorCount=3")
+	}
+	cmd := exec.CommandContext(ctx, java, append(args, "-jar", "installer.jar", "--installServer")...)
 	isolateConsole(cmd)
 	cmd.Dir = tmp
 	cmd.WaitDelay = 5 * time.Second
-	if e = cmd.Run(); e != nil || !regular(filepath.Join(tmp, r.argPath())) {
+	if r.game == "1.16.5" {
+		if e = r.runLegacyInstaller(cmd, dir); e != nil {
+			return e
+		}
+	} else if e = cmd.Run(); e != nil || !regular(filepath.Join(tmp, r.argPath())) {
 		return fmt.Errorf("Could not set up %s %s. Check your internet connection and free space, then start again.", r.family, r.version)
+	}
+	if r.game == "1.16.5" {
+		if e = prepareLegacyJars(ctx, tmp, dir); e != nil {
+			return e
+		}
 	}
 	index, e := libraryIndex(tmp)
 	if e != nil {

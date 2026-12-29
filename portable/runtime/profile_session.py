@@ -33,6 +33,8 @@ def allowed():
 
 
 def major_for(version):
+    if version == "1.16.5":
+        return 8
     return 25 if version.startswith("26.") else 17 if version == "1.20.1" else 21
 
 

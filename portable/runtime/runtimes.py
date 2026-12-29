@@ -99,7 +99,9 @@ def _plan(meta):
         if not re.fullmatch(r"mods/[^/\\:]+[.]jar", path):
             raise ValueError("A required server mod uses an unsupported nested folder.")
         url = next((u[len("https://"+catalog.CDN):] for u in entry["downloads"]
-                    if u.endswith(".jar") and not u.endswith("/.jar") and catalog.CDN_FILE.fullmatch(u)), None)
+                    if u.endswith(".jar") and not u.endswith("/.jar")
+                    and (catalog.CDN_FILE.fullmatch(u) or
+                         (key == forge_server.LEGACY and forge_server.CRAZY_CDN.fullmatch(u)))), None)
         if not url or not url.isascii() or any(c in unquote(url.split("/")[-1]) for c in "/\\%\x00"):
             raise ValueError("A required server mod lacks a direct Modrinth CDN download.")
         size, digest = entry["fileSize"], entry["hashes"]["sha512"].lower()
@@ -150,6 +152,29 @@ def _component_ok(folder, name, digest, size):
         info = os.fstat(source.fileno())
         return (prism._regular(info) and info.st_size == size
                 and hashlib.file_digest(source, "sha512").hexdigest() == digest)
+
+
+def _crazy_mods(path, folder, files):
+    # Only top-level embedded JARs from the exact publisher archive enter the host.
+    policy = forge_server.REVIEWED[forge_server.CRAZY]
+    with path.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha512").hexdigest() != policy.digest:
+            raise ValueError("The Crazy Craft archive changed. Download it again.")
+        with zipfile.ZipFile(stream) as archive:
+            members = [entry for entry in archive.infolist()
+                       if re.fullmatch(r"overrides/mods/[^/\\:]+[.]jar", entry.filename)]
+            if len(members) != 54 or any(not 0 < entry.file_size <= MAX_JAR for entry in members):
+                raise ValueError("The embedded Crazy Craft server mods changed.")
+            if sum(files.values()) + sum(entry.file_size for entry in members) > MAX_TOTAL:
+                raise ValueError("The server exceeds the download limit of 1.5 GiB.")
+            for entry in members:
+                with archive.open(entry) as source:
+                    digest = hashlib.file_digest(source, "sha512").hexdigest()
+                if digest in files:
+                    raise ValueError("The pack contains a duplicate server mod.")
+                with archive.open(entry) as source, (folder / (digest + ".jar")).open("xb") as target:
+                    shutil.copyfileobj(source, target)
+                files[digest] = entry.file_size
 
 
 def _intact(target, encoded, manifest, launcher_size):
@@ -203,7 +228,7 @@ def _publish(root, folder, encoded, manifest, launcher_size):
 
 
 def _prepare(root, project, version, update, expected=None):
-    _, meta = catalog.verified_pack(project, version, match_client=True)
+    archive, meta = catalog.verified_pack(project, version, match_client=True)
     game, loader, mods = _plan(meta)
     key = forge_server.select(meta)
     label = key[1] if key else "Fabric " + loader
@@ -230,6 +255,9 @@ def _prepare(root, project, version, update, expected=None):
             update(message=f"Verifying required server mods · {i} of {len(mods)}")
             if _download(folder / "mods", digest, path, size, forge=bool(key)):
                 files[digest] = size
+        if key == forge_server.LEGACY:
+            update(message="Verifying embedded Crazy Craft server mods…")
+            _crazy_mods(archive, folder / "mods", files)
         # Some releases mark client-only JARs as required on both sides. Only
         # a verified client descriptor returns False. Bad downloads still fail.
         if mods and not files:

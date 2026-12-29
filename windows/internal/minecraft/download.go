@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha1"
 	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/x509"
 	"encoding/hex"
 	"errors"
@@ -30,6 +31,9 @@ func (a artifact) hash() hash.Hash {
 	if len(a.digest) == 40 {
 		return sha1.New()
 	} // Mojang's published object identifier
+	if len(a.digest) == 128 {
+		return sha512.New()
+	}
 	return sha256.New()
 }
 
@@ -69,12 +73,16 @@ func checkFile(file string, expected artifact) bool {
 }
 
 func prepareJar(ctx context.Context, dir string, expected artifact, client *http.Client) error {
-	destination := filepath.Join(dir, "server.jar")
+	return prepareArtifactFile(ctx, dir, "server.jar", "Mojang", expected, client)
+}
+
+func prepareArtifactFile(ctx context.Context, dir, name, provider string, expected artifact, client *http.Client) error {
+	destination := filepath.Join(dir, name)
 	if checkFile(destination, expected) {
 		return nil
 	}
 	if info, err := os.Lstat(destination); err == nil && !info.Mode().IsRegular() {
-		return errors.New("The cached server file needs attention. Keep server.jar as a regular file.")
+		return fmt.Errorf("The cached download needs attention. Keep %s as a regular file.", name)
 	}
 	request, err := http.NewRequestWithContext(ctx, "GET", expected.url, nil)
 	if err != nil {
@@ -82,11 +90,11 @@ func prepareJar(ctx context.Context, dir string, expected artifact, client *http
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return downloadFailure(err, "Couldn’t download the server from Mojang. Check your connection and try again.")
+		return downloadFailure(err, "Couldn’t download from "+provider+". Check your connection and try again.")
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK || response.ContentLength >= 0 && response.ContentLength != expected.size {
-		return errors.New("Mojang did not return the expected server download.")
+		return fmt.Errorf("%s did not return the expected download.", provider)
 	}
 	out, err := os.CreateTemp(dir, ".server-*.part")
 	if err != nil {
@@ -97,11 +105,11 @@ func prepareJar(ctx context.Context, dir string, expected artifact, client *http
 	n, err := io.Copy(io.MultiWriter(out, hash), io.LimitReader(response.Body, expected.size+1))
 	if err != nil || n < expected.size {
 		out.Close()
-		return errors.New("The Mojang download was interrupted. Check your connection and retry.")
+		return fmt.Errorf("The %s download was interrupted. Check your connection and retry.", provider)
 	}
 	if n != expected.size || hex.EncodeToString(hash.Sum(nil)) != expected.digest {
 		out.Close()
-		return errors.New("The server file did not match Mojang’s verified download.")
+		return fmt.Errorf("The file did not match the verified %s download.", provider)
 	}
 	syncErr := out.Sync()
 	closeErr := out.Close()

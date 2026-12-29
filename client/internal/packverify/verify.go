@@ -26,17 +26,18 @@ const gamePattern = `1\.20\.[56]|1\.21(?:\.[1-9][0-9]?)?|26\.[1-9][0-9]?(?:\.[1-
 const loaderPattern = `0\.[0-9]{1,3}\.[0-9]{1,3}`
 
 var (
-	Game        = regexp.MustCompile("^(?:" + gamePattern + ")$")
-	Loader      = regexp.MustCompile("^" + loaderPattern + "$")
-	id          = regexp.MustCompile("^[a-zA-Z0-9]{8}$")
-	codePattern = regexp.MustCompile(`(?:^|[^A-Za-z0-9_])GH1\.([A-Za-z0-9]{8})\.([A-Za-z0-9]{8})\.(1[.]20[.]1|` + gamePattern + `)\.(` + loaderPattern + `|[1-9][0-9]{0,2}[.][0-9]{1,3}[.][0-9]{1,3})\.([0-9a-f]{128})(?:$|[^a-zA-Z0-9_])`)
-	cdnPath     = regexp.MustCompile("^/data/[A-Za-z0-9]{8}/versions/(?:[A-Za-z0-9]{8}|[0-9]{1,10}(?:[.][0-9]{1,10}){1,6}(?:[+][0-9]{1,10}(?:[.][0-9]{1,10}){0,6})?)/[^/]+$")
-	safePart    = regexp.MustCompile("^[a-zA-Z0-9_+@() .\\[\\],!~&'’§-]{1,160}$")
-	hash1       = regexp.MustCompile("^[0-9a-fA-F]{40}$")
-	Hash512     = regexp.MustCompile("^[0-9a-fA-F]{128}$")
-	Unsupported = errors.New("This release contains unsupported files or settings. Review its exact release on Modrinth before deciding whether to import manually.")
-	Mismatch    = errors.New("The pack does not match the invite. Ask the host for a fresh code.")
-	unavailable = errors.New("Could not check the pack with Modrinth. Check your connection and try again.")
+	Game         = regexp.MustCompile("^(?:" + gamePattern + ")$")
+	Loader       = regexp.MustCompile("^" + loaderPattern + "$")
+	id           = regexp.MustCompile("^[a-zA-Z0-9]{8}$")
+	codePattern  = regexp.MustCompile(`(?:^|[^A-Za-z0-9_])GH1\.([A-Za-z0-9]{8})\.([A-Za-z0-9]{8})\.(1[.]16[.]5|1[.]20[.]1|` + gamePattern + `)\.(` + loaderPattern + `|[1-9][0-9]{0,2}[.][0-9]{1,3}[.][0-9]{1,3})\.([0-9a-f]{128})(?:$|[^a-zA-Z0-9_])`)
+	cdnPath      = regexp.MustCompile("^/data/[A-Za-z0-9]{8}/versions/(?:[A-Za-z0-9]{8}|[0-9]{1,10}(?:[.][0-9]{1,10}){1,6}(?:[+][0-9]{1,10}(?:[.][0-9]{1,10}){0,6})?)/[^/]+$")
+	safePart     = regexp.MustCompile("^[a-zA-Z0-9_+@() .\\[\\],!~&'’§-]{1,160}$")
+	hash1        = regexp.MustCompile("^[0-9a-fA-F]{40}$")
+	Hash512      = regexp.MustCompile("^[0-9a-fA-F]{128}$")
+	Unsupported  = errors.New("This release contains unsupported files or settings. Review its exact release on Modrinth before deciding whether to import manually.")
+	ManualImport = errors.New("Import the original Crazy Craft release into Prism Launcher. Use Java 8 and Forge 36.2.39, then enter the invite address in Multiplayer → Direct Connection.")
+	Mismatch     = errors.New("The pack does not match the invite. Ask the host for a fresh code.")
+	unavailable  = errors.New("Could not check the pack with Modrinth. Check your connection and try again.")
 )
 
 type Invitation struct{ Project, Release, Minecraft, LoaderVersion, Digest string }
@@ -219,6 +220,10 @@ func (c Invitation) verify(client *http.Client) (string, *Prepared, error) {
 	}
 	if path == "" {
 		return "", nil, Mismatch
+	}
+	// The original archive is required to preserve its embedded client mods and assets.
+	if policy.game == "1.16.5" {
+		return "", nil, ManualImport
 	}
 	raw, err := download(client, path, size)
 	if err != nil {

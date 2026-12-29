@@ -132,7 +132,7 @@ func (s *session) dispatch(command, code, approval string, reader io.Reader) res
 		title, data, err := c.Check(s.client)
 		if err != nil {
 			response := result{"error": err.Error()}
-			if err == packverify.Unsupported {
+			if err == packverify.Unsupported || err == packverify.ManualImport {
 				response["url"] = c.Page()
 			}
 			return response

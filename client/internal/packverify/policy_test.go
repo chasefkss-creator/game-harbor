@@ -32,6 +32,12 @@ func TestLoaderPins(t *testing.T) {
 			continue
 		}
 		_, got, e := c.Check(&http.Client{Timeout: 30 * time.Second})
+		if p.game == "1.16.5" {
+			if e != ManualImport {
+				t.Fatalf("Crazy Craft guests must import the exact archive, got %v", e)
+			}
+			continue
+		}
 		if e != nil {
 			t.Fatal(e)
 		}

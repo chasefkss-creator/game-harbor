@@ -33,6 +33,8 @@ def _matches_java(home, major, alias):
     if not release.is_file() or release.stat().st_size > 65536:
         return False
     versions = re.findall(r'^JAVA_VERSION=(.*)$', release.read_text(encoding="utf-8"), re.M)
+    if major == 8 and len(versions) == 1 and re.fullmatch(r'"1\.8\.0(?:_[0-9]+)?"', versions[0]):
+        return True
     return len(versions) == 1 and re.fullmatch(rf'"{major}(?:[.+-][^"]+)?"', versions[0]) is not None
 
 

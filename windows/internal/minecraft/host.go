@@ -327,7 +327,9 @@ func (h *Host) runServer(ctx context.Context, run *session, opts Launch) error {
 	}
 	settings := opts.World.Settings(opts.DataDirectory)
 	args := []string{"-Xms512M", fmt.Sprintf("-Xmx%dG", settings.RAM-1)}
-	if spec != nil {
+	if spec != nil && spec.game == "1.16.5" {
+		args = append(args, "-jar", spec.argPath(), "nogui")
+	} else if spec != nil {
 		args = append(args, "@"+spec.argPath(), "nogui")
 	} else {
 		args = append(args, "-jar", jar, "nogui")

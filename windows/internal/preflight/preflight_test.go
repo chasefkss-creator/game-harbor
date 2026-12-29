@@ -25,7 +25,7 @@ func TestJavaMajor(t *testing.T) {
 		"java.version = 25\r\n":                           25,
 		"Property settings:\n    java.version = 21.0.3\n": 21,
 		"    java.version = 27-ea\r\n":                    27,
-		"    java.version = 1.8.0_442\n":                  1,
+		"    java.version = 1.8.0_442\n":                  8,
 		"garbage":                                         0,
 	} {
 		if got := javaMajor([]byte(output)); got != major {

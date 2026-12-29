@@ -5,6 +5,7 @@ import (
 	"gameharbor/windows/internal/minecraft"
 	"net"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -53,7 +54,7 @@ func TestSavedClientLive(t *testing.T) {
 		}
 	}
 	t.Log(light, crazy)
-	if light.ID == "" || light.Reason != "" || !strings.Contains(crazy.Reason, "1.16.5") || !strings.Contains(crazy.Reason, "forge 36.2.39") || !strings.Contains(crazy.Reason, "64 MiB") {
+	if light.ID == "" || light.Reason != "" || crazy.ID == "" || crazy.Game != "1.16.5" || crazy.Loader != "forge 36.2.39" || crazy.Reason != "" {
 		t.Fatal("incorrect saved pack options")
 	}
 	v, e := recoverPack(ctx, light.ID, light.Project, light.Version)
@@ -115,6 +116,105 @@ func TestSavedClientLive(t *testing.T) {
 		time.Sleep(time.Second)
 	}
 	t.Fatal(h.Status())
+}
+
+func TestSavedCrazyCraftHostLive(t *testing.T) {
+	downloads, addr, player := os.Getenv("GH_PACK18_DOWNLOADS"), os.Getenv("GH_TEST_ADDRESS"), os.Getenv("GH_TEST_PLAYER")
+	if downloads == "" || addr == "" || player == "" {
+		t.Skip("set GH_PACK18_DOWNLOADS, GH_TEST_ADDRESS and GH_TEST_PLAYER for a disposable LAN host")
+	}
+	old := modDownloads
+	modDownloads = func() (string, error) { return downloads, nil }
+	t.Cleanup(func() { modDownloads = old })
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	list, err := savedModpacks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var selected savedPack
+	for _, row := range list.(map[string]any)["files"].([]savedPack) {
+		if row.Project == "XwZZEnUI" && row.Version == "3GU7BA0G" && row.Reason == "" {
+			selected = row
+			break
+		}
+	}
+	if selected.ID == "" {
+		t.Fatal("the saved Crazy Craft release is missing or ineligible")
+	}
+	result, err := recoverPack(ctx, selected.ID, selected.Project, selected.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := result.(minecraft.Pack)
+	if p.Game != "1.16.5" || p.Family() != "forge" || p.Loader != "36.2.39" || len(p.Mods) != 132 {
+		t.Fatalf("unexpected host plan for %s, %s %s, %d mods", p.Game, p.Family(), p.Loader, len(p.Mods))
+	}
+	root := t.TempDir()
+	if err := minecraft.SaveDownloadedPack(root, p); err != nil {
+		t.Fatal(err)
+	}
+	packs, err := minecraft.DownloadedPacks(root)
+	if err != nil || len(packs) != 1 || !reflect.DeepEqual(packs[0], p) {
+		t.Fatal("could not reload the verified Crazy Craft plan", err)
+	}
+	world, err := minecraft.Create(root, "Crazy Craft QA", packs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp4", net.JoinHostPort(addr, "0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	listener.Close()
+	host := minecraft.New()
+	if err := host.Start(minecraft.Launch{
+		World: world, DataDirectory: root, Address: addr, Name: "Crazy Craft QA",
+		Players: []string{player}, Port: port,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stop := func() {
+		t.Helper()
+		if err := host.Stop(); err != nil {
+			t.Error(err)
+		}
+		stopCtx, done := context.WithTimeout(context.Background(), 90*time.Second)
+		defer done()
+		if err := host.Wait(stopCtx); err != nil {
+			t.Error(err)
+		}
+	}
+	defer stop()
+	last := ""
+	for deadline := time.Now().Add(12 * time.Minute); time.Now().Before(deadline); time.Sleep(time.Second) {
+		s := host.Status()
+		if s.Message != last {
+			t.Logf("%s: %s", s.State, s.Message)
+			last = s.Message
+		}
+		switch s.State {
+		case "running":
+			conn, err := net.DialTimeout("tcp4", s.Address, 3*time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			conn.Close()
+			stop()
+			if s = host.Status(); s.State != "stopped" {
+				t.Fatal(s)
+			}
+			if _, err := os.Stat(filepath.Join(world.Directory(root), "world", "level.dat")); err != nil {
+				t.Fatal("the stopped world did not save", err)
+			}
+			t.Log("Minecraft 1.16.5 with Forge 36.2.39 accepted TCP on the home network and saved the world on stop.")
+			return
+		case "stopped", "failed", "needs-attention":
+			t.Fatal(s)
+		}
+	}
+	t.Fatal(host.Status())
 }
 
 func TestMoreFabricPacksLive(t *testing.T) {

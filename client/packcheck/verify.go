@@ -8,6 +8,8 @@ import (
 	"gameharbor.local/pack-helper/internal/packverify"
 )
 
+var ManualImport = packverify.ManualImport
+
 // Entry is a verified manifest record. Its download must still be checked against
 // Size and Hashes by the installer before use.
 type Entry = packverify.Entry

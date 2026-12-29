@@ -192,14 +192,23 @@ function describePack() {
   const pack = selectedWorld()?.Pack || library.packs[el("pack").selectedIndex];
   if (!pack) return;
   el("pack").dataset.current = el("pack").selectedIndex;
-  if (pack.Game) el("version").value = pack.Game;
+  const version = el("version");
+  const packRelease = (library.packVersions || []).find(v => v.Version === pack.Game);
+  const packOption = version.querySelector("option[data-pack-version]");
+  if (packOption && packOption.value !== packRelease?.Version) packOption.remove();
+  if (packRelease && version.querySelector("option[data-pack-version]") === null) {
+    const option = new Option(packRelease.Version, packRelease.Version);
+    option.dataset.packVersion = "true";
+    version.add(option);
+  }
+  if (pack.Game) version.value = pack.Game;
   el("savedPackTitle").textContent=pack.Name;
   el("versionField").hidden=!!pack.Game;
   el("chosenVersion").hidden=!pack.Game;
   el("chosenVersion").textContent=pack.Game?(selectedWorld()?"Minecraft "+pack.Game+" · Saved with this world":"Minecraft "+pack.Game+" selected automatically"):"";
   el("packResult").hidden=true;
   el("version").disabled = !!pack.Game||!!selectedWorld();
-  const release = library.versions.find(v => v.Version === el("version").value);
+  const release = packRelease || library.versions.find(v => v.Version === version.value);
   const detail = pack.ClientRelease ? "This server runs vanilla Minecraft. Friends can join without mods. For the optional player pack, import the .mrpack into a new Prism profile." : pack.Loader ? packLoader(pack) + " " + pack.Loader + " · " + (pack.Mods || []).length + " listed mods. Client-only files stay off the server." :
     pack.Name === "Vanilla" ? "Use the same Minecraft version on each PC." : "Client pack only. The server runs matching vanilla Minecraft.";
   el("requirements").textContent = detail + " Game Harbor sets up Java " + release.Java +

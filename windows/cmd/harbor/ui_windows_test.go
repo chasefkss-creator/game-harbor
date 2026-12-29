@@ -91,7 +91,7 @@ func TestSocialUI(t *testing.T) {
  const dreamButtons=[...dream().querySelectorAll("button")].filter(b=>!b.hidden).map(b=>b.textContent);
  if(!dreamButtons.includes("Save for launcher only")||dreamButtons.includes("Use this pack")||!dream().textContent.includes("1.20.1")||!dream().textContent.toLowerCase().includes("forge"))throw Error("Dreamcraft download or compatibility");
  if(!el("modsPanel").textContent.includes("Browse CurseForge"))throw Error("Missing CurseForge option");
- for(const [Project,Version,title,game,loader,java] of [["DrK7FwQ7","rQYtNAVI","Magic and rituals","1.20.1","Forge 47.2.17","17"],["lO7bEBIc","Mp1gCapq","Iron's Magic","1.21.1","NeoForge 21.1.90","21"]]){
+ for(const [Project,Version,title,game,loader,java] of [["DrK7FwQ7","rQYtNAVI","Magic and rituals","1.20.1","Forge 47.2.17","17"],["lO7bEBIc","Mp1gCapq","Iron's Magic","1.21.1","NeoForge 21.1.90","21"],["XwZZEnUI","3GU7BA0G","Crazy Craft 5.0","1.16.5","Forge 36.2.39","8"]]){
    await packRequest("download",{Project,Version});
    el("closeMods").click();
    await refreshPackDownloads();

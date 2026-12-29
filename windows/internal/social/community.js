@@ -270,6 +270,9 @@ function startCommunity(rpc, phone=null, getPrism=null){
         action.append(button('Check again',()=>run('poll')));
        }else action.append(button('Install & join',()=>run('installPack',{ID:i.ID}),true));
        action.append(button('Cancel',cancel));
+      }else if(job.State==='manual'){
+       c.append(node('p',job.Note));
+       bar.append(copy('Copy exact Modrinth release link',job.ManualURL));
       }else{
        c.append(node('p',job.State==='review'?'Could not verify this pack’s loader. Ask the host for a new invite.':job.Note));
        if(job.State==='failed')bar.append(button('Try again',check));
@@ -277,7 +280,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
      }
      const details=pinned&&local?node('details'):c;
      if(details!==c){
-      const previous=job?.State==='review'&&job.Previous;
+      const previous=job?.State==='manual'||job?.State==='review'&&job.Previous;
       details.append(node('summary',loader?'Use a profile from this release or copy address':'Copy address'));
       if(previous)details.open=true;
       c.append(details)

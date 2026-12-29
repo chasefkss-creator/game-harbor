@@ -41,6 +41,9 @@ var idPattern = regexp.MustCompile("^[a-f0-9]{16}$")
 const oldID = "preview"
 
 func FindRelease(version string) (Release, bool) {
+	if version == "1.16.5" {
+		return Release{Version: version, Java: 8}, true
+	}
 	for _, r := range Releases {
 		if r.Version == version {
 			return r, true

@@ -3,6 +3,7 @@ import hashlib
 import io
 from typing import NamedTuple
 import os
+import re
 import subprocess
 import tarfile
 import zipfile
@@ -25,6 +26,17 @@ PINS = {
         "3e481801591ba03a23b5c84aaa51d913ae0f3b81f4b33e1d891caccfcbab0966"),
 }
 MAX = 16 * 1024**2
+LEGACY = ("1.16.5", "Forge 36.2.39")
+PINS[LEGACY] = ("maven.minecraftforge.net", "", "net/minecraftforge/forge/1.16.5-36.2.39",
+                "bc23bd0e0c6f17a7dfdddbea65f008c8126ad8f9bb84b9a47069a2ba8d02fccd")
+LEGACY_JARS = {
+    "forge-1.16.5-36.2.39.jar": "65b8005bb286ea126edf6d97bf6bd54a5750428be7a605089265b8c6b3e766c5",
+    "minecraft_server.1.16.5.jar": "58f329c7d2696526f948470aa6fd0b45545039b64cb75015e64c12194b373da6",
+}
+LOG4J = {
+    "log4j-api": "601f1c52f6a0faf547917a70f488f7207cd18f201f3592b267bea42da7424a54",
+    "log4j-core": "743a2167087f215799e6db0473c2360a1cd9660392215f440ea7d599676970c8",
+}
 
 
 class Release(NamedTuple):
@@ -37,7 +49,13 @@ class Release(NamedTuple):
 # Keep identical to windows/internal/minecraft/loaders.go and client packverify.
 # Magic includes a Fabric-only Friends & Foes and a dependent CTOV addon.
 MAGIC = ("DrK7FwQ7", "rQYtNAVI")
+CRAZY = ("XwZZEnUI", "3GU7BA0G")
+CRAZY_CDN = re.compile(r"https://cdn[.]modrinth[.]com/data/[A-Za-z0-9]{8}/versions/"
+                       r"[a-zA-Z0-9._+-]{1,100}/[a-zA-Z0-9._+%()-]+[.]jar")
 REVIEWED = {
+    CRAZY: Release("Crazy Craft 5.0 (Chaos Edition)", LEGACY,
+        "584867784e6f011d58b6857996e6e434a5aa06a586f2283fe5e82626c354dcc8df"
+        "64b7149917f03819aab59a833c13303240e57c0bdb2cc90df219ad5c4a35d1", frozenset()),
     MAGIC: Release("Magic and rituals", ("1.20.1", "Forge 47.2.17"),
         "ea44acff66e5d113c014ab02f0dcdb9154faf6e788ab3ee32b713b83eec5d6b8"
         "d007dd839d170c6880bce8c84bf4fd7291e986bcaf2359ea3ab579bac86fc1e8",
@@ -124,19 +142,38 @@ def argfile(key):
     return "libraries/" + PINS[key][2] + "/unix_args.txt"
 
 
+def _legacy_logging(directory):
+    # Forge 36 resolves these through its launcher manifest's fixed classpath.
+    for name, digest in LOG4J.items():
+        path = f"/maven2/org/apache/logging/log4j/{name}/2.25.6/{name}-2.25.6.jar"
+        raw = _pinned_download(directory, "repo.maven.apache.org", path, 4*1024**2, digest, 30)
+        target = directory / f"libraries/org/apache/logging/log4j/{name}/2.15.0/{name}-2.15.0.jar"
+        target.unlink()
+        target.write_bytes(raw)
+
+
 def install(directory, key, runtime=None):
     """Run only the pinned installer, before mods or world files are exposed."""
     with prism._directory(directory) as folder:
         raw = prism._read(folder, "server.jar", MAX)[0]
     if hashlib.sha256(raw).hexdigest() != PINS[key][-1]:
         raise ValueError("The staged server installer changed.")
-    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
-        expected = archive.read("data/unix_args.txt")
+    if key != LEGACY:
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            expected = archive.read("data/unix_args.txt")
     args = java_args(directory, key, setup=True, runtime=runtime) + ["-Duser.timezone=UTC", "-Xmx1536M", "-jar", "server.jar", "--installServer"]
     try:
         with (directory / "installer.log").open("xb") as log:
             subprocess.run(args, cwd=directory, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                            check=True, timeout=600)
+        if key == LEGACY:
+            for name, digest in LEGACY_JARS.items():
+                with prism._directory(directory) as folder:
+                    data = prism._read(folder, name, 64*1024**2)[0]
+                if hashlib.sha256(data).hexdigest() != digest:
+                    raise ValueError("The legacy Forge launcher or Minecraft server failed verification.")
+            _legacy_logging(directory)
+            return
         path = directory / argfile(key)
         with prism._directory(path.parent) as folder:
             if prism._read(folder, path.name, 128*1024)[0] != expected:
@@ -148,4 +185,5 @@ def install(directory, key, runtime=None):
 def command(directory, key, limits, runtime=None):
     if key not in PINS:
         raise ValueError("Unsupported Forge server loader.")
-    return java_args(directory, key, runtime=runtime) + ["-Xms512M", limits, "@" + argfile(key)]
+    launch = ["-jar", "forge-1.16.5-36.2.39.jar"] if key == LEGACY else ["@" + argfile(key)]
+    return java_args(directory, key, runtime=runtime) + ["-Xms512M", limits] + launch

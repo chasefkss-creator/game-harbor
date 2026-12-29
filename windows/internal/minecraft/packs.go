@@ -62,7 +62,9 @@ func (p Pack) validate() error {
 	if !validTitle(p.Name) {
 		return errors.New("Invalid pack name.")
 	}
-	if p.LoaderFamily != "" && p.loaderRelease() == nil || p.Family() == "fabric" && !SupportsLoader(p.Game, "fabric") {
+	crazy := p.Game == "1.16.5"
+	if p.LoaderFamily != "" && p.loaderRelease() == nil || p.Family() == "fabric" && !SupportsLoader(p.Game, "fabric") ||
+		crazy && (p.loaderRelease() == nil || p.SyncCode != crazyCode) {
 		return errors.New("Unsupported Minecraft loader and game version.")
 	}
 	if len(p.Mods) == 0 && p.Loader == "" {
@@ -75,7 +77,8 @@ func (p Pack) validate() error {
 	seen := map[string]bool{}
 	for _, m := range p.Mods {
 		total += m.Size
-		if (!validURL(m.URL) && (p.loaderRelease() != nil || m.URL != "harbor-local:"+m.SHA512)) || !shaPattern.MatchString(m.SHA512) || seen[m.SHA512] || m.Size <= 0 || m.Size > 256<<20 || total > 1536<<20 {
+		allowCrazy := crazy && (crazyCDN.MatchString(m.URL) || embeddedMod(strings.TrimPrefix(m.URL, embedded)) && strings.HasPrefix(m.URL, embedded))
+		if (!validURL(m.URL) && !allowCrazy && (p.loaderRelease() != nil || m.URL != "harbor-local:"+m.SHA512)) || !shaPattern.MatchString(m.SHA512) || seen[m.SHA512] || m.Size <= 0 || m.Size > 256<<20 || total > 1536<<20 {
 			return errors.New("A server mod is missing a supported Modrinth link or checksum, is duplicated, or exceeds the download limit.")
 		}
 		seen[m.SHA512] = true
@@ -127,6 +130,10 @@ func ignorableExtra(name string) bool {
 }
 
 func checkPackArchive(z *zip.Reader) (*zip.File, bool, error) {
+	return checkServerArchive(z, false)
+}
+
+func checkServerArchive(z *zip.Reader, exactCrazy bool) (*zip.File, bool, error) {
 	var manifest *zip.File
 	var defaults bool
 	if len(z.File) > 8192 {
@@ -145,7 +152,7 @@ func checkPackArchive(z *zip.Reader) (*zip.File, bool, error) {
 		}
 		if name == "modrinth.index.json" {
 			manifest = f
-		} else if ignorableExtra(name) {
+		} else if exactCrazy || ignorableExtra(name) {
 			defaults = true
 		} else {
 			return nil, false, fmt.Errorf("This pack includes %q, which Game Harbor can’t install on a server. Choose its dedicated server version.", name)
@@ -159,7 +166,7 @@ func checkPackArchive(z *zip.Reader) (*zip.File, bool, error) {
 
 func Import(file string) (Pack, error) {
 	info, err := os.Stat(file)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 64<<20 {
+	if err != nil || !info.Mode().IsRegular() || info.Size() > crazySize {
 		return Pack{}, errors.New("Choose a .mrpack file up to 64 MB.")
 	}
 	f, err := os.Open(file)
@@ -167,11 +174,18 @@ func Import(file string) (Pack, error) {
 		return Pack{}, err
 	}
 	defer f.Close()
+	exactCrazy := false
+	if info.Size() > HostingPackLimit {
+		exactCrazy = info.Size() == crazySize && verifyArchiveDigest(f, info.Size(), crazyDigest)
+		if !exactCrazy {
+			return Pack{}, errors.New("Only the verified Crazy Craft release can exceed the 64 MiB hosting limit.")
+		}
+	}
 	z, err := zip.NewReader(f, info.Size())
 	if err != nil {
 		return Pack{}, errors.New("Could not open this Modrinth pack.")
 	}
-	manifest, defaults, err := checkPackArchive(z)
+	manifest, defaults, err := checkServerArchive(z, exactCrazy)
 	if err != nil {
 		return Pack{}, err
 	}
@@ -209,7 +223,7 @@ func Import(file string) (Pack, error) {
 			}
 		}
 		r := p.loaderRelease()
-		if r == nil || !r.verifyArchive(f, info.Size()) {
+		if r == nil || (!exactCrazy || r.archive != crazyDigest) && !r.verifyArchive(f, info.Size()) {
 			return Pack{}, errors.New("Game Harbor can’t host this release. Choose a pack marked for server setup.")
 		}
 		p.Name = r.title
@@ -256,7 +270,7 @@ func Import(file string) (Pack, error) {
 		}
 		m := Mod{SHA512: strings.ToLower(f.Hashes["sha512"]), Size: f.FileSize}
 		for _, link := range f.Downloads {
-			if validURL(link) {
+			if validURL(link) || exactCrazy && crazyCDN.MatchString(link) {
 				m.URL = link
 				break
 			}
@@ -266,6 +280,11 @@ func Import(file string) (Pack, error) {
 		}
 		if !spec.omit(m.URL) {
 			p.Mods = append(p.Mods, m)
+		}
+	}
+	if exactCrazy {
+		if err := appendCrazyMods(&p, z); err != nil {
+			return Pack{}, err
 		}
 	}
 	if clientMods && len(p.Mods) == 0 && loaderID.MatchString(p.Loader) {
@@ -531,6 +550,15 @@ func preparePack(ctx context.Context, dir string, p Pack) error {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
 	spec := p.loaderRelease()
+	var crazyArchive *zip.ReadCloser
+	if p.Game == "1.16.5" {
+		var err error
+		crazyArchive, err = prepareCrazyArchive(ctx, dir, p)
+		if err != nil {
+			return err
+		}
+		defer crazyArchive.Close()
+	}
 	if spec == nil {
 		link := "https://meta.fabricmc.net/v2/versions/loader/" + p.Game + "/" + p.Loader + "/2.0.1/server/jar"
 		if err := ensureArtifact(ctx, dir, "fabric.jar", link, 1<<20, func(b []byte) bool { return verifyFabric(b, p) }); err != nil {
@@ -563,6 +591,12 @@ func preparePack(ctx context.Context, dir string, p Pack) error {
 			return err
 		}
 		if spec != nil {
+			if crazyArchive != nil && strings.HasPrefix(m.URL, embedded) {
+				if err := stageEmbeddedMod(mods, m, crazyArchive.File); err != nil {
+					return err
+				}
+				continue
+			}
 			if err := stageLoaderMod(ctx, mods, m); err != nil {
 				return fmt.Errorf("Could not prepare %s. %w", path.Base(m.URL), err)
 			}

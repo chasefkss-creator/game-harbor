@@ -237,6 +237,8 @@ func (a *app) handle(r request) (any, error) {
 			a.packIndex(profiles[n].Pack)
 		}
 		result := map[string]any{"profiles": profiles, "defaults": minecraft.Defaults(), "generated": generated, "worlds": worlds, "network": conf.Network, "packs": a.packs, "versions": minecraft.Releases}
+		legacyRelease, _ := minecraft.FindRelease("1.16.5")
+		result["packVersions"] = []minecraft.Release{legacyRelease}
 		if warning != nil {
 			result["warning"] = warning.Error()
 		}

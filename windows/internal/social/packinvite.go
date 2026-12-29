@@ -37,6 +37,7 @@ func PackSession(session, version, code string) string {
 type PackProgress struct {
 	receipt                                                                 string // Local archive fingerprint. Never accepted from the caller.
 	Previous                                                                string
+	ManualURL                                                               string
 	NeedPrism                                                               bool
 	ID, State, Title, Version, Loader, LoaderVersion, Fabric, Note, Profile string
 	Done, Total                                                             int
@@ -138,6 +139,10 @@ func (p *localPack) review(ctx context.Context, pin []string) {
 	if e != nil {
 		p.status.State = "failed"
 		p.status.Note = e.Error()
+		if errors.Is(e, packcheck.ManualImport) {
+			p.status.State = "manual"
+			p.status.ManualURL = "https://modrinth.com/modpack/" + pin[1] + "/version/" + pin[2]
+		}
 		return
 	}
 	p.info = info

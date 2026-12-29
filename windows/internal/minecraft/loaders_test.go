@@ -36,15 +36,47 @@ func TestLoaderLimits(t *testing.T) {
 		t.Fatal("accepted partial install")
 	}
 }
+
+func TestCrazyCraftImport(t *testing.T) {
+	if Vanilla("1.16.5").validate() == nil || SupportsLoader("1.16.5", "fabric") {
+		t.Fatal("legacy Minecraft must use the pinned Forge release")
+	}
+	if PackLimit("XwZZEnUI", "3GU7BA0G") != crazySize || PackLimit("XwZZEnUI", "another1") != HostingPackLimit {
+		t.Fatal("the larger hosting limit must be release-specific")
+	}
+	file := os.Getenv("GH_CRAZY_CRAFT_ARCHIVE")
+	if file == "" {
+		t.Skip("set GH_CRAZY_CRAFT_ARCHIVE to the original Modrinth file")
+	}
+	p, err := Import(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Name != "Crazy Craft 5.0 (Chaos Edition)" || p.SyncCode != crazyCode || len(p.Mods) != 132 {
+		t.Fatalf("wrong Crazy Craft plan: %q, %d mods", p.Name, len(p.Mods))
+	}
+	embeddedCount := 0
+	for _, mod := range p.Mods {
+		if strings.HasPrefix(mod.URL, embedded) {
+			embeddedCount++
+		}
+	}
+	if embeddedCount != 54 {
+		t.Fatalf("got %d embedded mods", embeddedCount)
+	}
+}
 func TestWindowsLoaderSetup(t *testing.T) {
 	if runtime.GOOS != "windows" || os.Getenv("GH_LOADER_LIVE") == "" {
 		t.Skip("opt-in official installer test, no game or mods run")
 	}
-	for i, r := range loaders {
-		t.Run(r.family, func(t *testing.T) {
+	for _, r := range loaders {
+		t.Run(r.family+"-"+r.version, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 			defer cancel()
 			files, e := filepath.Glob(filepath.Join(os.Getenv("GH_LOADER_LIVE"), "Game-Harbor-"+r.project+"-*", r.project+"-"+r.release+".mrpack"))
+			if e == nil && len(files) == 0 && r.game == "1.16.5" {
+				t.Skip("optional Crazy Craft archive is unavailable")
+			}
 			if e != nil || len(files) == 0 {
 				t.Fatal("missing QA fixture", e)
 			}
@@ -52,7 +84,8 @@ func TestWindowsLoaderSetup(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			if p.Family() != r.family || p.Loader != r.version || p.Name != r.title || p.ClientCode() == "" || len(p.Mods) != []int{65, 10}[i] {
+			want := map[string]int{"3GU7BA0G": 132, "rQYtNAVI": 65, "Mp1gCapq": 10}
+			if p.Family() != r.family || p.Loader != r.version || p.Name != r.title || p.ClientCode() == "" || len(p.Mods) != want[r.release] {
 				t.Fatal("incorrect server pack", p.Name, p.Game, p.Loader, len(p.Mods))
 			}
 			home := t.TempDir()
@@ -78,6 +111,9 @@ func TestWindowsLoaderSetup(t *testing.T) {
 				t.Fatal("JRE reuse", e)
 			}
 			if e = r.install(ctx, dir, java); e != nil {
+				if log, err := os.ReadFile(filepath.Join(dir, "forge-installer.log")); err == nil {
+					t.Logf("Installer output: %s", log[max(0, len(log)-4096):])
+				}
 				t.Fatal(e)
 			}
 			if e = preparePack(ctx, dir, p); e != nil {

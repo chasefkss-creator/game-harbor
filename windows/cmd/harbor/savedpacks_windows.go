@@ -80,8 +80,8 @@ func (item *savedPack) inspect(f *os.File, size int64) {
 				break
 			}
 		}
-		if size > maxModpack {
-			item.Reason = strings.TrimSpace(item.Reason + fmt.Sprintf(" This file is %.1f MiB. The hosting limit is 64 MiB.", float64(size)/(1<<20)))
+		if limit := minecraft.PackLimit(item.Project, item.Version); size > limit {
+			item.Reason = strings.TrimSpace(item.Reason + fmt.Sprintf(" This file is %.1f MiB. The hosting limit is %d MiB.", float64(size)/(1<<20), limit>>20))
 		}
 		return
 	}
@@ -175,7 +175,7 @@ func recoverPack(ctx context.Context, id, project, version string) (any, error) 
 		return nil, errors.New("Select a saved Game Harbor download.")
 	}
 	defer folder.Close()
-	f, size, err := openPrism(folder, project+"-"+version+".mrpack", maxModpack)
+	f, size, err := openPrism(folder, project+"-"+version+".mrpack", minecraft.PackLimit(project, version))
 	if err != nil {
 		return nil, errors.New("Could not open this file. Check its size and location in Downloads.")
 	}

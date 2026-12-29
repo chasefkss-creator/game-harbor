@@ -28,8 +28,8 @@ import (
 )
 
 const (
-	maxModpack       = 64 << 20  // Same limit as minecraft.Import.
-	maxManualModpack = 256 << 20 // Save only. Never extract or launch downloaded archives.
+	maxModpack       = minecraft.HostingPackLimit // Default hosting limit.
+	maxManualModpack = 256 << 20                  // Save only. Never extract or launch downloaded archives.
 	maxPrismJar      = 256 << 20
 	maxPrismMods     = 1000
 	workshopItems    = 100
@@ -396,7 +396,7 @@ func (r modrinthRelease) download(project, game string) (packDownload, error) {
 	if len(games) == 0 {
 		return packDownload{}, fmt.Errorf("Game Harbor cannot host this release (%s, Minecraft %s). Choose another release to check for hosting.", modText(strings.Join(r.Loaders, ", "), 42), modText(strings.Join(r.GameVersions, ", "), 70))
 	}
-	file, err := r.archive(project, maxModpack)
+	file, err := r.archive(project, minecraft.PackLimit(project, r.ID))
 	file.VanillaClient = r.vanillaClient()
 	file.Games = games
 	file.Loaders = r.Loaders
@@ -454,7 +454,7 @@ func modpackVersions(ctx context.Context, project, game string) (any, error) {
 		}
 		canHost := len(games) > 0
 		// Keep the newest hostable release visible even after 50 manual-only releases.
-		if canHost && (!row.clientOnly() || row.vanillaClient()) && file.Size <= maxModpack {
+		if canHost && (!row.clientOnly() || row.vanillaClient()) && file.Size <= minecraft.PackLimit(project, row.ID) {
 			haveHostable = true
 		} else if len(result) == 50 {
 			continue
@@ -466,7 +466,7 @@ func modpackVersions(ctx context.Context, project, game string) (any, error) {
 			"number": modText(row.Number, 80), "type": modText(row.Type, 20), "size": file.Size,
 			"games": modText(strings.Join(row.GameVersions, ", "), 100), "loaders": modText(strings.Join(row.Loaders, ", "), 80),
 			"game": chosen, "vanillaClient": row.vanillaClient(), "clientOnly": row.clientOnly(), "fabric": slices.Contains(row.Loaders, "fabric"),
-			"supported": canHost, "oversize": file.Size > maxModpack})
+			"supported": canHost, "oversize": file.Size > minecraft.PackLimit(project, row.ID)})
 		if len(result) == 50 && haveHostable {
 			break
 		}
