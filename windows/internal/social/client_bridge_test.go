@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -424,6 +425,39 @@ func TestUDPHostGameDown(t *testing.T) {
 	eventually(t, "offline", b.shows(linkOffline))
 }
 
+// Stop a live game mid-burst. Exercise the read pump and send path together.
+func TestUDPHostGameStopsMidBurst(t *testing.T) {
+	for _, game := range []string{"Palworld", "Project Zomboid"} {
+		t.Run(game, func(t *testing.T) {
+			srv, e := net.ListenPacket("udp4", "127.0.0.1:0")
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer srv.Close()
+			f := newFake(t, func(c net.Conn, p packet) {
+				frame(c, streamReply{OK: true})
+				for {
+					if _, e := c.Write([]byte{0, 0, 1, 'x'}); e != nil {
+						return
+					}
+					time.Sleep(5 * time.Millisecond)
+				}
+			})
+			b := begin(t, f.login("t"), game, srv.LocalAddr().String(), quickPace)
+			srv.SetReadDeadline(time.Now().Add(3 * time.Second))
+			var buf [16]byte
+			n, _, e := srv.ReadFrom(buf[:])
+			if e != nil || n != 1 || buf[0] != 'x' {
+				t.Fatal("no game traffic", n, e)
+			}
+			if e = srv.Close(); e != nil {
+				t.Fatal(e)
+			}
+			eventually(t, "offline after game stopped", b.shows(linkOffline))
+		})
+	}
+}
+
 // A burst can meet the closed port on the write, where pump never sees it.
 func TestUDPHostNoticesFailedWrite(t *testing.T) {
 	gone, e := net.ListenPacket("udp4", "127.0.0.1:0")
@@ -437,6 +471,14 @@ func TestUDPHostNoticesFailedWrite(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer b.ports[0].sock.Close()
+	// Winsock reports ICMP port unreachability on receive. The real closed
+	// game is covered by TestUDPHostGameDown. Force a write failure here
+	// without depending on the OS delivering that ICMP on send instead.
+	if runtime.GOOS == "windows" {
+		if err := b.ports[0].sock.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
 	friend, remote := net.Pipe()
 	defer remote.Close()
 	go func() {

@@ -59,6 +59,11 @@ func (b *bridge) openPorts(game, dest string) error {
 			}
 			addr.Port += idx
 			sock, e = net.DialUDP("udp4", nil, addr)
+			if e == nil {
+				if e = reportGamePortClosed(sock); e != nil {
+					sock.Close()
+				}
+			}
 		}
 		if e != nil {
 			return e
