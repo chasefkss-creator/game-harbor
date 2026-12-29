@@ -136,8 +136,8 @@ async function refreshPackDownloads() {
     const group=document.createElement("optgroup");
     group.label="Saved files in Downloads · check before use";
     for(const file of files){
-      if(library.packs.some(p=>p.SyncCode?.startsWith("GH1."+file.Project+"."+file.Version+".")))continue;
-      const label=[file.Name,file.Game && "Minecraft "+file.Game,file.Loader,file.Reason?"File only":"Check and use"].filter(Boolean).join(" · ");
+      if(library.packs.some(p=>p.ClientRelease===file.Project+"."+file.Version || p.SyncCode?.startsWith("GH1."+file.Project+"."+file.Version+".")))continue;
+      const label=[file.Name,file.Game && "Minecraft "+file.Game,file.Loader,file.Reason?"Launcher only":"Check compatibility"].filter(Boolean).join(" · ");
       const option=new Option(label,"download:"+file.ID);
       option.downloadInfo=file;
       group.append(option);
@@ -176,11 +176,12 @@ function describePack() {
   const picker=el("pack"), file=picker.selectedOptions[0]?.downloadInfo;
   const hint=el("downloadHint");
   el("verifyDownload").hidden=!file || !!file.Reason;
+  el("verifyDownload").textContent="Check server options";
   updateButtons();
   if(file){
     picker.dataset.current=picker.selectedIndex;
     hint.hidden=false;
-    hint.textContent=file.Reason || "This saved file needs an online check against Modrinth before it can be used on a server.";
+    hint.textContent=file.Reason || "Check the published release. Player packs that support multiplayer use a matching vanilla server.";
     for(const id of ["versionField","packResult","chosenVersion"])el(id).hidden=true;
     el("version").disabled=true;
     el("requirements").textContent="";
@@ -199,7 +200,7 @@ function describePack() {
   el("packResult").hidden=true;
   el("version").disabled = !!pack.Game||!!selectedWorld();
   const release = library.versions.find(v => v.Version === el("version").value);
-  const detail = pack.Loader ? packLoader(pack) + " " + pack.Loader + " · " + (pack.Mods || []).length + " listed mods. Client-only files stay off the server." :
+  const detail = pack.ClientRelease ? "This server runs vanilla Minecraft. Friends can join without mods. For the optional player pack, import the .mrpack into a new Prism profile." : pack.Loader ? packLoader(pack) + " " + pack.Loader + " · " + (pack.Mods || []).length + " listed mods. Client-only files stay off the server." :
     pack.Name === "Vanilla" ? "Use the same Minecraft version on each PC." : "Client pack only. The server runs matching vanilla Minecraft.";
   el("requirements").textContent = detail + " Game Harbor sets up Java " + release.Java +
     (["forge","neoforge"].includes(pack.LoaderFamily) ? " and the loader" : "") +

@@ -73,7 +73,7 @@ function finishPack({index,pack}) {
     describePack();
     if(el("modCentre").open)el("modCentre").close();
     el("packResult").hidden=false;
-    el("packResult").textContent="Saved to your library. "+(el("name").value.trim()?"Ready to create your server.":"Give your server a name to continue.");
+    el("packResult").textContent=pack.ClientRelease?"Matching vanilla server selected. This pack is optional on each player’s PC.":"Saved to your library. "+(el("name").value.trim()?"Ready to create your server.":"Give your server a name to continue.");
     if(!el("name").value.trim())el("name").focus();else el("submit").focus();
   }
   if(selectedWorld()){

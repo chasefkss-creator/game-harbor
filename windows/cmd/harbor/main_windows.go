@@ -425,5 +425,8 @@ func (a *app) startApproved(w minecraft.World, players string, anyone, approved 
 	}
 	a.world = w
 	a.live = social.Room{Game: "Minecraft", Session: social.PackSession(rand.Text(), w.Pack.Game, w.Pack.ClientCode()), Version: w.Pack.Game, Pack: w.Pack.Name, Loader: w.Pack.Family(), LoaderVersion: w.Pack.Loader}
+	if w.Pack.ClientRelease != "" && w.Pack.Loader == "" && len(w.Pack.Mods) == 0 {
+		a.live.Pack = "Vanilla"
+	}
 	return a.host.Start(minecraft.Launch{DataDirectory: a.home, World: w, Address: conf.Network.Address.String(), Port: conf.Port, Name: w.Name, Players: w.Players})
 }

@@ -50,7 +50,12 @@ func validURL(u string) bool {
 	return err == nil && !strings.ContainsAny(decoded, "/\\%\x00\r\n")
 }
 
+var clientReleaseID = regexp.MustCompile("^[A-Za-z0-9]{8}[.][A-Za-z0-9]{8}$")
+
 func (p Pack) validate() error {
+	if p.ClientRelease != "" && (!clientReleaseID.MatchString(p.ClientRelease) || p.LoaderFamily != "" || p.Loader != "" || len(p.Mods) != 0 || p.SyncCode != "") {
+		return errors.New("A client pack must use a matching vanilla server.")
+	}
 	if _, ok := FindRelease(p.Game); !ok {
 		return errors.New("This Minecraft version isn’t in this build. Select a supported release.")
 	}

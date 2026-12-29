@@ -67,19 +67,21 @@ func (item *savedPack) inspect(f *os.File, size int64) {
 			item.Name = name
 		}
 		item.Game = modText(m.Dependencies["minecraft"], 24)
-		item.Reason = "This release is not supported for hosting. Forge and NeoForge require a tested pack version."
+		item.Reason = "This release is for manual setup. Choose a release marked Server to host."
 		for _, key := range []string{"forge", "neoforge", "fabric-loader", "quilt-loader"} {
 			if version := modText(m.Dependencies[key], 24); version != "" {
 				family := strings.TrimSuffix(key, "-loader")
 				item.Loader = family + " " + version
 				if supportedServerPack(item.Game, family, item.Project, item.Version) {
 					item.Reason = ""
+				} else {
+					item.Reason = fmt.Sprintf("Game Harbor cannot host %s on Minecraft %s with %s. This download is for a launcher only.", item.Name, item.Game, item.Loader)
 				}
 				break
 			}
 		}
 		if size > maxModpack {
-			item.Reason = "This file exceeds the 64 MiB hosting limit. Use it in a compatible launcher."
+			item.Reason = strings.TrimSpace(item.Reason + fmt.Sprintf(" This file is %.1f MiB. The hosting limit is 64 MiB.", float64(size)/(1<<20)))
 		}
 		return
 	}

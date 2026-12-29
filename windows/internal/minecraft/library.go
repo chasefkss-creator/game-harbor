@@ -24,6 +24,7 @@ type World struct {
 	Options  *Options
 }
 type Pack struct {
+	ClientRelease      string `json:",omitempty"`
 	SyncCode           string `json:",omitempty"`
 	Name, Game, Loader string
 	LoaderFamily       string `json:",omitempty"`

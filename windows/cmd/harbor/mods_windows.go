@@ -345,12 +345,18 @@ type modrinthRelease struct {
 }
 
 type packDownload struct {
-	URL, SHA512 string
-	Size        int64
-	Games       []string
-	Loaders     []string
+	VanillaClient bool
+	URL, SHA512   string
+	Size          int64
+	Games         []string
+	Loaders       []string
 }
 
+// Only the release can opt into a vanilla server. Never infer this from
+// missing server metadata or an empty mod list.
+func (r modrinthRelease) vanillaClient() bool {
+	return r.Environment == "client_only_server_optional" && slices.Contains(r.Loaders, "fabric")
+}
 func (r modrinthRelease) clientOnly() bool {
 	switch r.Environment {
 	case "client_only", "client_only_server_optional", "singleplayer_only":
@@ -384,10 +390,14 @@ func (r modrinthRelease) supportedGames(filter string) []string {
 // Eligibility to download an archive does not imply eligibility to run a server.
 func (r modrinthRelease) download(project, game string) (packDownload, error) {
 	games := r.supportedGames(game)
-	if len(games) == 0 || r.clientOnly() {
-		return packDownload{}, errors.New("This pack needs a different Minecraft version or loader, or is client only. Choose a supported multiplayer Fabric, Forge or NeoForge release.")
+	if r.clientOnly() && !r.vanillaClient() {
+		return packDownload{}, errors.New("This release is for players only. Choose a multiplayer release to host a server.")
+	}
+	if len(games) == 0 {
+		return packDownload{}, fmt.Errorf("Game Harbor cannot host this release (%s, Minecraft %s). Choose another release marked Server.", modText(strings.Join(r.Loaders, ", "), 42), modText(strings.Join(r.GameVersions, ", "), 70))
 	}
 	file, err := r.archive(project, maxModpack)
+	file.VanillaClient = r.vanillaClient()
 	file.Games = games
 	file.Loaders = r.Loaders
 	return file, err
@@ -444,7 +454,7 @@ func modpackVersions(ctx context.Context, project, game string) (any, error) {
 		}
 		canHost := len(games) > 0
 		// Keep the newest hostable release visible even after 50 manual-only releases.
-		if canHost && !row.clientOnly() && file.Size <= maxModpack {
+		if canHost && (!row.clientOnly() || row.vanillaClient()) && file.Size <= maxModpack {
 			haveHostable = true
 		} else if len(result) == 50 {
 			continue
@@ -455,7 +465,7 @@ func modpackVersions(ctx context.Context, project, game string) (any, error) {
 		result = append(result, map[string]any{"version": row.ID, "name": modText(row.Name, 128),
 			"number": modText(row.Number, 80), "type": modText(row.Type, 20), "size": file.Size,
 			"games": modText(strings.Join(row.GameVersions, ", "), 100), "loaders": modText(strings.Join(row.Loaders, ", "), 80),
-			"game": chosen, "clientOnly": row.clientOnly(), "fabric": slices.Contains(row.Loaders, "fabric"),
+			"game": chosen, "vanillaClient": row.vanillaClient(), "clientOnly": row.clientOnly(), "fabric": slices.Contains(row.Loaders, "fabric"),
 			"supported": canHost, "oversize": file.Size > maxModpack})
 		if len(result) == 50 && haveHostable {
 			break
@@ -478,9 +488,6 @@ func resolveModpack(ctx context.Context, project, version, game string, manual b
 	if info.ID != project || info.Status != "approved" || info.ProjectType != "modpack" {
 		return packDownload{}, errors.New("Choose a public Modrinth modpack.")
 	}
-	if !manual && info.ServerSide == "unsupported" {
-		return packDownload{}, errors.New("This is a client pack. Download it for manual import instead.")
-	}
 	var release modrinthRelease
 	if err := modrinthAPI(ctx, "version/"+version, nil, &release); err != nil {
 		return packDownload{}, err
@@ -490,6 +497,9 @@ func resolveModpack(ctx context.Context, project, version, game string, manual b
 	}
 	if manual {
 		return release.archive(project, maxManualModpack)
+	}
+	if info.ServerSide == "unsupported" && !release.vanillaClient() {
+		return packDownload{}, errors.New("This project is for players only. Choose a multiplayer pack to host a server.")
 	}
 	return release.download(project, game)
 }
@@ -556,6 +566,51 @@ func downloadModpack(ctx context.Context, project, version, game string) (any, e
 }
 
 func importModpack(temp string, file packDownload, project, version, game string) (any, error) {
+	if file.VanillaClient {
+		// Both download and recovery checked the entire file against the release.
+		// Inspect only its index. In particular, never install any override JAR.
+		z, err := zip.OpenReader(temp)
+		if err != nil {
+			return nil, errors.New("Cannot open this client pack. Download it again.")
+		}
+		defer z.Close()
+		var manifest *zip.File
+		invalid := errors.New("The client pack does not specify a supported Minecraft and Fabric version matching its listing.")
+		for _, part := range z.File {
+			if strings.EqualFold(part.Name, "modrinth.index.json") {
+				if manifest != nil || part.Name != "modrinth.index.json" || !part.Mode().IsRegular() || part.UncompressedSize64 > 2<<20 {
+					return nil, invalid
+				}
+				manifest = part
+			}
+		}
+		if manifest == nil {
+			return nil, invalid
+		}
+		stream, err := manifest.Open()
+		if err != nil {
+			return nil, invalid
+		}
+		defer stream.Close()
+		raw, err := io.ReadAll(io.LimitReader(stream, (2<<20)+1))
+		var m struct {
+			FormatVersion int
+			Game, Name    string
+			Dependencies  map[string]string
+		}
+		if err != nil || len(raw) > 2<<20 || json.Unmarshal(raw, &m) != nil || m.FormatVersion != 1 || m.Game != "minecraft" || len(m.Dependencies) != 2 {
+			return nil, invalid
+		}
+		target := m.Dependencies["minecraft"]
+		if !slices.Contains(file.Games, target) || game != "" && game != target || !minecraft.SupportsLoader(target, "fabric") || !slices.Contains(file.Loaders, "fabric") || !exportLoader.MatchString(m.Dependencies["fabric-loader"]) {
+			return nil, invalid
+		}
+		title := modText(strings.NewReplacer("&", "and", "\\", " ").Replace(m.Name), 40)
+		if title == "" {
+			return nil, invalid
+		}
+		return minecraft.Pack{Name: title + " (client)", Game: target, ClientRelease: project + "." + version}, nil
+	}
 	pack, err := minecraft.Import(temp)
 	if err != nil {
 		return nil, err
