@@ -11,6 +11,11 @@ StateDirectoryMode=0700
 Environment=HOME=/var/lib/game-harbor
 EnvironmentFile=/etc/game-harbor-community.conf
 ExecStart=/usr/local/bin/harbor-community -data /var/lib/game-harbor -listen 0.0.0.0:18879 -advertise ${PUBLIC_ENDPOINT} -code-file /var/lib/game-harbor/join-code
+# Public signup only (it needs its own data directory): also answer on port 443
+# for networks that block 18880. Add both parts, in a drop-in or a separate unit:
+#ExecStart=/usr/local/bin/harbor-community -public -data /var/lib/game-harbor-public -listen 0.0.0.0:18880 -also 0.0.0.0:443 -advertise ${PUBLIC_ENDPOINT} -code-file /var/lib/game-harbor-public/join-code
+#AmbientCapabilities=CAP_NET_BIND_SERVICE
+#CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 Restart=on-failure
 RestartSec=5
 KillSignal=SIGINT

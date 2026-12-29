@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"math/big"
 	"net"
@@ -61,6 +62,8 @@ type Service struct {
 	Code     string
 	hub      *Hub
 	listener net.Listener
+	also     net.Listener // second public address, or nil
+	stats    *publicStats // public service only
 	cancel   context.CancelFunc
 	done     chan struct{}
 	wg       sync.WaitGroup
@@ -68,14 +71,24 @@ type Service struct {
 }
 
 func Start(root, bind, advertise string) (*Service, error) {
-	return startService(root, bind, advertise, false)
+	return startService(root, bind, "", advertise, false)
 }
 
 // StartPublic is opt-in and never reuses a private community database.
 func StartPublic(root, bind, advertise string) (*Service, error) {
-	return startService(root, bind, advertise, true)
+	return startService(root, bind, "", advertise, true)
 }
-func startService(root, bind, advertise string, public bool) (*Service, error) {
+
+// StartPublicAlso also listens on a second address, for networks that block the
+// usual port. Both addresses are one service with one set of limits. The join
+// code names only the first.
+func StartPublicAlso(root, bind, also, advertise string) (*Service, error) {
+	return startService(root, bind, also, advertise, true)
+}
+func startService(root, bind, also, advertise string, public bool) (*Service, error) {
+	if also != "" && !public {
+		return nil, denied
+	}
 	if e := os.MkdirAll(root, 0700); e != nil {
 		return nil, e
 	}
@@ -84,11 +97,21 @@ func startService(root, bind, advertise string, public bool) (*Service, error) {
 		return nil, e
 	}
 	ok := false
+	var second net.Listener
 	defer func() {
 		if !ok {
 			raw.Close()
+			if second != nil {
+				second.Close()
+			}
 		}
 	}()
+	if also != "" {
+		if second, e = net.Listen("tcp4", also); e != nil {
+			second = nil
+			return nil, fmt.Errorf("Cannot open the second address: %w", e)
+		}
+	}
 	var k credentials
 	var lock *os.File
 	var meter *publicMeter
@@ -131,17 +154,25 @@ func startService(root, bind, advertise string, public bool) (*Service, error) {
 		registration = publicRegister
 		hub.public = true
 		hub.relay.limit = publicPairs
+		hub.relay.stats = openStats(root, time.Now())
+		hub.meter = meter
 	}
 	code := strings.Join([]string{"GH7", advertise, hash(string(cert.Certificate[0])), registration}, "/")
 	if _, e = parse(code); e != nil {
 		return nil, e
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	config := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13}
+	s := &Service{Code: code, hub: hub, stats: hub.relay.stats, cancel: cancel, done: make(chan struct{}), lock: lock}
 	var listener net.Listener = raw
 	if public {
-		listener = &publicListener{Listener: raw, ctx: ctx, meter: meter, sources: map[string]*trafficWindow{}}
+		limits := &publicListener{Listener: raw, ctx: ctx, meter: meter, sources: map[string]*trafficWindow{}}
+		listener = limits
+		if second != nil {
+			s.also = tls.NewListener(publicDoor{second, limits}, config)
+		}
 	}
-	s := &Service{code, hub, tls.NewListener(listener, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13}), cancel, make(chan struct{}), sync.WaitGroup{}, lock}
+	s.listener = tls.NewListener(listener, config)
 	ok = true
 	go s.serve(ctx)
 	return s, nil
@@ -169,15 +200,28 @@ func (s *Service) rotate(root string) error {
 func (s *Service) Close() {
 	s.cancel()
 	s.listener.Close()
+	if s.also != nil {
+		s.also.Close()
+	}
 	<-s.done
 	s.wg.Wait()
+	s.stats.save()
 	if s.lock != nil {
 		s.lock.Close()
 	}
 }
 func (s *Service) serve(ctx context.Context) {
 	defer close(s.done)
-	slots := make(chan bool, 96)
+	places := 96
+	if s.hub.public {
+		places = 64 + publicHeld // publicListener admits 64, held refusals are extra
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			s.stats.run(ctx, &s.hub.relay)
+		}()
+	}
+	slots := make(chan bool, places)
 	// One address must not hold every slot. Players behind one router share
 	// theirs, so leave room for several relays.
 	sources := sourceLimit{open: map[string]int{}, max: 32}
@@ -200,10 +244,26 @@ func (s *Service) serve(ctx context.Context) {
 			}
 		}
 	}()
+	var doors sync.WaitGroup
+	defer doors.Wait()
+	if s.also != nil {
+		doors.Go(func() { s.accept(ctx, s.also, slots, &sources) })
+	}
+	s.accept(ctx, s.listener, slots, &sources)
+}
+func (s *Service) accept(ctx context.Context, from net.Listener, slots chan bool, sources *sourceLimit) {
 	for {
-		c, e := s.listener.Accept()
-		if e != nil {
+		c, e := from.Accept()
+		if errors.Is(e, net.ErrClosed) || ctx.Err() != nil {
+			if e == nil {
+				c.Close()
+			}
 			return
+		}
+		if e != nil {
+			// Running out of files must not close one address for good.
+			time.Sleep(100 * time.Millisecond)
+			continue
 		}
 		ip := c.RemoteAddr().(*net.TCPAddr).IP.String()
 		if !sources.enter(ip) {
@@ -288,50 +348,7 @@ func (s *Service) handle(ctx context.Context, c net.Conn) {
 		return
 	}
 	if p.Request.Op == "stream" {
-		h := s.hub
-		h.mu.Lock()
-		k := hash(p.Token)
-		d, ok := h.db.Devices[k]
-		i := h.db.Invites[p.Request.ID]
-		now := time.Now().Unix()
-		if !ok || i == nil || !i.Room.Relay || !i.Accepted || i.Until <= now || d.Expires <= now || !h.reachable(i, now) || d.ID != i.Source && d.ID != i.Recipient {
-			h.mu.Unlock()
-			return
-		}
-		host := d.ID == i.Source
-		ch := h.streams[i.ID]
-		if ch == nil {
-			ch = make(chan struct{})
-			h.streams[i.ID] = ch
-		}
-		h.mu.Unlock()
-		if frame(c, true) != nil {
-			return
-		}
-		c.SetDeadline(time.Time{})
-		run, cancel := context.WithCancel(ctx)
-		defer cancel()
-		go func() {
-			select {
-			case <-ch:
-				cancel()
-			case <-run.Done():
-			}
-		}()
-		if h.public {
-			// The TLS socket belongs to this authenticated account for the
-			// rest of the connection. Never take ownership from the request.
-			t, ok := c.(*tls.Conn)
-			if !ok {
-				return
-			}
-			pc, ok := t.NetConn().(*publicConn)
-			if !ok {
-				return
-			}
-			pc.setRelayAccount(d.Owner)
-		}
-		h.relay.pair(run, p.Request.ID, host, c, d.Owner)
+		s.stream(ctx, c, p)
 		return
 	}
 	v, e := s.hub.apply(p.Token, p.Request, c.RemoteAddr().(*net.TCPAddr).IP.String())
@@ -344,6 +361,95 @@ func (s *Service) handle(ctx context.Context, c net.Conn) {
 		}
 	}
 	frame(c, v)
+}
+
+// admitStream takes a relay place for the device that asks, or says why not.
+// The place is taken under h.mu, so closing the invite always finds it.
+func (h *Hub) admitStream(p packet, c net.Conn) (place *pair, side int, d device, reason string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var err error
+	defer func() {
+		if errors.Is(err, ErrDuplicate) {
+			h.relay.stats.refuse(statDuplicate)
+		} else if reason != "" {
+			h.relay.stats.refuse(reason)
+		}
+	}()
+	now := time.Now()
+	d, ok := h.db.Devices[hash(p.Token)]
+	if !ok || d.Expires <= now.Unix() {
+		return nil, 0, device{}, linkDenied
+	}
+	// Nobody else may learn anything about an invite, including that it exists.
+	i := h.db.Invites[p.Request.ID]
+	if i == nil || !i.Room.Relay || !i.Accepted || i.Until <= now.Unix() || d.ID != i.Source && d.ID != i.Recipient {
+		return nil, 0, d, linkDenied
+	}
+	if !h.reachable(i, now.Unix()) {
+		return nil, 0, d, linkOffline
+	}
+	if h.meter != nil && h.meter.spent(now, i.From, i.To) {
+		h.relay.fail(i.ID, linkMonth)
+		return nil, 0, d, linkMonth
+	}
+	peer := i.To
+	if d.ID != i.Source {
+		side, peer = 1, i.From
+	}
+	// A TCP game dials only when someone is joining. UDP apps up to Preview 15
+	// connect as soon as the invite is accepted.
+	join := side == 1 && !udpGame(i.Room.Game)
+	place, err = h.relay.reserve(i.ID, side, c, d.Owner, peer, join)
+	if err != nil {
+		// This includes a second connection for a side that is already here.
+		return nil, side, d, linkBusy
+	}
+	return place, side, d, ""
+}
+
+func (s *Service) stream(ctx context.Context, c net.Conn, p packet) {
+	h := s.hub
+	var pc *publicConn
+	if h.public {
+		if t, ok := c.(*tls.Conn); ok {
+			pc, _ = t.NetConn().(*publicConn)
+		}
+		if pc == nil {
+			return
+		}
+	}
+	place, side, d, reason := h.admitStream(p, c)
+	reply := func() error {
+		if p.Request.Reasons {
+			return frame(c, streamReply{OK: reason == "", Reason: reason})
+		}
+		return frame(c, reason == "")
+	}
+	if reason != "" {
+		// Newer apps wait by themselves.
+		if !p.Request.Reasons && d.Owner != "" && pc != nil && pc.hold() {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(publicHold):
+			}
+			c.SetDeadline(time.Now().Add(8 * time.Second))
+		}
+		reply()
+		return
+	}
+	if reply() != nil {
+		h.relay.release(place, side)
+		return
+	}
+	c.SetDeadline(time.Time{})
+	if pc != nil {
+		// The TLS socket belongs to this authenticated account for the
+		// rest of the connection. Never take ownership from the request.
+		pc.setRelayAccount(d.Owner)
+	}
+	h.relay.serve(ctx, place, side, c)
 }
 
 type login struct{ Address, Pin, Token string }

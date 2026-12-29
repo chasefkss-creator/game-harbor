@@ -22,6 +22,14 @@ const (
 	publicAccountWaiting = 8
 	publicControlReserve = int64(10) << 30
 	publicRelayAccount   = int64(20) << 30
+	// Of the 64 open connections, 16 always stay free for logins and chat.
+	publicRelaySockets = 48
+	// Refused apps up to Preview 15 redial after 250 ms, which would use up the
+	// connection rate that logins need. Their answer is held this long instead,
+	// in places of their own. It must stay below their 8 s reply timeout.
+	publicHold         = 5 * time.Second
+	publicHeld         = 96
+	publicHeldBySource = 16
 )
 
 var publicLimit = errors.New("This community is at its public service limit. Please try again later.")
@@ -240,10 +248,39 @@ func (m *publicMeter) chargeFor(now time.Time, n int64, account string) bool {
 	return true
 }
 
+func (m *publicMeter) relayAccount(owner string) string {
+	return hash(m.seal + "/relay/" + owner)
+}
+
+// spent reports whether the month's play allowance is used up for the service
+// or any of the owners. Less than one relay write left counts as used up, so a
+// pair that could not deliver anything is never admitted.
+func (m *publicMeter) spent(now time.Time, owners ...string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	month := now.UTC().Format("2006-01")
+	if m.failed || month < m.usage.Month {
+		return true
+	}
+	if month > m.usage.Month {
+		return false
+	}
+	if publicMonthly-publicControlReserve-m.usage.Reserved+m.credit < copyBuffer {
+		return true
+	}
+	for _, owner := range owners {
+		a := m.relayAccount(owner)
+		if publicRelayAccount-m.usage.Accounts[a]+m.accountCredit[a] < copyBuffer {
+			return true
+		}
+	}
+	return false
+}
+
 type trafficWindow struct {
-	epoch       int64
-	count, open int
-	next        time.Time
+	epoch             int64
+	count, open, held int
+	next              time.Time
 }
 
 func (w *trafficWindow) roll(epoch int64) {
@@ -268,7 +305,7 @@ func (l *publicListener) admit(ip string, now time.Time) *trafficWindow {
 	epoch := now.Unix() / 10
 	if l.global.epoch != epoch {
 		for k, s := range l.sources {
-			if s.open == 0 && s.epoch < epoch-1 {
+			if s.open == 0 && s.held == 0 && s.epoch < epoch-1 {
 				delete(l.sources, k)
 			}
 		}
@@ -292,9 +329,19 @@ func (l *publicListener) admit(ip string, now time.Time) *trafficWindow {
 	l.global.open++
 	return s
 }
-func (l *publicListener) Accept() (net.Conn, error) {
+func (l *publicListener) Accept() (net.Conn, error) { return l.accept(l.Listener) }
+
+// publicDoor is another address of the same service, under the same limits.
+type publicDoor struct {
+	net.Listener
+	shared *publicListener
+}
+
+func (d publicDoor) Accept() (net.Conn, error) { return d.shared.accept(d.Listener) }
+
+func (l *publicListener) accept(from net.Listener) (net.Conn, error) {
 	for {
-		c, e := l.Listener.Accept()
+		c, e := from.Accept()
 		if e != nil {
 			return nil, e
 		}
@@ -313,20 +360,43 @@ type publicConn struct {
 	source  *trafficWindow
 	once    sync.Once
 	account string // protected by parent.mu
+	held    bool   // protected by parent.mu
 }
 
 func (c *publicConn) setRelayAccount(owner string) {
 	c.parent.mu.Lock()
 	defer c.parent.mu.Unlock()
-	c.account = hash(c.parent.meter.seal + "/relay/" + owner)
+	c.account = c.parent.meter.relayAccount(owner)
+}
+
+// hold moves a refused connection out of the places that logins and games use.
+// It reports false when there is no place left to hold it.
+func (c *publicConn) hold() bool {
+	l := c.parent
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if c.held || l.global.held >= publicHeld || c.source.held >= publicHeldBySource {
+		return false
+	}
+	c.held = true
+	c.source.open--
+	l.global.open--
+	c.source.held++
+	l.global.held++
+	return true
 }
 
 func (c *publicConn) Close() error {
 	c.once.Do(func() {
 		c.parent.mu.Lock()
+		defer c.parent.mu.Unlock()
+		if c.held {
+			c.source.held--
+			c.parent.global.held--
+			return
+		}
 		c.source.open--
 		c.parent.global.open--
-		c.parent.mu.Unlock()
 	})
 	return c.Conn.Close()
 }

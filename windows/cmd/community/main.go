@@ -24,11 +24,15 @@ func main() {
 	addr := flag.String("advertise", "", "Public service IPv4 address and port, if different")
 	codeFile := flag.String("code-file", "", "Save the private registration code here instead of printing it")
 	public := flag.Bool("public", false, "Enable limited public signup with separate Linux service storage")
+	also := flag.String("also", "", "Second IPv4 address and port for the public service, for example 0.0.0.0:443")
 	flag.Parse()
 	if *public {
 		if *bind == "" || !filepath.IsAbs(*dir) {
 			log.Fatal("-public requires -listen and a separate absolute -data directory")
 		}
+	}
+	if *also != "" && !*public {
+		log.Fatal("-also is only available with -public")
 	}
 	if *dir == "" {
 		base, err := os.UserConfigDir()
@@ -45,7 +49,9 @@ func main() {
 	if *bind != "" {
 		start := social.Start
 		if *public {
-			start = social.StartPublic
+			start = func(root, bind, advertise string) (*social.Service, error) {
+				return social.StartPublicAlso(root, bind, *also, advertise)
+			}
 		}
 		service, e := start(*dir, *bind, *addr)
 		if e != nil {

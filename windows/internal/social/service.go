@@ -87,7 +87,7 @@ type Hub struct {
 	registrations      []int64
 	signupAttempts     map[string][]int64
 	relay              Relay
-	streams            map[string]chan struct{}
+	meter              *publicMeter // nil for private communities
 	resuming           map[string]int64
 }
 type View struct {
@@ -133,7 +133,7 @@ func save(file string, data any) error {
 	return os.Rename(f.Name(), file)
 }
 func openHub(root, key string) (*Hub, error) {
-	h := &Hub{streams: map[string]chan struct{}{}, file: filepath.Join(root, "community.json"), registration: key, last: map[string]int64{}, rate: map[string][]int64{}}
+	h := &Hub{file: filepath.Join(root, "community.json"), registration: key, last: map[string]int64{}, rate: map[string][]int64{}}
 	h.db = database{nil, map[string]*account{}, map[string]device{}, map[string]*Thread{}, map[string]*Invite{}}
 	b, e := os.ReadFile(h.file)
 	if !os.IsNotExist(e) {
@@ -156,6 +156,7 @@ func openHub(root, key string) (*Hub, error) {
 			delete(h.db.Invites, id)
 			continue
 		}
+		i.Link = ""
 		h.resuming[id] = now + hostGrace
 	}
 	return h, nil
@@ -172,10 +173,6 @@ var expired = errors.New("Sign in again using a device link or recovery code.")
 
 func (h *Hub) removeInvite(id string) {
 	delete(h.db.Invites, id)
-	if ch := h.streams[id]; ch != nil {
-		close(ch)
-		delete(h.streams, id)
-	}
 	h.relay.CloseInvite(id)
 }
 func (h *Hub) drop(key string) {
@@ -235,9 +232,44 @@ func (h *Hub) onlineSince(id string, since int64) bool {
 	}
 	return false
 }
+
+// capacity answers before anything is pruned, confirmed, counted or marked seen.
+func (h *Hub) capacity(token string) (View, error) {
+	now := time.Now()
+	d, ok := h.db.Devices[hash(token)]
+	if !ok || d.Expires <= now.Unix() {
+		return View{}, expired
+	}
+	v := View{Public: h.public, Capacity: capacityOK}
+	if h.meter != nil && h.meter.spent(now, d.Owner) {
+		v.Capacity = linkMonth
+	} else if !h.relay.room(d.Owner) {
+		v.Capacity = linkBusy
+	}
+	return v, nil
+}
+
+const capacityOK = "ok"
+
+// link describes the relay path of an accepted invite to its two devices.
+func (h *Hub) link(i *Invite, now int64) string {
+	ready, host, failure := h.relay.status(i.ID)
+	switch {
+	case ready:
+		return linkReady
+	case h.resuming[i.ID] != 0 || !host && !h.online(i.Source, now):
+		return linkOffline
+	case failure != "":
+		return failure
+	}
+	return linkWaiting
+}
 func (h *Hub) apply(token string, q Request, source string) (View, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if q.Op == "capacity" {
+		return h.capacity(token)
+	}
 	now := time.Now().Unix()
 	dirty := h.prune(now)
 	key := hash(token)
@@ -735,6 +767,10 @@ func (h *Hub) view(key string, v *View, now int64) {
 		}
 		if c.Recipient != d.ID {
 			c.Recipient = ""
+		}
+		c.Link = ""
+		if c.Accepted && c.Room.Relay && (c.Source != "" || c.Recipient != "") {
+			c.Link = h.link(i, now)
 		}
 		v.Invites = append(v.Invites, c)
 	}
