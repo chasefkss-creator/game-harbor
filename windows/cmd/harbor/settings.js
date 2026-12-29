@@ -81,10 +81,10 @@ on("profileSave",async()=>{
   library.profiles=data.profiles || [];
   library.packs=data.packs;
   if (!selectedWorld()) {
-    while(el("pack").length<library.packs.length){
-      const i=el("pack").length;
-      el("pack").add(new Option(library.packs[i].Name,i));
-    }
+    const current=el("pack").selectedIndex;
+    populatePacks(library.packs);
+    el("pack").selectedIndex=current;
+    describePack();
   }
   profileChoices();
   el("serverProfile").value=name;

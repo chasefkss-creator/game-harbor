@@ -100,7 +100,7 @@ function renderDedicated(container, id) {
         ${fields.map(([key,label,min,max,step]) =>
           `<label>${label} (${min}–${max})<input name="${key}" type="number" required min="${min}" max="${max}" step="${step}"></label>`
         ).join("")}
-        ${zombie ? `<label>Workshop mods (optional, one per line)
+        ${zombie ? `<label>Steam Workshop mods <button class="link" type="button" name="chooseMods">Find a mod or collection</button>
           <textarea name="mods" rows="3" placeholder="Workshop number | Mod ID | Optional map" style="width:100%;margin-top:6px;padding:10px;color:inherit;background:#10172e;border:1px solid var(--stroke);border-radius:10px"></textarea></label>` : ""}
       </div>
     </form>
@@ -111,6 +111,7 @@ function renderDedicated(container, id) {
     <button class="nightButton" name="stop" disabled>Save and stop</button>`;
   const form = container.querySelector("form");
   const field = name => container.querySelector('[name="'+name+'"]');
+  if(zombie)field("chooseMods").onclick=()=>showMods("workshop");
   const profile = field("profile"), preset = field("preset");
   const status = container.querySelector('[role="status"]'), error = container.querySelector('[role="alert"]');
   const rpc = (action,data={}) => call("dedicated",{ID:action,Players:JSON.stringify({Game:id,...data})});

@@ -40,7 +40,14 @@ var modsJS string
 
 //go:embed terraria.js
 var terrariaJS string
-var extras = prismJS + "\n;" + sourcesJS + "\n;" + exportJS + "\n;" + terrariaJS + "\n;" + nightsJS + "\n;" + modsJS + "\n;" + trialsJS + "\n;" + storyJS + "\n;"
+
+//go:embed saved.js
+var savedJS string
+
+//go:embed navigation.js
+var navigationJS string
+
+var extras = savedJS + "\n;" + navigationJS + "\n;" + prismJS + "\n;" + sourcesJS + "\n;" + exportJS + "\n;" + terrariaJS + "\n;" + nightsJS + "\n;" + modsJS + "\n;" + trialsJS + "\n;" + storyJS + "\n;"
 
 type app struct {
 	gate      sync.Mutex

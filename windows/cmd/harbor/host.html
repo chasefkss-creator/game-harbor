@@ -4,482 +4,164 @@
 <title>Game Harbor</title><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-:root{color-scheme:dark;--muted:#a5a9c8;--stroke:#2d314d;--accent:#bca4ff;--layer:#171b33}
+:root{color-scheme:dark;--accent:#bca4ff;--stroke:#343858;--muted:#b2b8d5;--layer:#191c34}
 *{box-sizing:border-box}
-body{font:16px/1.45 'Adwaita Sans',system-ui,sans-serif;color:#f7f7ff;background:radial-gradient(ellipse at 24% -20%,#251e50aa,transparent 56%),#0d1022;margin:0;min-height:100vh}
-button,select,a{font:inherit;cursor:pointer;color:inherit;border:none;background:transparent}
-button{display:flex;align-items:center}
-svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
-header{display:flex;align-items:center;height:76px;padding:0 42px;background:#101327bb;border-bottom:1px solid #242741}
-.brand{display:flex;align-items:center;gap:11px;font-weight:740;font-size:22px;letter-spacing:-.85px}
-.brand svg{width:38px;height:38px;stroke:none}
-.profile{display:flex;align-items:center;gap:11px;color:#e6e6f9;font-size:15px;padding:0}
-.profile span{width:34px;height:34px;background:#39295a;border-radius:100%;display:grid;place-items:center;font-weight:600;color:#e2caff}
-main{width:min(1060px,90%);margin:0 auto;padding:30px 0}
-h1{margin:0;font-size:36px;letter-spacing:-1.3px;line-height:1.2}
-h2{font-size:19px;letter-spacing:-.4px;margin:0 0 15px;font-weight:650}
-.intro{color:var(--muted);font-size:16px;margin:5px 0 24px}
-.games{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}
-.game{position:relative;border-radius:18px;height:168px;overflow:hidden;align-items:flex-end;justify-content:flex-start;padding:18px 21px;box-shadow:0 6px 12px #03071942;isolation:isolate}
-canvas,.game:before,.game:after{position:absolute;inset:0;display:block;width:100%;height:100%}
-canvas{z-index:-2}
-.game:before{content:"";z-index:-1;background:linear-gradient(38deg,#060a22 0%,#080d21a0 28%,transparent 66%),linear-gradient(0deg,#050a22c9,transparent 55%)}
-.game:after{content:"";border-radius:18px;box-shadow:inset 0 0 0 1px #ffffff24}
-.game.active:after{box-shadow:inset 0 0 0 2px #b69bff}
-.game.active{outline:3px solid #895dff3d;box-shadow:0 4px 22px #6120eb28}
-.game strong{font-size:24px;letter-spacing:-.55px;line-height:1.15}
-.game small{display:block;font-size:14px;font-weight:500;color:#efecff;margin-top:4px}
-.game span{text-align:left;text-shadow:0 1px 3px #050622}
-.check{margin-left:auto;width:21px;height:21px;border:1.6px solid #494e6b;border-radius:50%;color:transparent;display:grid;place-items:center}
-.check svg{stroke-width:2.9;width:14px;height:14px}
-.active .check{background:#a989ff;color:#17112e;border-color:transparent}
-.game .check{position:absolute;top:15px;right:15px;background:#19133280;border-color:#ffffff70;width:25px;height:25px}
-.game.active .check{background:#fbfaff;color:#7138e1}
-.game.active .check svg{width:17px;height:17px}
-.config{display:grid;grid-template-columns:1fr 1fr;gap:60px;margin-top:36px}
-.host{display:flex;align-items:center;width:100%;border-radius:15px;border:1px solid var(--stroke);background:var(--layer);gap:16px;padding:20px;text-align:left;min-height:89px;margin-bottom:14px}
-.host svg.device{width:26px;height:26px;stroke-width:1.65}
-.glyph{color:#a8b5d7;display:grid;place-items:center;border-radius:12px;background:#242b46;width:45px;height:45px}
-.host.active{border-color:#a583ff;background:linear-gradient(100deg,#271f4c,#1c1d38)}
-.host.active .glyph{background:#3d2d69;color:#cbb4ff}
-.host strong{display:block;font-size:17px;font-weight:620}
-.host small{display:block;color:var(--muted);margin-top:3px;font-size:14px}
-.field{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:15px;color:#dee0f4;margin:0 0 14px}
-.field>svg{color:#a99bcf;width:20px;stroke-width:1.7}
-.pick{margin-left:auto;position:relative;width:65%}
-select{appearance:none;border-radius:12px;display:block;width:100%;border:1px solid #333852;background:#171c34;padding:0 40px 0 15px;height:55px;font-weight:500;font-size:15px;color:#f3f3ff}
-.pick svg{position:absolute;right:15px;top:17px;pointer-events:none;color:#aaaeca;width:18px}
-.packLink{display:flex;flex-direction:column;justify-content:center;border-radius:12px;border:1px solid #504477;background:#1d1c39;padding:0 34px 0 14px;height:55px;line-height:1.25;text-decoration:none}
-.packLink strong{font-size:15px;font-weight:550;color:#f5f2ff}
-.packLink small{color:#c5b0ff;font-size:13px;margin-top:2px}
-.packLink svg{color:var(--accent)}
-footer{border-top:1px solid #2a2d48;padding-top:24px;margin-top:25px;display:flex;align-items:center;justify-content:space-between}
-aside{display:flex;gap:13px;color:var(--muted);align-items:center;font-size:15px}
-aside svg{color:#b194ff}
-aside b{display:block;color:#e9e8ff;font-weight:550;font-size:16px;margin-bottom:3px}
-.submit{gap:12px;background:linear-gradient(110deg,#844efb,#633de6);font-weight:630;font-size:17px;justify-content:center;min-width:205px;height:55px;padding:0 26px;border-radius:14px;box-shadow:inset 0 1px 0 #bba3ff77,0 6px 26px #582ad125}
-.submit svg{width:19px}
 [hidden]{display:none!important}
-button:disabled,select:disabled{cursor:default}
-button:focus-visible,a:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #cab7ff;outline-offset:3px}
-button:not(:disabled):hover,summary:hover,a:hover{filter:brightness(1.18)}
-button:disabled.submit{opacity:.55;box-shadow:none}
-header{gap:22px}
-header a{text-decoration:none}
-.profile{max-width:clamp(145px,28vw,320px)}
-.profile b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.profile span,.glyph,.check{flex:none}
-.owner{position:relative}
-summary{display:flex;align-items:center;justify-content:center;cursor:pointer;list-style:none;min-height:44px;min-width:44px}
+body{font:15px/1.46 "Segoe UI",system-ui,sans-serif;color:#f7f7ff;background:radial-gradient(ellipse at 25% 0%,#24204869,transparent 65%),#0d1022;margin:0;min-height:100vh}
+button,select,a,summary{font:inherit;color:inherit;cursor:pointer}
+button{border:0;background:none;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+h1,h2,h3{font-weight:650;line-height:1.24;letter-spacing:-.5px;margin:0 0 14px}
+h2{font-size:21px}h3{font-size:17px;margin-top:20px}
+p{color:var(--muted);margin:8px 0 14px;overflow-wrap:anywhere}
+p:empty{display:none}
+a,.link{color:#cbb6ff;font-weight:550}
+.link{padding:3px 0;font-size:14px}
+.link:hover,a:hover{text-decoration:underline}
+.link svg{width:17px;height:17px}
+button:hover:not(:disabled){filter:brightness(1.13)}
+button:disabled,select:disabled,input:disabled{cursor:default;opacity:.59}
+:focus-visible{outline:3px solid #c7aeff;outline-offset:3px}
+button:disabled:focus{outline:none}
+select,textarea,input:not([type=checkbox]):not([type=radio]):not([type=range]){background:#10152b;color:#f6f5ff;border:1px solid #3c4163;border-radius:10px;font:inherit;font-size:15px;min-height:42px;max-width:100%;width:100%;padding:9px 12px}
+input::placeholder{color:#989fbd}
+input[type=checkbox]{accent-color:var(--accent);width:16px;height:16px;vertical-align:-3px;margin:0 6px 0 0}
+label{display:block;margin:14px 0;color:#e0e3f7;font-size:14px;font-weight:550}
+label :is(select,input:not([type=checkbox]),textarea){display:block;margin-top:6px}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px}
+.row>input:not([type=checkbox]),.row>select,.row>label{min-width:130px;flex:1}
+.row>label{margin:6px 0}
+.nightButton,.closeModal,#mcPanel form button{border-radius:10px;background:#303554;border:1px solid #474d70;min-height:40px;font:600 14px/1.35 "Segoe UI",sans-serif;padding:9px 15px;color:#f3f1ff}
+.nightButton.primary{background:linear-gradient(120deg,#c5b4ff,#a890fc);border-color:#cfbdff;color:#191330}
+.nightButton[aria-pressed=true]{color:#12172d;background:#9ce6ce}
+.nightButton:disabled{opacity:.47}
+.panel,dialog,.config>div,#liveBar{background:var(--layer);padding:20px 22px;border-radius:16px;border:1px solid var(--stroke);min-width:0}
+.panel .panel{background:#13172f;padding:15px}
+.panel p{margin:6px 0 12px}
+dialog{max-width:96vw;width:min(510px,94vw);color:inherit;box-shadow:0 22px 100px #0009;max-height:88vh}
+dialog::backdrop{background:#030419bd;backdrop-filter:blur(4px)}
+summary{display:flex;list-style:none;align-items:center;justify-content:space-between;gap:10px;font-weight:600;color:#d0bfff;min-height:45px}
 summary::-webkit-details-marker{display:none}
-.owner summary{color:var(--muted)}
-.owner div{position:absolute;right:0;top:calc(100% + 4px);z-index:2;background:#1c203c;border:1px solid #3b4163;border-radius:14px;padding:6px;width:208px;max-height:calc(100vh - 86px);overflow:auto;box-shadow:0 12px 50px #0303129e}
-.owner a{display:block;padding:12px;font-size:15px;border-radius:8px}
-.owner a:hover{background:#272a48}
-.history{margin-left:auto;gap:7px;min-height:44px;padding:0 5px;color:#d1cfed;font-size:15px}
-.history svg{width:19px}
-.game,.config>div{min-width:0}
-.game{background:var(--layer)}
-.game .unavailable{font-size:12px;letter-spacing:0;background:#211a3bbd;border-radius:14px;padding:4px 9px;position:absolute;top:14px;left:14px;color:#fff}
-.host:disabled{background:#14182d;color:#b0b2c9}
-.pick{min-width:0}
-select{white-space:nowrap;text-overflow:ellipsis}
-#reason{color:#ffdbb6}
-#reason:empty{display:none}
-#loading{color:var(--muted)}
-.alert,.request,dialog{border:1px solid var(--stroke);background:var(--layer);border-radius:18px;padding:20px}
-.alert{margin-bottom:18px;color:#ffd4bf;background:#332331;display:flex;gap:12px;align-items:center;justify-content:space-between}
-.alert button{color:#fff;font-weight:600;min-height:40px}
-.dialogActions{display:flex;gap:10px;justify-content:flex-end}
-dialog{color:inherit;width:min(90%,410px);box-shadow:0 18px 80px #0007}
-dialog::backdrop{background:#070820b8}
-dialog p{color:var(--muted);overflow-wrap:anywhere}
-.dialogActions button,.stop,.resume,.copy,.new{padding:10px 15px;min-height:44px;border-radius:12px;background:#2a3051;font-size:15px;font-weight:550}
-#confirmButton{color:#2a0915;background:#ffa696}
-#activeServers{margin-bottom:26px}
-#activeServers h2{margin-bottom:9px}
-#activeServerList{border:1px solid var(--stroke);background:var(--layer);border-radius:15px;padding:0 14px}
-#activeServerList article{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;padding:10px 0}
-#activeServerList article+article{border-top:1px solid var(--stroke)}
-#activeServerList .info{flex:1 1 170px;min-width:0}
-#activeServerList h3{margin:0;font-size:16px}
-#activeServerList p{margin:3px 0 0;color:var(--muted);font-size:14px}
-#activeServerList .stop{color:#ffc2d3;background:#44243c;width:auto}
-#activeServerList .stop:disabled{opacity:.55}
-#activeServerError{color:#ffcfcc;margin:8px 0 0}
-#list{display:grid;gap:14px}
-.request{display:flex;gap:20px;align-items:center;padding:17px}
-.thumb{position:relative;isolation:isolate;overflow:hidden;width:142px;height:97px;flex:none;border-radius:12px}
-.thumb canvas{object-fit:cover;object-position:85% center}
-.request h2{margin:0}
-.info{flex:1;min-width:0;overflow-wrap:anywhere}
-.request p{margin:4px 0 0;color:#c3c7dd;font-size:15px}
-.request time{color:var(--muted);font-size:14px}
-.line{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.status{display:inline-flex;align-items:center;gap:6px;color:#dccbff;font-size:13px;font-weight:600;border-radius:18px;padding:4px 10px;background:#312656}
-.running{color:#a4f8dc;background:#193d40}
-.failed,.declined{color:#ffc8b6;background:#46293c}
-.join{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px}
-.join code{user-select:all;color:#a4f8dc}
-.copy{font-size:14px;min-height:38px;padding:7px 11px}
-.new{background:var(--accent);color:#170d2e;gap:7px;white-space:nowrap}
-#requests .line{justify-content:space-between;margin-bottom:22px}
-#requests .request .line{justify-content:flex-start;margin-bottom:0}
-.empty{padding:50px 20px;color:var(--muted);text-align:center;background:var(--layer);border:1px solid var(--stroke);border-radius:18px}
-.empty b{display:block;color:#e9e6ff;font-size:18px;margin:0 0 6px}
-@media(max-width:850px){header{padding-inline:5%;gap:14px}.config{gap:24px}.host{padding:14px;gap:9px}.field{gap:8px}.game{height:130px;padding:13px}.game strong{font-size:21px}.pick{width:60%}.thumb{width:92px;height:82px}.request{gap:14px}}
-@media(max-width:720px){
- header{height:64px;gap:10px}.profile b{display:none}.brand{font-size:19px;gap:8px}.brand svg{width:32px}
- main{padding-top:24px}.intro{font-size:15px;margin-bottom:20px}
- .games,.config{grid-template-columns:1fr;gap:14px}
- .game{height:clamp(112px,34vw,164px);padding:15px}.game strong{font-size:22px}.game small{font-size:13px}
- .game canvas{object-fit:cover;object-position:80% 48%}
- footer{flex-direction:column;align-items:stretch;gap:20px;margin-top:20px}
- .pick{width:64%}h1{font-size:28px}.config{margin-top:24px}
- .request{align-items:flex-start;flex-wrap:wrap}.info{min-width:60%}.stop,.resume{width:100%;justify-content:center}
- .thumb{width:70px;height:70px}.request p{font-size:14px}.line{gap:6px}.new{font-size:14px;padding:8px 12px}
-}
-@media(max-width:480px){
- .history{font-size:0;width:40px;justify-content:center;gap:0}.history svg{width:21px}.profile{margin-left:1px}
- .owner summary{min-width:34px}header{gap:6px}
- .host{min-height:78px}.host small,aside{font-size:14px}
- .pick{width:calc(100% - 105px)}select{padding:0 26px 0 11px;font-size:14px}.pick svg{right:8px}
- #requests h1{font-size:25px}
-}
-@media(max-width:365px){
- .brand{font-size:17px}.brand svg{width:27px}.field{font-size:14px}.field>svg{display:none}.pick{width:70%}
- .host{padding:12px}.glyph{width:37px;height:37px}.thumb{display:none}
-}
+main details:not([hidden]),dialog details{border-top:1px solid #353b58;margin-top:10px}
+main summary:after,dialog summary:after{content:"";height:7px;width:7px;border-right:2px solid;border-bottom:2px solid;transform:rotate(45deg);margin-right:6px;flex:none}
+:is(main,dialog) details[open]>summary:after{transform:rotate(225deg)}
+main details[open]>summary,dialog details[open]>summary{color:#f9f7ff}
+.game{position:relative;display:flex;justify-content:flex-start;overflow:hidden;text-align:left}
+.game:before,.game:after{content:"";display:block;position:absolute;inset:0}
+.game:before{z-index:-1}
+.game strong{display:block;text-shadow:0 2px 4px #040712}
+.game .gameArrow{display:flex;opacity:0;position:absolute;right:11px;top:11px;padding:4px;background:#14172eb8;border-radius:50%}
+.game:hover .gameArrow,.game:focus-visible .gameArrow{opacity:1}
+.game .gameArrow svg{width:16px;height:16px}
+#savedArea{margin-top:clamp(24px,3.1vw,36px)}
+#savedArea h2{font-size:22px;margin-bottom:15px}
+#savedList:not(:empty){border-radius:15px;border:1px solid #303453;background:#161a30;overflow:hidden}
+.savedRow{width:100%;display:flex;gap:16px;align-items:center;justify-content:flex-start;text-align:left;padding:15px 20px;min-height:79px}
+.savedRow+.savedRow{border-top:1px solid #303550}
+.savedRow:hover,.savedRow:focus-visible{background:#212641;outline-offset:-3px}
+.savedRow .savedThumb{width:68px;height:48px;border-radius:8px;object-fit:cover;object-position:70%;stroke:none;flex:none}
+.savedTitle{flex:1;min-width:0}
+.savedTitle strong,.savedTitle small{display:block;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.savedTitle strong{font-weight:620;font-size:16px}
+.savedTitle small{color:var(--muted);font-size:13px;margin-top:2px}
+.savedStatus{color:#bfc4e1;font-size:13px;display:flex;align-items:center;gap:8px}
+.savedStatus:before{content:"";width:7px;height:7px;background:#8087a6;border-radius:50%}
+.savedStatus.running{color:#92e7ca}.savedStatus.running:before{background:#7fe3c0}
+.savedChevron{color:#b4b5d3;width:17px;height:17px}
+#savedEmpty{border-top:1px solid #303654;color:var(--muted);padding:18px 0;font-size:15px}
+#liveBar{margin-bottom:20px;background:linear-gradient(120deg,#152e40,#29234c);border-color:#3b536c}
+#liveBar p{color:#d3ecf5;user-select:text;margin:0}
+#liveBar h2{font-size:19px;margin:0 0 5px}
+#subhead{display:flex;align-items:center;gap:14px;margin:3px 0 22px;flex-wrap:wrap}
+#subhead span{color:#625e81}
+#pageTitle{font-size:25px;margin:0;outline:0}
+.back{padding:6px 0;color:#c9b5ff;font-size:15px;font-weight:600}
+.back svg{width:18px}
+#notice:not(:empty){margin-bottom:15px;border-radius:12px;padding:12px 16px;background:#412839;color:#ffd0bd;white-space:pre-wrap}
+.config{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start}
+.config h2{margin-bottom:18px}
+.config p,.gameTools p{font-size:14px}
+.config .inlineActions{justify-content:space-between;margin:-6px 0 14px}
+.settingGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.settingGrid label{margin:6px 0}
+#worldActions input:not([type=checkbox]),.profileEdit input:not([type=checkbox]){margin:0;min-width:120px}
+#mcFoot{margin:18px 0 0;padding-top:16px;border-top:1px solid #303653}
+#java{margin-right:auto}
+#mcFoot .nightButton{padding:10px 21px;font-size:15px}
+#profileStatus:not(:empty){color:#9bf5d2}
+#address,#requirements{color:var(--muted);margin:0 0 14px}
+#access .consent{margin:20px 0 3px}
+#mcPanel h2{margin-bottom:10px}
+#mcPanel #mcState{margin:14px 0}
+#mcPanel #mcReply{white-space:pre-line}
+:is(#modCentre,.workArea) > :is(details,.panel),#modCentre>div>details{border:none;margin:0;padding:0}
+.workArea{max-width:850px;margin:0 auto;background:#191d35;padding:24px;border:1px solid var(--stroke);border-radius:16px}
+.workArea>details>summary,#modCentre>div>details>summary{display:none}
+#modCentre{width:min(800px,95vw);padding:22px 26px 28px}
+.dialogHead,.modTabs{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.dialogHead h2{flex:1;margin:0}
+.closeModal{padding:6px;min-height:34px}
+.modTabs{margin:20px 0 16px;border-bottom:1px solid #363b57}
+.modTabs button{padding:9px 10px 12px;font:600 14px "Segoe UI",sans-serif;color:#b6bcdf;border-bottom:3px solid transparent}
+.modTabs button[aria-pressed=true]{color:#cfbaff;border-color:#b395ff}
+#modsPanel [data-part=all]>details{margin:0;border:0}
+#modsPanel [data-part=all]>details:not([hidden])>summary{display:none}
+#modCentre [role=alert],.gameTools [role=alert]{color:#ffbda9}
+#modCentre form.row{margin:15px 0}
+#modCentre .row + .panel{margin-top:14px}
+#modCentre .panel{margin-bottom:10px}
+#modCentre .panel:not(details){padding:15px;background:#141832}
+#modCentre [data-list]{overflow-wrap:anywhere}
+#editor>.gameTools,#tools{padding:0;background:none;border:none}
+#tools #gameTitle{display:none}
+#tools .config{margin-top:18px}
+#editor>.gameTools>.nightButton{margin-right:8px}
+#social{padding:0!important}
+#paired>details{margin-top:20px}
+@media(max-width:780px){.config{grid-template-columns:1fr;gap:14px}.savedRow{gap:10px;padding:12px}.savedRow .savedThumb{width:50px;height:44px}.savedRow .savedChevron{display:none}}
+@media(max-width:480px){.savedRow{gap:9px}.savedStatus{font-size:12px}.savedRow .savedThumb{width:40px;height:40px}#mcFoot{gap:10px}#mcFoot button.nightButton{padding-inline:10px}.panel,.workArea,.config>div{padding:15px}.settingGrid{grid-template-columns:1fr}.modTabs{gap:3px}#modCentre{padding:16px}}
+.harborBar{display:flex;align-items:center;gap:clamp(16px,4vw,52px);padding:0 max(4vw,calc((100% - 1080px)/2));height:72px;border-bottom:1px solid #272942;background:#101226;position:relative;z-index:15}
+.harborBar .brand{color:#faf9ff;white-space:nowrap;padding:0;display:flex;align-items:center;gap:10px;font-size:21px;font-weight:700;letter-spacing:-.7px;text-decoration:none}
+.harborBar .brand svg{width:35px;height:35px;stroke:none}
+.harborNav{display:flex;align-items:stretch;gap:clamp(12px,2.5vw,32px);height:100%}
+.harborNav>button,.harborNav>a,.harborNav>details>summary{display:flex;align-items:center;justify-content:center;border:0;border-bottom:3px solid transparent;padding:3px 1px 0;background:none;text-decoration:none;gap:8px;position:relative;font-size:15px;font-weight:600;color:#b9bdd9;white-space:nowrap;height:100%;cursor:pointer;list-style:none}
+.harborNav>button:hover,.harborNav>a:hover,.harborNav>details>summary:hover,.harborNav details[open]>summary{color:white}
+.harborNav>[aria-current],.harborNav>details[aria-current]>summary{border-color:#b099ff;color:#d1beff}
+.harborNav svg,.harborBar .net svg{width:18px;height:18px;stroke-width:1.85}
+.harborNav .drop{width:15px}
+.harborBar .net{display:flex;align-items:center;gap:10px;margin-left:auto;background:none;color:#c3c8e1;font-size:14px;padding:8px 0;white-space:nowrap;text-decoration:none}
+.harborBar .net i{width:8px;height:8px;border-radius:50%;background:#73dec0;box-shadow:0 0 0 4px #68f5c211}
+.harborBar .net.offline i{background:#ffb682}
+.harborBar .net svg{margin-left:6px;color:#c5bfeb}
+.harborNav>details{position:relative;display:block}
+.harborNav>details[open]>summary .drop{transform:rotate(180deg)}
+.harborMenu{position:absolute;z-index:30;top:calc(100% - 6px);right:-14px;width:min(300px,90vw);border:1px solid #404464;background:#1c203c;padding:6px;border-radius:16px;box-shadow:0 18px 42px #02051cb3}
+.harborMenu button,.harborMenu a{display:flex;align-items:center;gap:13px;text-align:left;width:100%;padding:11px 12px;border:0;border-radius:10px;background:none;font-size:15px;color:#fcfbff;font-weight:600;text-decoration:none}
+.harborMenu :is(button,a):hover{background:#303657}
+.harborMenu svg{color:#bea4ff;width:21px;height:21px}
+.harborMenu small{display:block;font-size:13px;color:#b7bbdb;font-weight:400;margin-top:1px}
+.harborHero{background:radial-gradient(ellipse at left top,#3e3174,transparent 70%),linear-gradient(120deg,#282259,#212652 70%);overflow:hidden;border-radius:20px;isolation:isolate;position:relative;min-height:clamp(124px,14vw,168px);display:flex;flex-direction:column;justify-content:center;padding:24px 3.3%;margin:0 0 18px;box-shadow:inset 0 0 0 1px #c4b3ff1f}
+.harborHero svg.nightSky{position:absolute;right:0;top:0;width:min(64%,clamp(350px,44vw,520px));height:100%;stroke:none;z-index:-1;mask-image:linear-gradient(90deg,transparent 1%,#000 47%)}
+.harborHero h1{font-size:clamp(26px,3vw,35px);line-height:1.2;font-weight:700;margin:0;color:#fff;letter-spacing:-1.15px}
+.harborHero p{color:#d3d6f2;font-size:16px;margin:7px 0 0;line-height:1.4;max-width:49%}
+main{width:min(1080px,92%);padding:26px 0 44px;margin:auto}
+main .games{display:grid;gap:clamp(9px,1.35vw,16px);grid-template-columns:repeat(5,minmax(0,1fr))}
+main .game{align-items:flex-end;padding:clamp(12px,1.4vw,17px);height:clamp(133px,14.7vw,173px);box-shadow:0 6px 14px #06081740;transition:transform .18s,filter .18s;isolation:isolate}
+main .game,main .game:after{border-radius:16px}
+main .game:hover{transform:translateY(-3px);filter:brightness(1.12)}
+main .game:before{background:linear-gradient(0deg,#090d22fa 0%,#080d219e 29%,transparent 70%)}
+main .game strong{font-size:clamp(16px,1.7vw,20px);line-height:1.15;font-weight:650;letter-spacing:-.45px}
+main .game small{display:block;margin-top:4px;font-size:13px;color:#dedff9}
+main .game .check{display:none}
+main .game canvas, main .game .gameScene{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:cover;object-position:73% 52%;stroke:none;z-index:-2}
+main .game:after{box-shadow:inset 0 0 0 1px #b7c4ff38}
+main .game:focus-visible{outline:3px solid #c7aeff;outline-offset:3px}
+@media(max-height:715px){.harborBar{height:61px}main{padding-top:18px}.harborHero{min-height:115px;padding-block:20px;margin-bottom:15px}main .game{height:127px}.harborHero svg.nightSky{width:min(62%,390px)}}
+@media(max-width:940px){.harborBar{gap:22px}.harborNav{gap:16px}.harborNav>button,.harborNav>a,.harborNav>details>summary{font-size:14px}.harborBar .brand{font-size:19px}.harborBar .net span{display:none}.harborBar .net{gap:6px}}
+@media(max-width:760px){main{width:93%;padding-top:17px}.harborBar{height:auto;min-height:0;flex-wrap:wrap;column-gap:14px;row-gap:0;padding:8px 3.5% 0}.harborNav{width:100%;order:5;justify-content:space-between;gap:4px;height:48px}.harborBar .net span{display:inline}.harborNav>button,.harborNav>a,.harborNav>details>summary{gap:5px}.harborHero p{font-size:14px}.harborHero{padding:20px 4%}.harborHero h1{font-size:24px}main .games{grid-template-columns:repeat(3,minmax(0,1fr))}main .game{height:120px}.harborMenu{right:0}}
+@media(max-width:510px){.harborNav>button,.harborNav>a,.harborNav>details>summary{font-size:13px}.harborNav>button>svg,.harborNav>a>svg,.harborNav>details>summary>svg:not(.drop){display:none}.harborHero p{max-width:55%;font-size:13px}.harborHero h1{font-size:21px}.harborHero svg.nightSky{width:61%;mask-image:linear-gradient(90deg,transparent,#000 60%)}main .games{grid-template-columns:repeat(2,minmax(0,1fr))}main .game:last-child:nth-child(odd){grid-column:span 2;height:94px}}
+@media(prefers-reduced-motion:reduce){main .game{transition:none}main .game:hover{transform:none}}
 
-.mobile{display:none}
-@media(max-width:720px){
- .mobile{display:flex}
- .intro{margin-top:5px}.desktop{display:none}
- #create:not(.settings) .config,#create:not(.settings) footer,#create:not(.settings) #change,#create:not(.settings) .setupTitle{display:none}
- #create.settings .intro,#create.settings .games,#create.settings #choose,#create.settings #next{display:none}
- #next{margin-top:20px;width:100%;height:50px;font-size:16px}
- #change{gap:6px;color:#cebcff;font-size:15px;min-height:38px;padding:0;margin-bottom:8px}
- #change svg{width:18px}
- .setupTitle{display:block}
- #create.settings .config{margin-top:18px}#create{scroll-margin-top:14px}
- .settings h2{margin-bottom:10px}
- .settings .host,.settings .field{margin-bottom:10px}
- .settings .field:last-child,.settings .host:last-child{margin-bottom:0}
- .settings footer{margin-top:18px;padding-top:18px;gap:15px}
- .settings select,.settings .packLink{height:49px}
- .settings .packLink{padding-inline:11px 27px}
- .settings .packLink strong{font-size:14px}
- .settings .packLink small{font-size:12px}
- .settings .pick svg{top:14px}
- .settings #submit{height:50px}
- .settings .host{min-height:72px;padding:11px 12px}
- #reason{font-size:14px;margin-bottom:0}
- .progress{gap:6px;margin-top:17px;justify-content:center}
- .progress span{width:6px;height:6px;border-radius:10px;background:#454564}
- #create:not(.settings) .progress span:first-child,.settings .progress span:last-child{width:17px;background:#a98bff}
-}
-@media(max-width:720px) and (max-height:760px){
- .settings footer{margin-top:14px;padding-top:14px}
- .settings aside{font-size:13px;gap:7px}
- .settings aside b{display:none}
- .settings .config{gap:10px}
- .settings h2{font-size:17px}
- .settings #change{margin:-14px 0 4px}
- .settings .host strong{font-size:16px}
- .settings .host small{font-size:13px}
- .settings .host{min-height:64px;padding:8px 11px}
- .settings select,.settings .packLink{height:44px}
- .settings .pick svg{top:11px}
-}
-.request .stop{background:#42243c;border:1px solid #764056;color:#ffccd9;min-height:46px}
-
-#valheim {margin:26px 0;overflow-wrap:anywhere}
-#valheim .vh-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 36px}
-#valheim .vh-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-#valheim h2{margin:0 0 12px}
-#valheim h3{font-size:17px;margin:0}
-#valheim input,#valheim select{min-width:0;border-radius:12px;border:1px solid #414569;background:#191d36;color:#f8f6ff;appearance:auto;font:inherit;padding:0 12px;height:47px;width:100%;margin-top:5px}
-#valheim label{font-size:15px;color:#c7cbee;display:block;margin-bottom:12px}
-#valheim small,#valheim p{color:#b4b8d5;font-size:14px;margin:5px 0 12px;display:block}
-#valheim button:not(.submit){border-radius:11px;min-height:43px;background:#302952;color:#dccfff;font-weight:600;font-size:15px;padding:7px 14px}
-#valheim button:disabled{opacity:.55}
-#vhModPanel{border:1px solid #414569;border-radius:14px;padding:14px 16px;margin:0 0 16px;background:var(--layer)}
-#vhModPanel .vh-row{justify-content:space-between;gap:6px 10px}
-#vhMods{color:#c8b7ff;font-size:14px}
-#vhModChoices article{margin-top:12px;padding-top:12px;border-top:1px solid #363b59}
-#vhModChoices .vh-scope{border-radius:9px;padding:3px 9px;font-size:13px;color:#a8e4d3;background:#1b393b}
-#vhModChoices .vh-version{font-weight:400;font-size:14px;color:#c4c7e8}
-#vhModPanel small{margin:8px 0 0}
-#vhModPanel button{margin-top:10px;background:#423269;border:1px solid #6e5a9b;color:#f3eeff;justify-content:center}
-#vhModPanel #vhModStatus{color:#dbceff}
-#vhModPanel #vhModStatus.failed{color:#ffbecf}
-#valheim .vh-actions{margin-top:14px}
-#valheim button.vh-stop{background:#44243c;color:#ffc2d3}
-#vhRooms article{padding:18px 0;border-top:1px solid var(--stroke)}
-#vhRooms article:first-child{border-top:0;padding-top:0}
-#vhRooms summary,#vhExternal summary{cursor:pointer;color:var(--accent);padding:8px 0}
-#vhRooms code{font-size:16px;color:#fafaff;user-select:all}
-#vhRooms .vh-row{margin-bottom:8px}
-#valheim #vhProblem{color:#ffc9d5}
-#vhJoin input{flex:1 1 145px;width:auto;margin:0}
-#vhJoin{padding-top:17px;border-top:1px solid var(--stroke)}
-#vhRooms .status{margin:0}
-.game[data-id=zomboid]{background:radial-gradient(ellipse at 82% 0%,#7b5937,transparent 74%),linear-gradient(140deg,#161925,#46513e)}
-.game[data-id=palworld]{background:radial-gradient(ellipse at 76% 2%,#4b8795,transparent 73%),linear-gradient(140deg,#171c3a,#535382)}
-#dedicated{margin:26px 0;overflow-wrap:anywhere}
-#dedicated .ds-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 36px}
-#dedicated .line{gap:8px 10px}
-#dedicated h3{font-size:17px;margin:0}
-#dedicated p,#dedicated small{color:var(--muted);font-size:14px;margin:6px 0 12px;display:block}
-#dedicated label{display:block;font-size:15px;color:#c7cbee;margin-bottom:12px}
-#dedicated input,#dedicated select,#dedicated textarea{display:block;width:100%;min-width:0;margin-top:5px;border-radius:12px;border:1px solid #414569;background:#191d36;color:#f8f6ff;appearance:auto;font:inherit;padding:10px 12px}
-#dedicated input,#dedicated select{min-height:44px;height:auto}
-#dedicated #dsHostSelect{max-width:22rem}
-#dedicated textarea{min-height:90px;resize:vertical}
-#dedicated button:not(.submit){border-radius:11px;min-height:43px;background:#302952;color:#dccfff;font-weight:600;font-size:15px;padding:7px 14px}
-#dedicated button[data-action=stop]{background:#44243c;color:#ffc2d3}
-#dedicated button:disabled{opacity:.55}
-#dedicated summary{justify-content:flex-start;color:var(--accent)}
-#dedicated article,#dsJoin{border-top:1px solid var(--stroke);padding:14px 0}
-#dedicated article:first-child{border-top:0;padding-top:0}
-#dedicated code{user-select:all}
-#dedicated #dsProblem{color:#ffc9d5}
-#dsPreview{padding:12px;border:1px solid var(--stroke);border-radius:12px;background:var(--layer)}
-#dedicated #dsInvite{flex:1 1 155px;width:auto;margin:0}
-#dsWorkshop>summary:after{content:"⌄";margin-left:8px}
-#dsWorkshop[open]>summary:after{transform:rotate(180deg)}
-#dsWorkshop #dsSteam{border:1px solid #41436c;border-radius:14px;padding:14px;margin-bottom:14px;background:#1b203b}
-#dsWorkshop a{color:#dbc8ff;font-size:.94rem;text-underline-offset:3px}
-#dsWorkshop .steamHead{justify-content:space-between;margin-bottom:12px}
-#dsWorkshop #dsSteamReview{background:#584094;color:#fff}
-#dsWorkshop #dsSteamList{max-height:440px;overflow:auto;padding:4px 6px;scrollbar-width:thin;scrollbar-color:#686393 transparent}
-#dsWorkshop .steamItems{border-top:1px solid #4c5174;padding-top:12px;margin-top:12px}
-#dsWorkshop #dsSteamList article{border-color:#4c5174}
-#dsWorkshop .steamPick{display:flex;align-items:center;margin:0;gap:9px;min-height:40px;cursor:pointer}
-#dsWorkshop .steamPick input{flex:none;width:21px;height:21px;min-height:0;margin:0;accent-color:#b498ff}
-#dsWorkshop .steamExtras{padding:6px 0 2px 12px;border-left:2px solid #65548f;margin-bottom:8px}
-#dsWorkshop .steamWarning{color:#ffdcad;white-space:pre-line}
-#dsWorkshop #dsSteamFeedback{color:#a1e9d3}
-#dsWorkshop #dsSteamFeedback:empty,#dsWorkshop .steamWarning:empty{display:none}
-#dsWorkshop #dsSteamApply{color:#211439;background:#c5acff}
-#dsWorkshop #dsHud{margin-bottom:12px}
-#dsWorkshop #dsMods{font:14px/1.55 ui-monospace,monospace}
-@media(max-width:720px){
- #create:not(.settings) #valheim,#create:not(.settings) #dedicated{display:none}
- #valheim .vh-grid{grid-template-columns:minmax(0,1fr)}
- #valheim{margin:14px 0}
- #vhList{order:-1}
- #vhStart,#vhModPanel button{width:100%}
- #dedicated{margin:14px 0}
- #dedicated .ds-grid{grid-template-columns:minmax(0,1fr)}
- #dsStart{width:100%}
-}
-
-/* Home */
-:root{--muted:#afb4d4;--layer:#171b31;--stroke:#303754;--accent:#c3a9ff}
-body{background:radial-gradient(ellipse at 35% 0%,#22204b75,transparent 60%),#0d1020}
-header{background:#101326;gap:16px;height:68px;padding:0 max(4%,calc((100% - 1140px)/2))}
-.brand{margin-right:auto;white-space:nowrap}
-.history{margin:0;padding:0 10px;border-radius:10px;position:relative}
-#friendsNav{display:flex;align-items:center}
-.profile{min-width:0}
-.history b{font-weight:540;white-space:nowrap}
-.history:hover,.nightClose:hover{background:#ffffff0c}
-main{width:min(1140px,92%);padding:24px 0 48px}
-h1{font-size:27px;letter-spacing:-.7px}
-.intro{margin:4px 0 15px;font-size:15px}
-.games{grid-template-columns:repeat(auto-fit,minmax(0,1fr));gap:13px}
-.game,.game:after{border-radius:15px}
-.game{height:clamp(132px,13vw,152px);padding:14px;transition:filter .15s}
-.game:before{background:linear-gradient(to top,#090d20 0%,#0a102696 26%,transparent 70%)}
-.game strong{font-size:clamp(17px,1.6vw,20px);letter-spacing:-.45px}
-.game small{font-size:13px;color:#d9dcfa;margin-top:3px}
-.game .check{width:22px;height:22px;top:11px;right:11px}
-.game .unavailable{top:11px;left:10px;background:#17132ddb}
-.game canvas,.game .gameScene{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:74% 52%;stroke:none;z-index:-2}
-.game.active:after{box-shadow:inset 0 0 0 2px var(--accent)}
-.config{grid-template-columns:minmax(0,.93fr) minmax(0,1.25fr);gap:18px;margin-top:22px}
-#valheim .vh-grid,#dedicated .ds-grid{gap:18px}
-.config>div,.vh-grid>*,.ds-grid>div{border:1px solid var(--stroke);background:#14182c;padding:20px;border-radius:18px;min-width:0}
-.host{padding:14px;min-height:74px;gap:12px}
-.config .field:last-child,.config .host:last-child{margin-bottom:0}
-.config .field{margin-bottom:11px}
-.config select,.packLink{height:48px}
-.pick svg{top:13px}
-footer{margin-top:18px;padding-top:18px}
-.submit{height:49px;font-size:16px}
-#activeServers{margin-bottom:24px}
-#activeServerList{background:linear-gradient(110deg,#162b38,#171b31 65%);padding:0 17px;border-color:#30505a}
-#activeServerList article{padding:14px 0}
-#activeServerList p{color:#c2cee3}
-#activeServerHeading{display:flex;align-items:center;gap:11px}
-#activeServerHeading:before{content:"";width:8px;height:8px;background:#88f6cf;border-radius:50%;box-shadow:0 0 0 4px #88f6cf1c}
-input:focus-visible,textarea:focus-visible,.nightDialog :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-
-#joinGuide{margin:0 0 22px;padding:3px 16px;border:1px solid #423e67;border-radius:14px;background:#1a1b36}
-#joinGuide summary{justify-content:flex-start;gap:10px;color:#daccff;font-weight:600}
-#joinGuide summary:after{content:"";width:8px;height:8px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg);margin:-5px 4px 0 auto}
-#joinGuide[open] summary:after{transform:rotate(225deg);margin-top:4px}
-#joinGuide p,#friendSteps,#friendReason{color:#cbd0ea;font-size:15px;margin:6px 0 14px}
-#joinGuide b{color:#f7f7ff}
-#joinGuide .nightLine{margin-bottom:12px}
-#activeServerList .joinServer{background:#1d4848;border-color:#377469;color:#b9ffe6}
-.homeInvite{display:inline-flex;align-items:center;gap:8px;color:#cbd0ea;font-size:14px;flex-wrap:wrap}
-#dedicated [data-away],#valheim [data-away]{background:var(--accent)!important;color:#1a1233!important}
-#friendSteps{padding-left:21px}
-#friendSteps li+li{margin-top:9px}
-#friendFields:not(:empty){margin-bottom:15px}
-#friendFields code{flex:1 1 130px;overflow-wrap:anywhere;user-select:all;color:#a4f8dc}
-#friendFields>div{display:flex;gap:9px;align-items:center;flex-wrap:wrap;width:100%}
-#friendStatus{color:#aaeeda;margin-bottom:0}
-#friendStatus:empty,#friendSteps:empty,#friendReason:empty{display:none}
-#friendManual{width:100%;background:#10152a;color:#f3edff;border:1px solid #484f73;border-radius:11px;padding:10px;margin-top:10px;font:inherit;resize:vertical}
-#friendRevoke{color:#ffc2d3}
-#shareDialog pre{overflow-wrap:anywhere}
-
-/* Game Night */
-#gameNight{background:linear-gradient(120deg,#27234c,#1c2146 51%,#272754);border:1px solid #46416c;border-radius:20px;position:relative;overflow:hidden;margin-bottom:24px;isolation:isolate}
-#gameNight .nightSky{width:58%;height:100%;position:absolute;right:0;top:0;z-index:-2;stroke:none;mask-image:linear-gradient(90deg,transparent,#000 54%);-webkit-mask-image:linear-gradient(90deg,transparent,#000 54%)}
-.nightContent{width:68%;padding:20px 24px;overflow-wrap:anywhere}
-.nightTag{color:#d5c1ff;display:flex;gap:8px;align-items:center;text-transform:uppercase;font-weight:700;font-size:12px;letter-spacing:1.4px}
-.nightTag svg{width:17px;height:17px}
-.isLive .nightTag,#nightAddress{color:#9bf5d2}
-#nightHeading{font-size:25px;letter-spacing:-.7px;margin:8px 0 5px;line-height:1.2}
-.nightContent p{color:#c7c9e9;margin:4px 0 0;font-size:15px}
-#nightNotice{color:#ffddae}
-.hostStatus{display:flex;align-items:center;flex-wrap:wrap;gap:0 14px;margin:-9px 0 9px;justify-content:space-between}
-.hostName{font-size:14px;color:#b5c1dd;letter-spacing:.1px;margin:0;overflow-wrap:anywhere}
-.hostStatus a{display:inline-flex;align-items:center;gap:7px;text-decoration:none;color:#dac8ff;font-size:14px;font-weight:600;min-height:42px}
-.hostStatus a:hover{text-decoration:underline}
-.hostStatus svg{width:19px;height:19px}
-.hostName::before{content:'';display:inline-block;border-radius:50%;width:8px;height:8px;background:#8fe6ca;margin-right:9px}
-a.nightButton{text-decoration:none}
-@media(max-width:640px){
- #hostTools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
- #hostTools a{padding:8px 3px;text-align:center;font-size:13px}
-}
-#nightPeople{color:#f4f2ff;font-weight:570}
-#nightError:not(:empty){color:#ffdfbd;margin-top:10px}
-.nightContent p:empty,#nightNotice:empty,.nightError:empty{display:none}
-.nightLine,.nightButton,.nightLink,.nightClose{display:flex;gap:9px;align-items:center}
-.nightLine{flex-wrap:wrap}
-.nightLine.end{justify-content:flex-end;margin-top:21px}
-#nightJoin,#nightActions{margin-top:14px}
-#nightAddress{user-select:all}
-.nightButton,.nightLink,.nightClose{justify-content:center;min-height:41px;border-radius:11px;font-size:14px;font-weight:630;padding:8px 14px}
-.nightButton{background:#35365b;border:1px solid #565780}
-.nightButton.primary{background:var(--accent);border-color:transparent;color:#1a1233}
-.nightButton[aria-pressed=true]{background:#a7f2da;color:#0c2531;border-color:transparent}
-.nightButton:disabled{opacity:.55}
-.nightButton svg,.nightClose svg{width:18px;height:18px}
-.nightLink{color:#e3dcff;padding-inline:8px}
-.nightLink:hover{text-decoration:underline}
-.nightClose{padding:0;margin-left:auto;width:40px;color:#d5cee8}
-.unread{display:grid;place-items:center;color:#1a1135;background:#e8c6ff;min-width:19px;height:19px;border-radius:20px;padding:0 5px;font-size:12px;font-weight:720}
-#nightConfirmCancel{color:#2b0c18;background:#ffaca7;border:0}
-.nightDialog{width:min(490px,94vw);padding:22px;max-height:92vh;max-height:92dvh}
-.nightDialog h2{margin:0;font-size:22px}
-.nightDialog label{font-size:15px;font-weight:600;display:block;margin:18px 0 6px}
-#nightZone{font-weight:400;color:var(--muted);font-size:14px}
-.nightDialog input,.nightDialog select,#nightManual{appearance:auto;display:block;width:100%;min-width:0;border:1px solid #484f73;border-radius:11px;background:#10152a;color:inherit;font:inherit;padding:10px 12px;height:46px}
-#nightManual{margin-top:12px;height:90px}
-#nightRoute{margin-top:16px;border-radius:13px;background:#272844;border:1px solid #4b4b73;padding:14px;overflow-wrap:anywhere}
-#nightRoute summary{cursor:pointer}
-#nightRoute label{margin:0;display:flex;align-items:center;gap:10px}
-#nightRoute input{width:19px;height:19px;flex:none;accent-color:var(--accent)}
-#nightRoute p{margin:5px 0;font-size:14px;color:#d6dcf7}
-#nightRoute b{color:#a5f2da}
-#nightRoute code{color:#cfbcff;font-size:14px;user-select:all}
-#nightRoute a{color:#d6bfff;display:inline-block;padding-top:6px;font-weight:600}
-#nightTimeFields{margin-top:12px}
-#nightTimeFields input{max-width:100%;min-width:0}
-#nightLoadout{margin:9px 0 0;color:#a5f2da;overflow-wrap:anywhere;font-size:14px}
-.packLink{color:var(--accent);font-weight:620;font-size:15px;display:inline-block;padding:9px 0}
-.editionLinks{display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-top:6px}
-.editionLinks a{font-size:14px;color:#e1d7ff;text-underline-offset:4px;min-height:36px;display:flex;align-items:center}
-#nightForm button{white-space:normal}
-.nightSubtitle,.nightHelper,.nightRules,.nightPrivacy,.nightError,#nightClosed{margin:5px 0 0;font-size:14px}
-.nightHelper,.nightSubtitle{color:#d6c5ff}
-.nightRules{margin-top:17px}
-.nightError{color:#ffbfba;margin-top:10px}
-#nightThread[open]{display:flex;flex-direction:column}
-#nightThread>.nightLine{flex-shrink:0}
-#nightMessages{height:42vh;min-height:60px;overflow:auto;overscroll-behavior:contain;margin:16px -6px 0;padding:12px 6px;border-block:1px solid var(--stroke)}
-#nightMessages:empty:before{content:"No messages yet.";color:var(--muted);font-size:14px}
-#nightMessages div{width:fit-content;max-width:88%;padding:9px 13px;overflow-wrap:anywhere;font-size:15px}
-#nightMessages div+div{margin-top:10px}
-#nightMessages b{font-size:12px;color:#d9cdfc;font-weight:600;display:block;margin-bottom:3px}
-#nightMessages span{white-space:pre-wrap}
-#nightMessages .eventLine{color:#c0c5de;margin-inline:auto;text-align:center;font-size:13px;padding:5px}
-.friendLine{background:#262d4b;border-radius:14px 14px 14px 3px}
-.ownLine{margin-left:auto;background:#493a84;border-radius:14px 14px 3px 14px}
-#nightComposer{flex-wrap:nowrap;margin-top:16px}
-#nightDraft{flex:1}
-#nightSend{height:46px}
-@media(max-width:960px){
- .games{gap:10px}
- .game{padding:11px}
- .config{grid-template-columns:minmax(0,1fr) minmax(0,1.23fr);gap:12px}
- .config>div,.ds-grid>div,.vh-grid>*{padding:15px}
- .config .host{padding:11px;gap:9px}
- .nightContent{width:74%}
- #gameNight .nightSky{-webkit-mask-image:linear-gradient(90deg,transparent 16%,#000 78%);mask-image:linear-gradient(90deg,transparent 16%,#000 78%)}
-}
-@media(max-width:820px){
- header{gap:8px}
- .profile b{display:none}
- .history{padding-inline:6px}
- .games{grid-template-columns:repeat(3,minmax(0,1fr))}
- .game{height:124px}
- .config .field>svg{display:none}
-}
-@media(max-width:720px){
- header{height:61px}
- .history{font-size:0;width:40px;justify-content:center;gap:0;padding:0}
- .history svg{width:21px}
- #nightNavBadge{position:absolute;right:-4px;top:0}
- main{padding-top:16px}
- .games{grid-template-columns:repeat(2,minmax(0,1fr))}
- .game{height:clamp(112px,29vw,142px)}
- .game:last-child:nth-child(odd){grid-column:span 2;height:94px}
- .config{grid-template-columns:minmax(0,1fr)}
- .intro{margin:5px 0 13px}
- #gameNight{margin-bottom:19px;border-radius:16px}
- .nightContent{width:100%;padding:16px}
- #gameNight .nightSky{width:100%;height:155px;-webkit-mask-image:linear-gradient(90deg,transparent 48%,#000 115%);mask-image:linear-gradient(90deg,transparent 48%,#000 115%)}
- #gameNight:before{content:"";position:absolute;top:48px;left:0;width:100%;height:108px;background:linear-gradient(transparent,#212247);z-index:-1}
- #nightHeading{font-size:21px}
- .nightContent p{font-size:14px}
- .nightDialog{padding:16px}
- .nightDialog h2{font-size:20px}
- .nightLine{gap:7px}
- .nightButton{padding:8px 12px;min-height:44px}
- #nightResponses{width:100%}
- #nightIn,#nightMaybe{flex:1}
-}
-@media(max-width:520px){
- .history{font-size:0;width:39px;justify-content:center;gap:0;padding:0}
- #nightNavBadge{position:absolute;right:-4px;top:0}
- header{gap:4px}
- #nightHeading{max-width:85%}
- .nightTag{font-size:11px}
- .game .unavailable{font-size:11px;padding:3px 7px}
- .game .check{width:19px;height:19px;right:8px}
- #nightActions .nightButton{flex:auto}
- #nightPlanner .end{flex-wrap:wrap-reverse}
- .nightDialog .end .nightButton{flex:auto}
-}
-@media(max-width:395px){
- .profile{display:none}
- .brand{font-size:17px;gap:4px}
- .brand svg{width:26px}
- .history{width:36px}
-}
-@media(max-width:360px){
- header{padding-inline:2%;gap:2px}
- .game .unavailable{left:6px;font-size:10px}
- .game{padding:9px}
-}
 </style></head>
 <body>
 <svg style="position:absolute;width:0;height:0" xmlns="http://www.w3.org/2000/svg">
@@ -521,12 +203,33 @@ a.nightButton{text-decoration:none}
 <symbol id="drop" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
 <symbol id="tick" viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></symbol>
 </svg>
-<header><div class="brand">
+<header class="harborBar"><div class="brand">
 <svg viewBox="0 0 40 40"><path d="M3 25 21 3v23H3Z" fill="#b692ff"/><path d="M24 10 37 26H24Z" fill="#8059ff"/><path d="M3 29h34l-5 6H9Z" fill="#9b73ff"/><path d="M21 3v23H11Z" fill="#9064fa"/></svg>
 Game Harbor</div>
-<button class="nightButton" id="network">Network settings</button></header><main>
-<section id="gameNight" aria-labelledby="nightHeading" tabindex="-1">
-  <svg class="nightSky" aria-hidden="true" viewBox="0 0 590 216" preserveAspectRatio="xMaxYMid slice">
+<nav aria-label="Main" class="harborNav">
+<button id="myServers" aria-current="page"><svg class="servers" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.2M7 17h.2"/></svg>Servers</button>
+<button id="communityNav"><svg class="chat" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 11c0 4.8-4.1 8.5-9.1 8.5a10 10 0 0 1-4.1-.8L3 20l1.25-4.5A8.2 8.2 0 0 1 3 11a9 8.5 0 0 1 18 0Z"/><path d="M8.5 11h.1m3.3 0h.1m3.3 0h.1"/></svg><span id="people">Friends &amp; chat</span></button>
+<details id="toolNav"><summary><svg class="tools" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M17.5 14v7m-3.5-3.5h7"/></svg>World tools<svg class="drop" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></summary>
+<div class="harborMenu">
+<button data-tool="nightPanel"><svg class="calendar" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4m8-4v4m-8 8h3m2 0h3"/></svg><span>Game Night &amp; Open Door<small>Schedule play or let friends host</small></span></button>
+<button data-tool="storyPanel"><svg class="book" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg><span>World Story<small>View sessions, notes and photos</small></span></button>
+<button data-tool="trialsPanel"><svg class="backup" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5v6h6M4 10a8.5 8.5 0 1 1 .6 6M12 8v5l3 2"/></svg><span>Safe Copy &amp; backups<small>Test changes or restore a save</small></span></button>
+</div></details>
+</nav>
+<button class="net" id="network" title="Network settings" aria-label="Network settings"><i></i><span id="connection">Network settings</span><svg class="settings" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h6m4 0h8M3 17h10m4 0h4"/><circle cx="11" cy="7" r="2.4"/><circle cx="15" cy="17" r="2.4"/></svg></button></header>
+<main>
+<div id="notice" role="alert"></div>
+<section id="liveBar" hidden>
+ <div><h2 id="nightHeading"></h2><p id="activity"></p></div>
+ <div id="nightActions" class="row">
+  <button class="nightButton primary" id="mcControls" hidden>Server controls</button>
+  <button class="nightButton" id="copy" hidden>Copy address</button>
+  <button class="nightButton" id="save" hidden>Save now</button>
+  <button class="nightButton" id="stop" hidden>Save and stop</button>
+ </div>
+</section>
+<section id="serverHome">
+<section class="harborHero" aria-labelledby="heroTitle">  <svg class="nightSky" aria-hidden="true" viewBox="0 0 590 216" preserveAspectRatio="xMaxYMid slice">
     <defs>
       <linearGradient id="dusk" x1="0" x2="0" y1="0" y2="1">
         <stop stop-color="#141834"/><stop offset=".46" stop-color="#4c498f"/><stop offset=".77" stop-color="#ec8d87"/><stop offset="1" stop-color="#ffcc89"/>
@@ -559,18 +262,20 @@ Game Harbor</div>
     <path d="M275 172h57l-10 7h-38zM307 121v49h-29zm4 9 21 38h-21z" fill="#171d42"/>
   </svg>
 
-<div class="nightContent">
- <div class="nightTag" id="connection">Home network</div>
- <h2 id="nightHeading">Game night</h2>
- <p id="activity">Choose a game to host on this PC.</p>
- <div id="nightActions">
-  <button class="nightButton primary" id="myServers">My servers</button>
-  <button class="nightButton" id="people">Friends &amp; chat</button>
-  <button class="nightButton" id="copy" hidden>Copy address</button>
-  <button class="nightButton primary" id="mcControls" hidden>Server controls</button><button class="nightButton" id="save" hidden>Save now</button>
-  <button class="nightButton" id="stop" hidden>Save and stop</button>
- </div>
-</div></section>
+
+ <h1 id="heroTitle">Host a server</h1>
+ <p>Choose a game to get started.</p>
+</section>
+<div class="games" role="group" aria-label="Choose a game"></div>
+<section id="savedArea">
+ <h2>My servers</h2>
+ <div id="savedList"></div>
+ <p id="savedEmpty" hidden>Your saved servers will appear here.</p>
+ <p id="savedWarning" role="status" hidden></p>
+</section></section>
+<div id="subhead" hidden>
+<button id="backHome" class="back"><svg class="backIcon" aria-hidden="true" viewBox="0 0 24 24"><path d="m10 5-7 7 7 7M3 12h18"/></svg>Servers</button><span aria-hidden="true">/</span><h1 id="pageTitle" tabindex="-1"></h1>
+</div>
 <section id="paired" class="panel gameTools" hidden>
 <!--COMMUNITY-->
 <details><summary>Open a home invitation</summary>
@@ -581,21 +286,16 @@ Game Harbor</div>
 <button class="nightButton" id="openFriend">Open invitation</button>
 <p id="pairNotice" role="status"></p></details>
 </section>
-<style>.extras{display:grid;gap:10px;margin:16px 0}.extras summary{cursor:pointer;font-weight:700;padding:6px}.extras .row{display:flex;flex-wrap:wrap;align-items:center;gap:9px}.extras input[type=checkbox]{width:auto}.extras select,.extras input{max-width:100%}.extras p{overflow-wrap:anywhere}.extras button{cursor:pointer}</style>
-<div class="extras"><div id="nightPanel"></div><div id="storyPanel"></div><div id="trialsPanel"></div><details class="panel" id="modCentre"><summary>My mods &amp; friend packs</summary>
-<p>Choose the same game version as your friends. Keep your original profile and test changes in a copy.</p>
-<div class="row"><button class="nightButton primary" id="openPackHelper">Use a friend’s pack</button><span id="helperMsg" role="status">Have a GH1 or GH2 code? Open Pack Helper.</span></div>
-<div id="modsPanel"></div><div id="prismTools"></div><div id="sourcesPanel"></div><div id="exportPanel"></div></details></div>
-<h1>Start a server</h1>
-<div class="games" role="group" aria-label="Game"></div>
-<div id="notice" role="alert"></div>
+
+<section class="workArea" id="nightPanel" hidden></section>
+<section class="workArea" id="storyPanel" hidden></section>
+<section class="workArea" id="trialsPanel" hidden></section>
+<section id="editor" hidden>
 <section class="config" id="minecraft">
-<div>
- <h2>Server host</h2>
- <div class="panel"><b>This PC</b><p id="address"></p></div>
+<div><h2>Your world</h2>
  <label>World<select id="world"></select></label>
- <div class="row" id="worldActions"><button class="nightButton" id="copyWorld">Copy world</button><input id="copyName" maxlength="60" placeholder="Name for the copy" aria-label="Name for the copy"></div>
  <label id="nameRow">Server name<input id="name" maxlength="60" placeholder="My home server"></label>
+ <p id="address"></p>
  <div id="access" hidden>
   <label>Who can join?
    <select id="joinMode">
@@ -607,16 +307,18 @@ Game Harbor</div>
   <label class="consent"><input type="checkbox" id="accepted"> I accept the Minecraft EULA for this server.</label>
   <button class="link" id="eula">Read Minecraft EULA</button>
  </div>
+ <details id="worldActions"><summary>Copy this world</summary><div class="row"><input id="copyName" maxlength="60" placeholder="Name for the copy" aria-label="Name for the copy"><button class="nightButton" id="copyWorld">Copy world</button></div></details>
 </div>
-<div>
- <h2>Game settings</h2>
- <label>Server profile<select id="serverProfile"></select></label>
- <div class="row profileEdit"><input id="profileName" placeholder="Profile name" aria-label="Profile name" maxlength="60"><button class="nightButton" id="profileSave">Save profile</button><button id="profileRemove" class="link" hidden>Remove</button></div>
- <p id="profileStatus" role="status"></p>
+<div><h2>Game settings</h2>
  <label>Modpack<select id="pack"></select></label>
+ <div class="row inlineActions"><button class="link" id="manageMods"><svg class="pack" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7ZM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5"/></svg>Manage mods</button><button class="link" id="import">Import .mrpack</button></div>
  <label>Minecraft Java<select id="version"></select></label>
  <p id="requirements"></p>
- <div id="options">
+ <p id="lockedPack" hidden>Saved worlds keep their original pack. Select New world to use another pack.</p>
+ <details id="profileTools"><summary>Server profiles</summary> <label>Server profile<select id="serverProfile"></select></label>
+ <div class="row profileEdit"><input id="profileName" placeholder="Profile name" aria-label="Profile name" maxlength="60"><button class="nightButton" id="profileSave">Save profile</button><button id="profileRemove" class="link" hidden>Remove</button></div>
+</details>
+ <details><summary>World rules &amp; performance</summary> <div id="options">
   <div class="settingGrid">
    <label>World type<select id="Mode"><option value="survival">Survival</option><option value="creative">Creative</option><option value="flat">Creative flat</option></select></label>
    <label>Difficulty<select id="Difficulty"><option value="peaceful">Peaceful</option><option value="easy">Easy</option><option value="normal">Normal</option><option value="hard">Hard</option></select></label>
@@ -631,12 +333,12 @@ Game Harbor</div>
    <p>Game Harbor leaves 1 GB of this budget for Java overhead.</p>
    <div class="settingGrid"><label>View distance<select id="View"></select></label><label>Simulation distance<select id="Simulation"></select></label></div>
   </details>
-  <div class="row"><button class="link" id="resetSettings">Reset to defaults</button><button class="nightButton" id="saveSettings">Save settings</button></div>
+  <div class="row"><button class="link" id="resetSettings">Reset to defaults</button></div>
  </div>
- <div class="row"><button class="nightButton" id="import">Import .mrpack</button><button class="nightButton" id="java">Get Java</button>
- <button class="nightButton primary" id="submit">Create server</button></div>
-</div>
-</section>
+</details>
+ <p id="profileStatus" role="status"></p>
+</div></section>
+<div id="mcFoot" class="row"><button class="link" id="java">Get Java</button><button class="nightButton" id="saveSettings">Save settings</button><button class="nightButton primary" id="submit">Create server</button></div>
 <section class="panel gameTools" id="valheimPanel" hidden></section>
 <section class="panel gameTools" id="zomboidPanel" hidden></section>
 <section class="panel gameTools" id="palworldPanel" hidden></section>
@@ -647,42 +349,12 @@ Game Harbor</div>
 <button class="nightButton primary" id="launch">Launch server tool</button></div>
 <p id="toolStatus" role="status"></p>
 </section>
-</main>
-<style>
-[hidden]{display:none!important}
-body{font-family:"Segoe UI",sans-serif}
-main>h1{margin-bottom:14px}
-.config select{appearance:auto}
-.config>div{padding:18px}
-@media(max-height:800px){.nightContent{padding:14px 20px}.game{height:125px}main{padding-top:16px}.config{margin-top:16px}}
-#nightHeading{margin-top:10px}
-#nightActions,.row{display:flex;flex-wrap:wrap;gap:10px}
-button:disabled{opacity:.52;cursor:default}
-.panel,select,input:not([type=checkbox]){background:#191d37;color:#f6f4ff;border:1px solid #393d5d;border-radius:12px;padding:12px 15px;width:100%;font:inherit}
-.panel p{margin:4px 0}
-.config{margin-top:24px;gap:38px}
-.config h2,#tools h2{margin:0 0 13px;font-size:20px}
-.config p,#tools p{color:#bdc3de;font-size:15px}
-.config label{display:block;color:#d8d9ed;font-size:15px;margin:12px 0}
-.config select,.config input:not([type=checkbox]){display:block;margin-top:6px}
-input[type=checkbox]{accent-color:#bca4ff}
-.link{color:#cbb6ff;text-decoration:underline;padding:0}
-#submit{margin-left:auto}
-.settingGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px}
-#options{border-top:1px solid var(--stroke);padding-bottom:18px}
-#options details{margin:8px 0 18px}
-#options summary,.gameTools summary{cursor:pointer;color:var(--accent)}
-#options .row{justify-content:space-between}
-.profileEdit input:not([type=checkbox]),#worldActions input:not([type=checkbox]){flex:1;min-width:130px;margin:0}
-.gameTools{margin-top:22px}
-.gameTools select{appearance:auto}
-#profileStatus:not(:empty){color:#9bf5d2}
-@media(max-width:560px){.settingGrid{grid-template-columns:1fr}}
-#notice:not(:empty){margin-top:14px;padding:12px 16px;border-radius:10px;color:#ffd0bd;background:#412839;white-space:pre-wrap}
-#tools{margin-top:24px;padding:22px}
-#tools .row{margin:18px 0 0}
-#tools p:not(:empty){margin-top:12px}
-.game .gameScene{stroke:none}
-.games{display:grid}
-@media(max-width:800px){.config{grid-template-columns:1fr}.games{grid-template-columns:repeat(2,1fr)}}
-</style>
+</section></main>
+<dialog id="modCentre" aria-labelledby="modTitle">
+<div class="dialogHead"><h2 id="modTitle">Mods &amp; packs</h2><button class="closeModal" aria-label="Close" id="closeMods"><svg><use href="#closeIcon"/></svg></button></div>
+<nav class="modTabs" aria-label="Mod options">
+<button data-tab="packs">Find packs</button><button data-tab="sources">Add mods</button><button data-tab="prism">My profiles</button><button data-tab="inspect">Review mods</button><button data-tab="export">Prepare &amp; share</button><button data-tab="helper">Use a code</button>
+</nav>
+<div id="modsPanel"></div><div id="prismTools"></div><div id="sourcesPanel"></div><div id="exportPanel"></div>
+<div id="helperPanel"><h3>Use a friend’s pack</h3><p id="helperMsg" role="status">Have a GH1 or GH2 code? Open Pack Helper to review the pack and install a copy.</p><button class="nightButton primary" id="openPackHelper">Open Pack Helper</button></div>
+</dialog>

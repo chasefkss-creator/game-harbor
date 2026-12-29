@@ -1,6 +1,6 @@
-# Game Harbor for Windows · Lighthouse Preview 9
+# Game Harbor for Windows · Lighthouse Preview 10
 
-## [Download Game Harbor for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.9/Game-Harbor-Lighthouse-Setup-x64.exe)
+## [Download Game Harbor for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.10/Game-Harbor-Lighthouse-Setup-x64.exe)
 
 Run **Game-Harbor-Lighthouse-Setup-x64.exe** on Windows 10 or 11. Choose your trusted home network and click **Install Game Harbor**. The installer opens the lighthouse dashboard and adds Game Harbor to Start. Setup installs Microsoft WebView2 if needed.
 
@@ -29,11 +29,13 @@ Minecraft Java 26.3 players joined in both directions through an internet relay 
 
 Game Harbor includes no game or mod binaries. Files are downloaded on demand from Mojang, Fabric and Modrinth. This Windows preview focuses on Minecraft Java. Game Night, Open Door and photo sharing are home-network features. No router changes are made. Steam Workshop support depends on the game. The Prism tools are for Minecraft Java.
 
-## My mods & friend packs
+## Mods and friend packs
+
+Open **Minecraft → Game settings → Modpack**. Choose a preset, browse more packs or use **Manage mods**. A saved world keeps its own pack. Select **New world** to start with a different one. **World tools** opens Game Night, World Story and backups.
 
 Install Prism Launcher separately and select an existing Fabric profile. Close Prism and Minecraft before editing mods or memory. Review files from Modrinth, an approved CurseForge key or your Downloads folder. Add mods to a new copy. Only install code from authors you trust. Windows protects the optional key for your Windows account.
 
-Use **Share your Prism mods** to review the player and server files. Share the published GH1 code, or send a custom GH2 code with its matching .mrpack file. A code identifies the pack and grants no server access. Only mods and loader versions are covered. Extra configuration, worlds, accounts and mod binaries stay on the host. On Windows choose **Use a friend’s pack** and follow Pack Helper. Close the helper when done. Some files require a manual download from the author.
+Use **Manage mods → Prepare & share** to review the player and server files. Share the published GH1 code, or send a custom GH2 code with its matching .mrpack file. A code identifies the pack and grants no server access. Only mods and loader versions are covered. Extra configuration, worlds, accounts and mod binaries stay on the host. On Windows choose **Use a friend’s pack** and follow Pack Helper. Close the helper when done. Some files require a manual download from the author.
 
 After accepting a Minecraft relay invite under **Friends & chat → Invitations**, use **Play in Prism** and choose an installed profile. Game Harbor checks the Minecraft version. Check your mods with your friend before you launch. Keep both dashboards and the invitation open.
 

@@ -37,7 +37,7 @@ func TestSocialUI(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer svc.Close()
-	a := &app{home: home, host: minecraft.New(), packs: []minecraft.Pack{minecraft.Vanilla("")}}
+	a := &app{home: home, host: minecraft.New(), packs: append([]minecraft.Pack{minecraft.Vanilla("")}, minecraft.Presets()...)}
 	a.community.Home = home
 	defer a.community.Close()
 	v := webview.NewWithOptions(webview.WebViewOptions{DataPath: home, WindowOptions: dashboardSize()})
@@ -79,7 +79,33 @@ initializeDashboard();
  el("socialTabs").lastChild.click();el("mcName").value="HarborTest";el('savePerson').click();
  await wait(()=>el("socialStatus").textContent==="Profile saved.");
  el("getDevice").click();await wait(()=>el("socialSecret").textContent.includes("GH7/"));
- await wait(()=>["nightPanel","modsPanel","trialsPanel","storyPanel","prismTools","exportPanel","sourcesPanel"].every(id=>el(id).children.length));for(const game of ["zomboid","palworld","valheim","terraria","minecraft"])selectGame(game);
+ await wait(()=>["nightPanel","modsPanel","trialsPanel","storyPanel","prismTools","exportPanel","sourcesPanel"].every(id=>el(id).children.length));
+ el("myServers").click();
+ const visible=id=>!!el(id).getClientRects().length;
+ if(!home()||document.querySelectorAll(".games .game").length!==5||["modCentre","editor","nightPanel","trialsPanel","storyPanel","paired"].some(visible))throw Error("Unexpected home panels");
+ document.querySelector('.game[data-id=minecraft]').click();
+ if(!visible("pack")||!el("pack").closest("#minecraft")||visible("serverHome"))throw Error("Missing modpack in game settings");
+ const setPack=value=>{el("pack").value=value;el("pack").dispatchEvent(new Event("change"))};
+ const fo=library.packs.findIndex(p=>p.Name.includes("Fabulously Optimized")&&p.Game==="26.3");
+ if(fo<0)throw Error("Missing 26.3 preset");
+ el("name").value="Test server";
+ setPack(String(fo));
+ if(el("version").value!=="26.3"||!el("version").disabled)throw Error("Wrong pack version");
+ for(const [action,id] of [["browse","modsPanel"],["mods","sourcesPanel"]]){
+   setPack(action);
+   if(!el("modCentre").open||!visible(id)||el("pack").selectedIndex!==fo)throw Error("Modpack menu "+action);
+   el("closeMods").click();
+ }
+ el("manageMods").click();
+ if(!el("modCentre").open||!visible("modsPanel")||el("name").value!=="Test server")throw Error("Lost server settings");
+ el("closeMods").click();
+ el("backHome").click();
+ for(const button of document.querySelectorAll("[data-tool]")){
+   button.click();
+   if(!visible(button.dataset.tool)||visible("serverHome"))throw Error("Tool navigation "+button.dataset.tool);
+   el("backHome").click();
+ }
+ for(const game of ["zomboid","palworld","valheim","terraria","minecraft"])selectGame(game);
 await wait(()=>el("terraWorld")&&el("mcPanel").textContent.includes("Make it rain"));
 qaResult("ok");
 })().catch(e=>qaResult(String(e)));

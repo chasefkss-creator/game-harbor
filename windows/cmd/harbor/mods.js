@@ -112,19 +112,7 @@ function initMods() {
     node.append(row);
     return node;
   }
-  async function usePack({pack, index}) {
-    const count = (pack.Mods || []).length;
-    if (active) {
-      if (library) library.packs[index] = pack;
-      return pack.Name + " is ready. Stop the current server, then choose it for a new world.";
-    }
-    selectGame("minecraft");
-    await load("");
-    el("pack").selectedIndex = index;
-    describePack();
-    el("minecraft").scrollIntoView({block:"nearest"});
-    return pack.Name + " is selected for a new server with " + count + " server mods. Save a server profile to keep it for later.";
-  }
+  async function usePack(result) { return finishPack(result); }
 
   // Prism
   async function loadPrism() {
@@ -208,7 +196,7 @@ function initMods() {
         chosen.push([item.workshop, names[i] || names[0], places[i]]);
     }
     if (!chosen.length) throw Error("Select at least one Mod ID.");
-    selectGame("zomboid");
+    if(selected!=="zomboid")throw Error("Choose Project Zomboid first.");
     // The form fills in its saved profile after its first status request.
     const field = name => el("zomboidPanel").querySelector('[name="'+name+'"]');
     for (let n = 0; n < 50 && !field("profile")?.options.length; n++) await new Promise(done => setTimeout(done, 100));
@@ -227,6 +215,7 @@ function initMods() {
     }
     if (rows.length > 100) throw Error("Use up to 100 mod entries per server.");
     text.value = rows.map(key).join("\n");
+    el("modCentre").close();
     text.scrollIntoView({block:"center"});
     text.focus({preventScroll:true});
     return added + " entries added to the server form. Choose Save profile to keep them." + (left ? " " + left + " items had no Mod ID selected." : "");

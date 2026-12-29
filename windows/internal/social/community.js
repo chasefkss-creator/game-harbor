@@ -25,6 +25,7 @@ function startCommunity(rpc){
  function render(){
   const s=state,me=s.Me?.Name,alerts=s.Alerts||0;
   $('welcome').hidden=!!me;$('signedIn').hidden=!me;
+  $('communityTitle').hidden=!me && !!$('communityNav');
   $('communityTitle').textContent=me?name(s.Me):'Friends & chat';
   $('people').textContent='Friends & chat'+(alerts?' ('+alerts+')':'');
   if(!me){priorInbox=undefined;$('liveInvites').replaceChildren();return;}

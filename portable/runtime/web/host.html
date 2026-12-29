@@ -493,6 +493,109 @@ a.nightButton{text-decoration:none}
  .game .unavailable{left:6px;font-size:10px}
  .game{padding:9px}
 }
+.harborBar{display:flex;align-items:center;gap:clamp(16px,4vw,52px);padding:0 max(4vw,calc((100% - 1080px)/2));height:72px;border-bottom:1px solid #272942;background:#101226;position:relative;z-index:15}
+.harborBar .brand{color:#faf9ff;white-space:nowrap;padding:0;display:flex;align-items:center;gap:10px;font-size:21px;font-weight:700;letter-spacing:-.7px;text-decoration:none}
+.harborBar .brand svg{width:35px;height:35px;stroke:none}
+.harborNav{display:flex;align-items:stretch;gap:clamp(12px,2.5vw,32px);height:100%}
+.harborNav>button,.harborNav>a,.harborNav>details>summary{display:flex;align-items:center;justify-content:center;border:0;border-bottom:3px solid transparent;padding:3px 1px 0;background:none;text-decoration:none;gap:8px;position:relative;font-size:15px;font-weight:600;color:#b9bdd9;white-space:nowrap;height:100%;cursor:pointer;list-style:none}
+.harborNav>button:hover,.harborNav>a:hover,.harborNav>details>summary:hover,.harborNav details[open]>summary{color:white}
+.harborNav>[aria-current],.harborNav>details[aria-current]>summary{border-color:#b099ff;color:#d1beff}
+.harborNav svg,.harborBar .net svg{width:18px;height:18px;stroke-width:1.85}
+.harborNav .drop{width:15px}
+.harborBar .net{display:flex;align-items:center;gap:10px;margin-left:auto;background:none;color:#c3c8e1;font-size:14px;padding:8px 0;white-space:nowrap;text-decoration:none}
+.harborBar .net i{width:8px;height:8px;border-radius:50%;background:#73dec0;box-shadow:0 0 0 4px #68f5c211}
+.harborBar .net.offline i{background:#ffb682}
+.harborBar .net svg{margin-left:6px;color:#c5bfeb}
+.harborNav>details{position:relative;display:block}
+.harborNav>details[open]>summary .drop{transform:rotate(180deg)}
+.harborMenu{position:absolute;z-index:30;top:calc(100% - 6px);right:-14px;width:min(300px,90vw);border:1px solid #404464;background:#1c203c;padding:6px;border-radius:16px;box-shadow:0 18px 42px #02051cb3}
+.harborMenu button,.harborMenu a{display:flex;align-items:center;gap:13px;text-align:left;width:100%;padding:11px 12px;border:0;border-radius:10px;background:none;font-size:15px;color:#fcfbff;font-weight:600;text-decoration:none}
+.harborMenu :is(button,a):hover{background:#303657}
+.harborMenu svg{color:#bea4ff;width:21px;height:21px}
+.harborMenu small{display:block;font-size:13px;color:#b7bbdb;font-weight:400;margin-top:1px}
+.harborHero{background:radial-gradient(ellipse at left top,#3e3174,transparent 70%),linear-gradient(120deg,#282259,#212652 70%);overflow:hidden;border-radius:20px;isolation:isolate;position:relative;min-height:clamp(124px,14vw,168px);display:flex;flex-direction:column;justify-content:center;padding:24px 3.3%;margin:0 0 18px;box-shadow:inset 0 0 0 1px #c4b3ff1f}
+.harborHero svg.nightSky{position:absolute;right:0;top:0;width:min(64%,clamp(350px,44vw,520px));height:100%;stroke:none;z-index:-1;mask-image:linear-gradient(90deg,transparent 1%,#000 47%)}
+.harborHero h1{font-size:clamp(26px,3vw,35px);line-height:1.2;font-weight:700;margin:0;color:#fff;letter-spacing:-1.15px}
+.harborHero p{color:#d3d6f2;font-size:16px;margin:7px 0 0;line-height:1.4;max-width:49%}
+main{width:min(1080px,92%);padding:26px 0 44px;margin:auto}
+main .games{display:grid;gap:clamp(9px,1.35vw,16px);grid-template-columns:repeat(5,minmax(0,1fr))}
+main .game{align-items:flex-end;padding:clamp(12px,1.4vw,17px);height:clamp(133px,14.7vw,173px);box-shadow:0 6px 14px #06081740;transition:transform .18s,filter .18s;isolation:isolate}
+main .game,main .game:after{border-radius:16px}
+main .game:hover{transform:translateY(-3px);filter:brightness(1.12)}
+main .game:before{background:linear-gradient(0deg,#090d22fa 0%,#080d219e 29%,transparent 70%)}
+main .game strong{font-size:clamp(16px,1.7vw,20px);line-height:1.15;font-weight:650;letter-spacing:-.45px}
+main .game small{display:block;margin-top:4px;font-size:13px;color:#dedff9}
+main .game .check{display:none}
+main .game canvas, main .game .gameScene{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:cover;object-position:73% 52%;stroke:none;z-index:-2}
+main .game:after{box-shadow:inset 0 0 0 1px #b7c4ff38}
+main .game:focus-visible{outline:3px solid #c7aeff;outline-offset:3px}
+@media(max-height:715px){.harborBar{height:61px}main{padding-top:18px}.harborHero{min-height:115px;padding-block:20px;margin-bottom:15px}main .game{height:127px}.harborHero svg.nightSky{width:min(62%,390px)}}
+@media(max-width:940px){.harborBar{gap:22px}.harborNav{gap:16px}.harborNav>button,.harborNav>a,.harborNav>details>summary{font-size:14px}.harborBar .brand{font-size:19px}.harborBar .net span{display:none}.harborBar .net{gap:6px}}
+@media(max-width:760px){main{width:93%;padding-top:17px}.harborBar{height:auto;min-height:0;flex-wrap:wrap;column-gap:14px;row-gap:0;padding:8px 3.5% 0}.harborNav{width:100%;order:5;justify-content:space-between;gap:4px;height:48px}.harborBar .net span{display:inline}.harborNav>button,.harborNav>a,.harborNav>details>summary{gap:5px}.harborHero p{font-size:14px}.harborHero{padding:20px 4%}.harborHero h1{font-size:24px}main .games{grid-template-columns:repeat(3,minmax(0,1fr))}main .game{height:120px}.harborMenu{right:0}}
+@media(max-width:510px){.harborNav>button,.harborNav>a,.harborNav>details>summary{font-size:13px}.harborNav>button>svg,.harborNav>a>svg,.harborNav>details>summary>svg:not(.drop){display:none}.harborHero p{max-width:55%;font-size:13px}.harborHero h1{font-size:21px}.harborHero svg.nightSky{width:61%;mask-image:linear-gradient(90deg,transparent,#000 60%)}main .games{grid-template-columns:repeat(2,minmax(0,1fr))}main .game:last-child:nth-child(odd){grid-column:span 2;height:94px}}
+@media(prefers-reduced-motion:reduce){main .game{transition:none}main .game:hover{transform:none}}
+
+.harborBar{column-gap:clamp(16px,3vw,39px)}
+.harborBar #profile{margin-left:auto}
+.harborBar #profile b{max-width:130px}
+.harborBar #nightChatNav{margin-left:auto}
+.harborBar #nightChatNav:not([hidden])+#profile{margin-left:0}
+.harborMenu{max-height:min(74vh,540px);overflow:auto}
+#owner #hostTools:not([hidden]){display:block}
+#owner #hostTools a{padding:11px 12px;font-size:15px;text-align:left}
+#change{vertical-align:middle}
+#create .host{margin-top:18px}
+#create .config .pick{width:calc(100% - 118px);min-width:0}
+#create .config select{padding-left:12px}
+#create .config .field{white-space:nowrap}
+#create .config .host strong{white-space:normal;overflow-wrap:anywhere}
+#create .config .host>span:nth-child(2){min-width:0}
+#change:focus:not(:focus-visible){outline:none}
+#adminTools{border-top:1px solid #393e5d;margin-top:5px;padding:6px}
+#adminTools a{font-size:14px;color:#c4cbe8;padding-block:8px}
+#gameNight:not(.hasNight):not(.planning){display:none}
+#gameNight .nightSky{display:none}
+#gameNight .nightContent{width:100%}
+#gameNight:before{display:none}
+#gameNight{margin-top:20px}
+#choose.harborHero{margin:0 0 18px}
+#choose .desktop{display:inline}
+#create:not(.settings) :is(.config,footer,#valheim,#dedicated,#change,#setupTitle,#reason,#setUpJava),#create.settings :is(.games,#choose,#savedServers),#create .progress,#next{display:none}
+#create.settings #change{display:inline-flex;align-items:center;color:#c9baff;margin:0 14px 0 0;gap:8px;padding:6px 0;font-size:15px}
+#create.settings #setupTitle{display:inline;font-size:25px;vertical-align:middle;margin:0}
+#create .game.active{outline:none;box-shadow:0 6px 14px #06081740}
+#create .game.active:after{box-shadow:inset 0 0 0 1px #b7c4ff38}
+#savedServers{margin-top:28px}
+#savedServers .line{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap}
+#savedServers h2{font-size:22px;margin:0}
+#history{display:flex;width:auto;font-size:14px;color:#c4b0ff;margin:0}
+#history b{font-size:14px;display:inline}
+#recent{margin-top:11px}
+#recent p{color:var(--muted);border-top:1px solid #343859;padding-top:16px}
+#recent button{width:100%;text-align:left;background:#161a30;display:flex;align-items:center;gap:16px;padding:14px 18px;border:1px solid #303453;border-bottom:0}
+#recent button:hover{background:#242744}
+#recent button:first-child{border-radius:15px 15px 0 0}
+#recent button:last-child{border-radius:0 0 15px 15px;border-bottom:1px solid #303453}
+#recent button:only-child{border-radius:15px}
+#recent strong{display:block;font-weight:620;font-size:16px}
+#recent small{font-size:13px;color:var(--muted)}
+#recent b{font-size:13px;color:#bcc6e4;font-weight:500;margin-left:auto}
+#recent .thumb{position:relative;width:66px;height:46px;overflow:hidden;flex:none;border-radius:8px}
+#recent .thumb canvas{position:static;object-fit:cover;object-position:70%;width:100%;height:100%}
+#recent .thumb:after{display:none}
+#joinGuide{display:none}
+#joinGuide[open]{display:block;margin:20px 0}
+#packInfo{display:block;line-height:1.5;color:#bfcae9;margin-bottom:12px;overflow-wrap:anywhere}
+#editionLinks{justify-content:flex-start;align-items:center;gap:14px;margin:0 0 14px;padding:3px 0;background:none;border:0}
+#editionLinks a,#editionLinks button{font-size:14px;font-weight:550;padding:2px;color:#cbb6ff}
+#editionLinks #pickVanilla{display:none}
+#activeServers,#serverControlPanels{margin-top:24px}
+#activeServers>h2,#serverControlPanels>h2{font-size:20px}
+#activeServers>.intro{display:none}
+@media(max-width:940px){.harborBar .profile b{display:none}.harborBar #nightChatNav{width:27px;padding:0}.harborBar #nightChatNav b{display:none}}
+@media(max-width:760px){.harborBar .profile{display:flex}.harborBar .profile b{display:block}.harborBar #profile{max-width:36vw}.harborBar #profile span{width:28px;height:28px}.harborNav>details>summary{padding-inline:0}#recent .thumb{width:46px;height:42px}#recent button{padding:12px;gap:12px}#recent button b{display:none}}
+@media(max-width:510px){#savedServers h2{font-size:19px}.harborBar #profile b{display:none}.harborBar .brand{font-size:18px}#create.settings #setupTitle{font-size:20px}.harborBar{column-gap:8px}#recent .thumb{display:block}#recent .thumb canvas{display:block}}
+
 </style></head>
 <body>
 <svg style="position:absolute;width:0;height:0" xmlns="http://www.w3.org/2000/svg">
@@ -534,34 +637,49 @@ a.nightButton{text-decoration:none}
 <symbol id="drop" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
 <symbol id="tick" viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></symbol>
 </svg>
-<header><div class="brand">
+<header class="harborBar"><div class="brand">
 <svg viewBox="0 0 40 40"><path d="M3 25 21 3v23H3Z" fill="#b692ff"/><path d="M24 10 37 26H24Z" fill="#8059ff"/><path d="M3 29h34l-5 6H9Z" fill="#9b73ff"/><path d="M21 3v23H11Z" fill="#9064fa"/></svg>
 Game Harbor</div>
-<a href="/friends" class="history" id="friendsNav" title="Friends and Open Door" aria-label="Friends and Open Door"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 20v-1c0-3 3-5 7-5s7 2 7 5v1M16 4.5a3.5 3.5 0 0 1 0 7m2 3q4 1 4 5"/></svg><b>Friends</b></a>
+<nav class="harborNav" aria-label="Main">
+<button id="serversHome" aria-current="page"><svg class="servers" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.2M7 17h.2"/></svg>Servers</button>
+<a id="friendsNav" href="/friends"><svg class="chat" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 11c0 4.8-4.1 8.5-9.1 8.5a10 10 0 0 1-4.1-.8L3 20l1.25-4.5A8.2 8.2 0 0 1 3 11a9 8.5 0 0 1 18 0Z"/><path d="M8.5 11h.1m3.3 0h.1m3.3 0h.1"/></svg><span>Friends</span></a>
+<details id="owner"><summary><svg class="tools" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M17.5 14v7m-3.5-3.5h7"/></svg>World tools<svg class="drop" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></summary>
+<div class="harborMenu">
+<div id="hostTools" hidden>
+<button id="openGameNight"><svg class="calendar" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4m8-4v4m-8 8h3m2 0h3"/></svg><span>Game Night<small>Play now or plan a session</small></span></button>
+<a href="/friends"><svg class="chat" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 11c0 4.8-4.1 8.5-9.1 8.5a10 10 0 0 1-4.1-.8L3 20l1.25-4.5A8.2 8.2 0 0 1 3 11a9 8.5 0 0 1 18 0Z"/><path d="M8.5 11h.1m3.3 0h.1m3.3 0h.1"/></svg><span>Friends &amp; Open Door<small>Invite people and manage access</small></span></a>
+<a href="/safe-copy"><svg class="backup" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5v6h6M4 10a8.5 8.5 0 1 1 .6 6M12 8v5l3 2"/></svg>Safe Copy &amp; backups</a>
+</div>
+<a href="/story"><svg class="book" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>World Story</a>
+<button id="showJoinGuide"><svg class="servers" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.2M7 17h.2"/></svg>How to join</button>
+<div id="adminTools" hidden>
+<a href="/friends#invite">Invite a friend</a>
+<a href="/approvals">Approvals</a>
+<a href="/games">Game addresses</a>
+<a href="/minecraft">Set up Minecraft</a>
+<a href="/help">Connection help</a>
+</div>
+</div></details>
+</nav>
 <button id="nightChatNav" class="history" title="Game Night chat" aria-label="Game Night chat" aria-haspopup="dialog" hidden><svg aria-hidden="true"><use href="#chatIcon"/></svg><b>Chat</b><span class="unread" id="nightNavBadge" hidden></span></button>
-<button class="history" id="history" aria-label="My requests" title="My requests" hidden><svg viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 1.5 7M12 7v5l4 2"/></svg><b>My requests</b></button>
 <div class="profile" id="profile" hidden><span id="initial"></span><b id="name"></b></div>
-<details class="owner" id="owner" hidden>
-  <summary aria-label="the host’s shortcuts"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></summary>
-  <div><a href="/invite">Invite a friend</a><a href="/approvals">Approvals</a><a href="/safe-copy">Safe Copy</a><a href="/minecraft">Set up Minecraft</a><a href="/help">Connection help</a></div>
-</details>
 </header>
 <main>
-<div class="hostStatus"><p class="hostName">Connected to <strong>__PC_NAME__</strong></p>
-<a href="/story"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14M5 9l4 1m-4 3 4 1"/></svg>World Story</a></div>
-<nav id="hostTools" class="nightLine" hidden style="margin-bottom:16px">
-<a class="nightButton primary" href="/friends#invite">Invite a friend</a>
-<a class="nightButton" href="/approvals">Approvals</a>
-<a class="nightButton" href="/games">Game addresses</a>
-<a class="nightButton" href="/help">Connection help</a>
-<a class="nightButton" href="/safe-copy">Safe Copy</a>
-<a class="nightButton" href="/terraria">Terraria</a><a class="nightButton" href="/games#community">Friends &amp; chat</a>
-</nav>
 <p id="nightNotice" role="status"></p>
 <a id="directInvite" class="nightButton" style="margin-bottom:12px;color:#a7f2da" hidden>You're invited to Game Night · View invitation →</a>
 <button type="button" id="nightCurrent" class="nightButton" hidden>View current Game Night</button>
-<section id="gameNight" aria-labelledby="nightHeading" tabindex="-1" hidden>
-  <svg class="nightSky" aria-hidden="true" viewBox="0 0 590 216" preserveAspectRatio="xMaxYMid slice">
+<a id="arrivals"href="/players" target="_top" style="display:block;color:#c5adff;margin-bottom:12px" hidden></a>
+<p id="loading" role="status">Checking games on the host PC…</p>
+<div class="alert" id="network" role="alert" hidden><span></span><button id="retry">Retry</button></div>
+<div class="alert" id="problem" role="alert" hidden><span></span><button id="dismiss">Dismiss</button></div>
+<section id="requests" hidden>
+  <div class="line"><h1 id="requestTitle">My requests</h1>
+    <button class="new" id="new"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>New server</button>
+  </div>
+  <div id="list" aria-live="polite"></div>
+</section>
+<section id="create" hidden>
+<div id="choose" class="harborHero">  <svg class="nightSky" aria-hidden="true" viewBox="0 0 590 216" preserveAspectRatio="xMaxYMid slice">
     <defs>
       <linearGradient id="dusk" x1="0" x2="0" y1="0" y2="1">
         <stop stop-color="#141834"/><stop offset=".46" stop-color="#4c498f"/><stop offset=".77" stop-color="#ec8d87"/><stop offset="1" stop-color="#ffcc89"/>
@@ -593,80 +711,13 @@ Game Harbor</div>
     <g fill="#0b1026"><use href="#fir" x="528" y="95"/><use href="#fir" x="566" y="110"/><use href="#fir" x="535" y="114"/></g>
     <path d="M275 172h57l-10 7h-38zM307 121v49h-29zm4 9 21 38h-21z" fill="#171d42"/>
   </svg>
-  <div class="nightContent">
-    <div class="nightTag"><svg aria-hidden="true"><use href="#calendarIcon"/></svg><span id="nightTag"></span></div>
-    <h2 id="nightHeading"></h2>
-    <p id="nightDetails" hidden></p>
-    <p id="nightPeople" hidden></p>
-    <p id="nightNote"></p>
-    <div id="nightJoin" class="nightLine" hidden>
-      <span id="nightLocalLabel">At home</span><code id="nightAddress"></code><button class="nightButton" id="nightCopyAddress"><svg aria-hidden="true"><use href="#copyIcon"/></svg><span id="nightCopyLabel">Copy address</span></button>
-    </div>
-    <div class="nightLine" id="nightActions">
-      <div id="nightResponses" class="nightLine" role="group" aria-label="RSVP" hidden>
-        <button class="nightButton" id="nightIn">I’m in</button>
-        <button class="nightButton" id="nightMaybe">Maybe</button>
-        <button class="nightLink" id="nightLeave">Clear RSVP</button>
-      </div>
-      <button class="nightButton primary" id="nightNow" aria-haspopup="dialog" hidden>Play now</button>
-      <button class="nightButton" id="nightPlan" aria-haspopup="dialog" hidden>Plan a game night</button>
-      <a class="nightButton primary" id="nightPrepare" href="/minecraft" hidden>Set up Minecraft</a>
-      <button class="nightButton primary" id="nightPlay" type="button" data-away aria-haspopup="dialog" hidden>Invite friends to play</button>
-      <a class="nightButton" id="nightFile" hidden download>Download pack to attach</a>
-      <button class="nightButton" id="nightPack" type="button" hidden>Copy pack code</button>
-      <button class="nightButton primary" id="nightDiscord" hidden><svg aria-hidden="true"><use href="#copyIcon"/></svg><span id="nightDiscordLabel">Copy Discord invite</span></button>
-      <button class="nightButton" id="nightChat" aria-haspopup="dialog" hidden><svg aria-hidden="true"><use href="#chatIcon"/></svg>Chat<span class="unread" id="nightBadge" hidden></span></button>
-      <button class="nightLink" id="nightCancel" aria-haspopup="dialog" hidden>Cancel plan</button>
-    </div>
-    <p id="nightError" role="status"></p>
-    <nav class="editionLinks" id="editionLinks" aria-label="Minecraft options" hidden>
-      <a href="/packs">Java modpacks</a>
-      <a href="/workshop">My mods</a>
-      <button class="nightLink" type="button" id="pickVanilla" aria-haspopup="dialog">Java versions</button>
-      <a href="/bedrock">Bedrock invites</a>
-    </nav>
-    <textarea id="nightManual" readonly hidden aria-label="Select and copy" rows="3"></textarea>
-  </div>
-</section>
-<section id="activeServers" aria-labelledby="activeServerHeading" hidden>
-  <h2 id="activeServerHeading">Active servers</h2>
-  <p class="intro">Choose <b>How to join</b> beside a running server for the steps to follow in your game.</p>
-  <div id="activeServerList"></div>
-  <p id="activeServerError" role="alert" hidden></p>
-</section>
-<section id="serverControlPanels" aria-labelledby="serverControlHeading" hidden>
-  <h2 id="serverControlHeading">Server controls</h2>
-  <div id="serverControlList"></div>
-</section>
-<a id="arrivals"href="/players" target="_top" style="display:block;color:#c5adff;margin-bottom:12px" hidden></a>
-<p id="loading" role="status">Checking games on the host PC…</p>
-<div class="alert" id="network" role="alert" hidden><span></span><button id="retry">Retry</button></div>
-<div class="alert" id="problem" role="alert" hidden><span></span><button id="dismiss">Dismiss</button></div>
-<details id="joinGuide" hidden>
-  <summary><svg aria-hidden="true"><path d="M14 12H3m6-6 6 6-6 6M15 3h5v18h-5"/></svg>Join a friend’s server</summary>
-  <p><b>Already running?</b> Choose <b>How to join</b> under Active servers. If it’s missing, ask the host for an invite.</p>
-  <p><b>Invited on Discord?</b> Open the private link in your message and follow the steps in your game.</p>
-  <p><b>Minecraft Java</b> · Open Multiplayer → Direct Connection. Paste the server address and choose Join Server.</p>
-  <p><b>Have a 12-character Game Harbor code?</b> Choose your game and paste the code.</p>
-  <div class="nightLine">
-    <button type="button" class="nightButton" data-code-game="valheim">Valheim</button>
-    <button type="button" class="nightButton" data-code-game="zomboid">Project Zomboid</button>
-    <button type="button" class="nightButton" data-code-game="palworld">Palworld</button>
-  </div>
-</details>
-<section id="requests" hidden>
-  <div class="line"><h1 id="requestTitle">My requests</h1>
-    <button class="new" id="new"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>New server</button>
-  </div>
-  <div id="list" aria-live="polite"></div>
-</section>
-<section id="create" hidden>
-<h1 id="choose">Start a server</h1>
-<button id="change" class="mobile"><svg viewBox="0 0 24 24"><path d="m14 5-7 7 7 7"/></svg>Change game</button>
+<h1>Host a server</h1><p>Choose a game to get started.</p></div>
+<button id="change" class="mobile"><svg viewBox="0 0 24 24"><path d="m14 5-7 7 7 7"/></svg>Servers</button>
 <h1 class="mobile setupTitle" id="setupTitle"></h1>
-<p class="intro"><span class="desktop">Pick a game, check the settings, then start the server or send a request.</span><span class="mobile">Pick a game and tap Continue to set up your server.</span></p>
 <div class="games" role="group" aria-label="Game"></div>
-<p id="reason" role="status"></p>
+<section id="savedServers"><div class="line"><h2>My servers</h2><button class="history" id="history" aria-label="My requests" title="My requests" hidden><svg viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 1.5 7M12 7v5l4 2"/></svg><b>My requests</b></button>
+</div><div id="recent"></div></section>
+<p id="reason" role="status"></p><a class="nightButton" id="setUpJava" hidden href="/minecraft">Set up Minecraft</a>
 <button id="next" class="submit mobile">Continue<svg viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
 <section id="valheim" hidden aria-label="Valheim worlds">
 <p id="vhLoading" role="status">Checking Valheim servers…</p>
@@ -786,22 +837,82 @@ Game Harbor</div>
 </section>
 <div class="config">
 <div>
-<h2>Server host</h2>
-<div class="host active"><span class="glyph"><svg class="device" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><path d="M6 6.5h.3m-.3 11h.3M16 6.5h2m-2 11h2"/></svg></span><span><strong>__PC_NAME__</strong><small>Linux · The host approves requests.</small></span><i class="check"><svg><use href="#tick"/></svg></i></div>
+<h2>Your world</h2>
+<label class="field"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4" ry="10"/><path d="M2 12h20"/></svg>World<span class="pick"><select id="world"></select><svg><use href="#drop"/></svg></span></label>
+<label class="field"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>Duration<span class="pick"><select id="hours"><option value="0" selected>Until stopped</option><option value="1">1 hour</option><option value="2">2 hours</option><option value="4">4 hours</option></select><svg><use href="#drop"/></svg></span></label>
+<div class="host active"><span class="glyph"><svg class="device" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><path d="M6 6.5h.3m-.3 11h.3M16 6.5h2m-2 11h2"/></svg></span><span><strong>__PC_NAME__</strong><small id="hostNote">Linux · The host approves requests.</small></span><i class="check"><svg><use href="#tick"/></svg></i></div>
 </div>
 <div>
 <h2>Game settings</h2>
-<label class="field"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4" ry="10"/><path d="M2 12h20"/></svg>World<span class="pick"><select id="world"></select><svg><use href="#drop"/></svg></span></label>
 <div class="field"><svg viewBox="0 0 24 24"><path d="m12 2 10 5v10l-10 5L2 17V7zm0 20V12L2 7m10 5 10-5M7 4.5l10 5"/></svg>Modpack
   <span id="guestPack">Vanilla</span>
+  <span class="pick" id="packPicker" hidden><select id="modpack" aria-label="Modpack" aria-describedby="packInfo"></select><svg><use href="#drop"/></svg></span>
 </div>
-<a href="/packs" id="choosePack" class="packLink" hidden>Choose a modpack instead →</a>
-<label class="field"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>Duration<span class="pick"><select id="hours"><option value="0" selected>Until stopped</option><option value="1">1 hour</option><option value="2">2 hours</option><option value="4">4 hours</option></select><svg><use href="#drop"/></svg></span></label>
+<label class="field" id="javaVersionField" hidden><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 10h16M10 10v10"/></svg>Version<span class="pick"><select id="javaVersion" aria-label="Minecraft Java version"></select><svg><use href="#drop"/></svg></span></label>
+    <nav class="editionLinks" id="editionLinks" aria-label="Minecraft options" hidden>
+      <a href="/packs">Browse packs</a>
+      <a href="/workshop">Manage mods</a>
+      <button class="nightLink" type="button" id="pickVanilla" aria-haspopup="dialog">Java versions</button>
+      <a href="/bedrock">Bedrock invites</a>
+    </nav>
+<small id="packInfo" role="status" hidden></small>
 <details id="serverSettings"></details>
 </div>
 </div>
-<footer><aside><svg viewBox="0 0 24 24"><path d="M5 15v-5a7 7 0 0 1 14 0v5l2 3H3l2-3M10 21q2 2 4 0"/></svg><div><b>Check progress in Requests.</b>Once approved, you can copy the address or stop the server there.</div></aside><button class="submit" id="submit">Send request<svg viewBox="0 0 24 24"><path d="M22 2 11 13M22 2l-5 20-6-9-9-6Z"/></svg></button></footer>
+<footer><aside><svg viewBox="0 0 24 24"><path d="M5 15v-5a7 7 0 0 1 14 0v5l2 3H3l2-3M10 21q2 2 4 0"/></svg><div><b>Check progress in Requests.</b><span id="launchNote">Once approved, you can copy the address or stop the server there.</span></div></aside><button class="submit" id="submit"><span id="launchAction">Send request</span><svg viewBox="0 0 24 24"><path d="M22 2 11 13M22 2l-5 20-6-9-9-6Z"/></svg></button></footer>
 <div class="mobile progress" aria-hidden="true"><span></span><span></span></div>
+</section>
+<details id="joinGuide" hidden>
+  <summary><svg aria-hidden="true"><path d="M14 12H3m6-6 6 6-6 6M15 3h5v18h-5"/></svg>Join a friend’s server</summary>
+  <p><b>Already running?</b> Choose <b>How to join</b> under Active servers. If it’s missing, ask the host for an invite.</p>
+  <p><b>Invited on Discord?</b> Open the private link in your message and follow the steps in your game.</p>
+  <p><b>Minecraft Java</b> · Open Multiplayer → Direct Connection. Paste the server address and choose Join Server.</p>
+  <p><b>Have a 12-character Game Harbor code?</b> Choose your game and paste the code.</p>
+  <div class="nightLine">
+    <button type="button" class="nightButton" data-code-game="valheim">Valheim</button>
+    <button type="button" class="nightButton" data-code-game="zomboid">Project Zomboid</button>
+    <button type="button" class="nightButton" data-code-game="palworld">Palworld</button>
+  </div>
+</details>
+<section id="gameNight" aria-labelledby="nightHeading" tabindex="-1" hidden>
+  <div class="nightContent">
+    <div class="nightTag"><svg aria-hidden="true"><use href="#calendarIcon"/></svg><span id="nightTag"></span></div>
+    <h2 id="nightHeading"></h2>
+    <p id="nightDetails" hidden></p>
+    <p id="nightPeople" hidden></p>
+    <p id="nightNote"></p>
+    <div id="nightJoin" class="nightLine" hidden>
+      <span id="nightLocalLabel">At home</span><code id="nightAddress"></code><button class="nightButton" id="nightCopyAddress"><svg aria-hidden="true"><use href="#copyIcon"/></svg><span id="nightCopyLabel">Copy address</span></button>
+    </div>
+    <div class="nightLine" id="nightActions">
+      <div id="nightResponses" class="nightLine" role="group" aria-label="RSVP" hidden>
+        <button class="nightButton" id="nightIn">I’m in</button>
+        <button class="nightButton" id="nightMaybe">Maybe</button>
+        <button class="nightLink" id="nightLeave">Clear RSVP</button>
+      </div>
+      <button class="nightButton primary" id="nightNow" aria-haspopup="dialog" hidden>Play now</button>
+      <button class="nightButton" id="nightPlan" aria-haspopup="dialog" hidden>Plan a game night</button>
+      <a class="nightButton primary" id="nightPrepare" href="/minecraft" hidden>Set up Minecraft</a>
+      <button class="nightButton primary" id="nightPlay" type="button" data-away aria-haspopup="dialog" hidden>Invite friends to play</button>
+      <a class="nightButton" id="nightFile" hidden download>Download pack to attach</a>
+      <button class="nightButton" id="nightPack" type="button" hidden>Copy pack code</button>
+      <button class="nightButton primary" id="nightDiscord" hidden><svg aria-hidden="true"><use href="#copyIcon"/></svg><span id="nightDiscordLabel">Copy Discord invite</span></button>
+      <button class="nightButton" id="nightChat" aria-haspopup="dialog" hidden><svg aria-hidden="true"><use href="#chatIcon"/></svg>Chat<span class="unread" id="nightBadge" hidden></span></button>
+      <button class="nightLink" id="nightCancel" aria-haspopup="dialog" hidden>Cancel plan</button>
+    </div>
+    <p id="nightError" role="status"></p>
+    <textarea id="nightManual" readonly hidden aria-label="Select and copy" rows="3"></textarea>
+  </div>
+</section>
+<section id="activeServers" aria-labelledby="activeServerHeading" hidden>
+  <h2 id="activeServerHeading">Active servers</h2>
+  <p class="intro">Choose <b>How to join</b> beside a running server for the steps to follow in your game.</p>
+  <div id="activeServerList"></div>
+  <p id="activeServerError" role="alert" hidden></p>
+</section>
+<section id="serverControlPanels" aria-labelledby="serverControlHeading" hidden>
+  <h2 id="serverControlHeading">Server controls</h2>
+  <div id="serverControlList"></div>
 </section>
 </main>
 <dialog class="nightDialog" id="vanillaDialog" aria-labelledby="vanillaTitle">
@@ -917,7 +1028,7 @@ function selectGame(id) {
   $('setupTitle').textContent = gameName[id] || game?.name || '';
   const vanilla = game?.version ? 'Vanilla ' + game.version : 'Vanilla';
   $('guestPack').textContent = vanilla;
-  $('choosePack').hidden = !state.owner || id !== 'minecraft';
+  configurePacks(id);
   $('next').disabled = !game?.available && !special;
   $('submit').disabled = !game?.available || special;
   $('reason').textContent = (game?.available || special) ? '' :
@@ -927,7 +1038,7 @@ function selectGame(id) {
   const choices = id === 'minecraft' ? Object.fromEntries(worlds.map(key => [key, worldChoices[key] || key])) : {new:'New world'};
   for (const request of state.requests) {
     if (request.game === id && request.actor === state.actor && request.status === 'stopped' &&
-        request.backup && (!request.modpack || request.modpack === 'vanilla')) {
+        request.backup && compatibleWorld(request)) {
       choices['copy:' + request.id] = 'Copy of ' + when(request.created) +
         (request.version ? ' · Minecraft ' + request.version : '') +
         (request.backupBytes ? ' · ' + bytesText(request.backupBytes) : '');
@@ -935,20 +1046,194 @@ function selectGame(id) {
   }
   $('world').replaceChildren(...Object.entries(choices).map(([value, name]) => new Option(name, value)));
   if (previous && choices[previous]) $('world').value = previous;
+  updatePackVersion();
   updateSettings();
   window.valheimPanel?.show(viking && !viewingHistory);
   window.dedicatedPanel?.show(dedicated && !viewingHistory ? id : '');
-  if (!game?.available && !special) $('create').classList.remove('settings');
+  $('setUpJava').hidden = !(id === 'minecraft' && state.owner && !game?.available);
+}
+
+// Prepared packs are verified, local server profiles. Never request their metadata as a guest.
+let packRevision = '', javaRelease = '', packOwner = false, packGeneration = 0;
+let packProfiles = [], javaReleases = [], packError = '', versionError = '';
+const minecraftDefault = () => state.games.find(game => game.id === 'minecraft')?.version || '';
+const ownerMinecraft = () => state?.owner && selected === 'minecraft';
+const selectedPack = () => ownerMinecraft() && packProfiles.find(p => p.revision === packRevision);
+
+function compatibleWorld(request) {
+  if (!ownerMinecraft() || !packRevision) return !request.modpack || request.modpack === 'vanilla';
+  return request.modpack === 'catalog' && request.mod_revision === packRevision;
+}
+
+function packChoices() {
+  const picker = $('modpack');
+  const profiles = packProfiles.map(p => {
+    const duplicate = packProfiles.some(other => other !== p && other.title === p.title);
+    return new Option(p.title + (duplicate ? ' · ' + p.version + ' · ' + p.revision.slice(0,7) : ''), p.revision);
+  });
+  picker.replaceChildren(new Option('Vanilla',''), ...profiles, new Option('Browse more packs…','browse'),
+    new Option('Manage my mods…','mods'));
+  picker.value = packRevision;
+}
+
+function updatePackVersion() {
+  if (!ownerMinecraft()) return;
+  const pack = selectedPack(), field = $('javaVersion'), info = $('packInfo');
+  const copy = $('world').value.startsWith('copy:') ?
+    state.requests.find(r => r.id === $('world').value.slice(5)) : undefined;
+  const pinned = pack?.version || copy?.version;
+  const versions = pinned ? [pinned] : [...new Set([minecraftDefault(), ...javaReleases].filter(Boolean))];
+  const version = pinned || javaRelease || minecraftDefault();
+  const signature = JSON.stringify(versions);
+  if (field.dataset.versions !== signature) {
+    field.replaceChildren(...versions.map(v => new Option('Minecraft ' + v, v)));
+    field.dataset.versions = signature;
+  }
+  field.disabled = !!pinned || versions.length < 2;
+  field.value = version;
+  const missing = packRevision && !pack ? 'This pack is no longer prepared. Choose another pack.' :
+    !field.value ? 'Select an available Minecraft version.' : '';
+  const details = pack ? (pack.message || (pack.clientOnly ? 'Client pack only. Your server will use matching vanilla Minecraft.' : pack.loader)) :
+    copy ? 'A saved world keeps its original Minecraft version.' : versionError;
+  const launches = !missing && (pack || (!copy && javaRelease && javaRelease !== minecraftDefault()));
+  info.textContent = [missing, packError, details].filter(Boolean).join(' ');
+  setLaunchText(launches);
+  info.hidden = !info.textContent;
+  if (!document.body.hasAttribute('aria-busy')) {
+    const game = state.games.find(g=>g.id === 'minecraft');
+    $('submit').disabled = !game?.available || !!missing;
+  }
+}
+
+function refreshPacks() {
+  if (!ownerMinecraft()) return;
+  const generation = ++packGeneration;
+  api('/api/packs').then(data => {
+    if (generation !== packGeneration || !state?.owner) return;
+    packProfiles = data.profiles.filter(p => p.state === 'ready' && p.revision && p.version);
+    packError = '';
+    packChoices();
+    updatePackVersion();
+  }).catch(error => {
+    if (generation !== packGeneration) return;
+    packError = 'Could not refresh prepared packs. ' + error.message;
+    updatePackVersion();
+  });
+  if (javaReleases.length) return;
+  api('/api/minecraft-versions').then(data => {
+    if (generation !== packGeneration || !state?.owner) return;
+    javaReleases = data.versions;
+    versionError = '';
+    updatePackVersion();
+  }).catch(error => {
+    if (generation !== packGeneration) return;
+    versionError = 'Other Java versions are unavailable. ' + error.message;
+    updatePackVersion();
+  });
+}
+
+function setLaunchText(direct) {
+  $('launchAction').textContent = direct ? 'Start server' : 'Send request';
+  $('hostNote').textContent = direct ? 'Linux · Starts on this PC.' : 'Linux · The host approves requests.';
+  $('launchNote').textContent = direct ? 'Once running, copy the address or stop the server there.' :
+    'Once approved, you can copy the address or stop the server there.';
+}
+
+function configurePacks(id) {
+  setLaunchText(state.directStart);
+  const show = state.owner && id === 'minecraft';
+  $('packPicker').hidden = $('javaVersionField').hidden = !show;
+  $('guestPack').hidden = show;
+  if (!show) $('packInfo').hidden = true;
+  if (!state.owner && packOwner) {
+    ++packGeneration;
+    packOwner = false;
+    packRevision = javaRelease = packError = versionError = '';
+    packProfiles = [];
+    javaReleases = [];
+    $('modpack').replaceChildren();
+    $('javaVersion').replaceChildren();
+    delete $('javaVersion').dataset.versions;
+    $('packInfo').textContent = '';
+  }
+  if (show && !packOwner) {
+    packOwner = true;
+    packChoices();
+    refreshPacks();
+  }
+}
+
+$('modpack').onchange = () => {
+  if (!ownerMinecraft()) return;
+  const value = $('modpack').value;
+  if (value === 'browse' || value === 'mods') {
+    $('modpack').value = packRevision;
+    rememberSetup();
+    location.assign(value === 'browse' ? '/packs' : '/workshop');
+    return;
+  }
+  packRevision = value;
+  selectGame('minecraft');
+};
+$('javaVersion').onchange = () => {
+  if (ownerMinecraft() && !$('javaVersion').disabled) javaRelease = $('javaVersion').value;
+  updatePackVersion();
+};
+$('world').addEventListener('change', updatePackVersion);
+window.addEventListener('focus', refreshPacks);
+window.addEventListener('pageshow', event => { if (event.persisted) refreshPacks(); });
+
+// A host may leave to prepare a pack. Restore only fields that still exist on
+// this PC. Returning from the workshop never submits a server or adds a pack.
+const draftKey = 'harbor.minecraft.setup';
+function rememberSetup() {
+  if (!ownerMinecraft()) return;
+  try {
+    sessionStorage.setItem(draftKey, JSON.stringify({
+      at: Date.now(), world: $('world').value, preset: $('preset').value,
+      expanded: $('serverSettings').open, options: serverSettings(),
+    }));
+  } catch { /* The selected pack still works without tab storage. */ }
+}
+for (const link of $('editionLinks').querySelectorAll('a[href="/packs"],a[href="/workshop"]')) {
+  link.addEventListener('click', rememberSetup);
+}
+function resumeSetup() {
+  const choice = /^#configure=([a-f0-9]{64})$/.exec(location.hash);
+  if (!choice || !state.owner) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  let draft;
+  try {
+    draft = JSON.parse(sessionStorage.getItem(draftKey));
+    sessionStorage.removeItem(draftKey);
+  } catch {}
+  $('create').classList.add('settings');
+  packRevision = choice[1];
+  selectGame('minecraft');
+  if (draft?.options && Date.now() - draft.at < 30*60*1000) {
+    for (const id of ['world','preset','seed','pvp','monsters',...Object.keys(settingChoices)]) {
+      const field = $(id), value = id === 'world' || id === 'preset' ? draft[id] : draft.options[id];
+      if (typeof value === 'boolean' && field.type === 'checkbox') field.checked = value;
+      else if (id === 'seed' && typeof value === 'string') field.value = value;
+      else if (field.options && Array.from(field.options).some(o => o.value === String(value))) field.value = value;
+    }
+    $('serverSettings').open = !!draft.expanded;
+    updateSettings();
+    updatePackVersion();
+  }
+  refreshPacks();
+  $('modpack').focus({preventScroll:true});
 }
 
 function renderGames() {
   const playable = game => !!(game.available || isDedicatedGame(game.id) || (game.id === 'valheim' && window.valheimPanel));
-  const ordered = [...state.games].sort((a,b) => Number(playable(b)) - Number(playable(a)));
+  const ordered = [...state.games];
+  if(state.owner && !ordered.some(game => game.id==='terraria'))ordered.push({id:'terraria',name:'Terraria',available:true});
   games.innerHTML = ordered.map(game => `
     <button class="game" data-id="${esc(game.id)}">
       ${isDedicatedGame(game.id) ? '<svg aria-hidden="true" class="gameScene"><use href="#' + esc(game.id) + 'Scene"/></svg>' : '<canvas aria-hidden="true"></canvas>'}
       <span><strong>${game.id === 'minecraft' ? 'Minecraft' : esc(game.name)}</strong>
-        ${game.id === 'minecraft' ? '<small>Java Edition' + (game.version ? ' · ' + esc(game.version) : '') + '</small>' : ''}
+        ${game.id === 'minecraft' ? '<small>Java Edition</small>' : ''}
       </span>
       ${playable(game) ? '' : '<span class="unavailable">Unavailable</span>'}
       <i class="check"><svg><use href="#tick"/></svg></i>
@@ -956,7 +1241,13 @@ function renderGames() {
   for (const button of games.children) {
     const canvas = button.querySelector('canvas');
     if (canvas) landscape(canvas, scene[button.dataset.id]);
-    button.onclick = () => selectGame(button.dataset.id);
+    button.onclick = () => {
+      if (button.dataset.id==='terraria' && state.owner) {location.assign('/terraria');return}
+      selectGame(button.dataset.id);
+      $('create').classList.add('settings');
+      window.scrollTo(0,0);
+      $('change').focus({preventScroll:true});
+    };
   }
 }
 
@@ -1116,7 +1407,7 @@ function render(data) {
   const snapshot = JSON.stringify(home);
   window.gameNight?.render?.(data, () => send.refresh());
   if (render.previous === snapshot) return;
-  if (!state && self === top && data.requests.some(isLive)) viewingHistory = true;
+
   const updateGames = !state || JSON.stringify(data.games) !== JSON.stringify(state.games);
   if (!state || JSON.stringify(state.settings) !== JSON.stringify(data.settings)) populateSettings(data.settings);
   const roleChanged = state?.owner !== data.owner;
@@ -1126,19 +1417,65 @@ function render(data) {
   $('joinGuide').hidden = false;
   $('arrivals').hidden = !data.owner || !data.new_players;
   $('arrivals').textContent = data.new_players===1 ? '1 new player to review →' : data.new_players+' new players to review →';
-  $('hostTools').hidden = !data.owner;
+  $('hostTools').hidden = $('adminTools').hidden = !data.owner;
+  $('friendsNav').href=data.owner?'/games#community':'/friends';
+  $('friendsNav').querySelector('span').textContent=data.owner?'Friends & chat':'Friends';
+  renderRecent(data);
   $('profile').hidden = false;
   $('profile').title = $('name').textContent = data.actor;
   $('initial').textContent = [...data.actor][0]?.toUpperCase() || '';
   const label = data.owner ? 'Requests' : 'My requests';
   $('history').title = $('requestTitle').textContent = $('history').querySelector('b').textContent = label;
   $('history').setAttribute('aria-label', label);
-  if (updateGames) renderGames();
+  if (updateGames || roleChanged) renderGames();
   selectGame(data.games.find(g => g.id === selected)?.id || data.games.find(g => g.available)?.id || data.games[0]?.id);
   showView(viewingHistory, false);
+  if (!render.previous) resumeSetup();
   render.previous = snapshot;
 }
 
+function renderRecent(data) {
+  const recent=$('recent'), rows=data.requests.filter(r=>isLive(r)||isSavedWorld(r)).sort((a,b)=>Number(isLive(b))-Number(isLive(a))||b.created-a.created).slice(0,4);
+  recent.replaceChildren();
+  if(!rows.length){
+    const message=document.createElement('p');
+    message.textContent='Your Minecraft worlds will appear here once you start a server.';
+    recent.append(message);
+  }
+  for(const r of rows) {
+    const button=document.createElement('button');
+    button.innerHTML='<div class="thumb"><canvas aria-hidden="true"></canvas></div><span><strong></strong><small></small></span><b></b><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg>';
+    landscape(button.querySelector('canvas'),scene[r.game]||0);
+    button.querySelector('strong').textContent=r.world_name || worldName(r.world, data.requests);
+    button.querySelector('small').textContent=[gameName[r.game],r.version,when(r.created)].filter(Boolean).join(' · ');
+    button.querySelector('b').textContent=statusText[r.status]||r.status;
+    button.onclick=()=>{
+      showView(true);
+      const target=[...$('list').children].find(item=>item.dataset.id===r.id);
+      if(target){target.tabIndex=-1;target.focus();target.scrollIntoView({block:'nearest'})}
+    };
+    recent.append(button);
+  }
+}
+$('serversHome').onclick=()=>{
+  if(!state)return;
+  $('create').classList.remove('settings');
+  $('gameNight').classList.remove('planning');
+  $('joinGuide').open=false;
+  showView(false);
+};
+$('showJoinGuide').onclick=()=>{
+  $('owner').open=false;
+  $('joinGuide').open=true;
+  $('joinGuide').scrollIntoView({block:'center'});
+  $('joinGuide').querySelector('summary').focus({preventScroll:true});
+};
+$('openGameNight').onclick=()=>{
+  $('owner').open=false;
+  $('gameNight').classList.add('planning');
+  $('gameNight').scrollIntoView({block:'center'});
+  $('gameNight').focus({preventScroll:true});
+};
 const renderActiveServers = mountActiveServers();
 const send = watch('/api/harbor', render);
 $('next').onclick = () => {
@@ -1185,8 +1522,18 @@ document.addEventListener('keydown', event => {
 $('submit').onclick = () => {
   if (selected === 'valheim' || isDedicatedGame(selected)) return;
   const body = {game:selected, world:$('world').value, ...serverSettings()};
+  if (ownerMinecraft()) {
+    if (!$('javaVersion').value || (packRevision && !selectedPack())) return updatePackVersion();
+    if (packRevision) {
+      body.modpack = 'catalog';
+      body.mod_revision = packRevision;
+    } else if (!body.world.startsWith('copy:') && javaRelease && javaRelease !== minecraftDefault()) {
+      body.version = javaRelease;
+    }
+  }
   send($('submit'), '/api/harbor', body, result => {
     state.requests.unshift(result);
+    renderRecent(state);
     showView(true);
   });
 };

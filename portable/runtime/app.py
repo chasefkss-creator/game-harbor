@@ -311,7 +311,21 @@ class GameHarbor:
             return h.quick_vanilla(actor,body['version'],owner or self.direct_start(actor,scope,token))
         if path == "/api/harbor":
             if post:
-                if body.get("modpack","vanilla") != "vanilla":
+                pack = body.get("modpack", "vanilla")
+                if pack == "catalog" or "version" in body:
+                    if not owner or scope != "local":
+                        raise PermissionError()
+                    if pack == "catalog" and "version" not in body:
+                        import pack_choice
+                        pack_choice.review(h, body.get("mod_revision"))
+                        return h.create(actor, body, direct=True)
+                    from harbor import MODES
+                    if pack != "vanilla" or body.get("world", "new") not in MODES or "mod_revision" in body:
+                        raise ValueError("Saved worlds and modpacks keep their own version.")
+                    options = dict(body)
+                    version = options.pop("version")
+                    return h.quick_vanilla(actor, version, True, options=options)
+                if pack != "vanilla":
                     raise ValueError("Use the pack compatibility screen first.")
                 return h.create(actor, body, direct=self.direct_start(actor,scope,token))
             requests = h.list_requests(actor,owner)

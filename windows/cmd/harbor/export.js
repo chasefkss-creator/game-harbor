@@ -162,17 +162,7 @@ function initExport() {
   }
 
   // Selects the pack for a new world. The server stays stopped.
-  async function selectPack({pack, index}) {
-    if (active) {
-      if (library) library.packs[index] = pack;
-      return pack.Name + " is ready. Stop the current server, then choose it for a new world.";
-    }
-    selectGame("minecraft");
-    await load("");
-    el("pack").selectedIndex = index;
-    describePack();
-    return pack.Name + " is selected for a new Minecraft server. Name the world and choose Create server. Save a server profile to keep the pack for later.";
-  }
+  async function selectPack(result) { return finishPack(result); }
 
   form.elements.reload.onclick = () => run("Reading profiles…", loadProfiles);
   picker.onchange = () => { clear(); status.textContent = alertLine.textContent = ""; };

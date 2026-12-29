@@ -12,7 +12,7 @@ func (a *app) controls(session, action string) (any, error) {
 		return nil, nil
 	}
 	if action == "current" {
-		return map[string]string{"name": a.world.Name, "id": a.live.Session}, nil
+		return map[string]string{"name": a.world.Name, "id": a.live.Session, "world": a.world.ID}, nil
 	}
 	if session == "" || session != a.live.Session {
 		return nil, errors.New("Reopen the current server controls.")

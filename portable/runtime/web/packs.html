@@ -144,6 +144,7 @@ dd{font-weight:680;color:var(--mint);font-size:1.15rem}
       <div id="launch">
         <p class="note">Only run packs you trust. First time here? <a href="/minecraft">Set up Minecraft and review the EULA</a>.</p>
         <div class="row">
+          <a id="configure" class="btn">Use in game settings</a>
           <button id="start" class="primary">Start a new home world</button>
           <a id="online" class="btn">Play online with this pack →</a>
         </div>
@@ -234,6 +235,7 @@ dd{font-weight:680;color:var(--mint);font-size:1.15rem}
       (profile.missing?.length ? ' You will need separate copies of ' + profile.missing.join(', ') + '.' : '');
     $('attachment').hidden = !profile.custom;
     if (profile.custom) $('attachment').href = profile.url;
+    $('configure').href = '/harbor#configure=' + profile.revision;
     $('online').href = '/harbor#play-now=' + profile.revision;
     $('copied').textContent = $('manual').value = '';
     $('manual').hidden = $('started').hidden = true;

@@ -4,7 +4,9 @@ Host and join game servers with friends. Game Harbor is a standalone tool for ho
 
 ## Download Game Harbor
 
-### [Download Game Harbor for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.9/Game-Harbor-Lighthouse-Setup-x64.exe)
+Choose a game under the lighthouse or open an existing server under **My servers**. For Minecraft, choose **Game settings → Modpack** to select a pack and match its Minecraft version. **Manage mods** opens the mod tools. **World tools** holds Game Night, World Story and backups.
+
+### [Download Game Harbor for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.10/Game-Harbor-Lighthouse-Setup-x64.exe)
 
 Run **Game-Harbor-Lighthouse-Setup-x64.exe** on Windows 10 or 11. Choose your trusted home network and click **Install Game Harbor**. The installer opens the lighthouse dashboard and adds Game Harbor to Start. Setup installs Microsoft WebView2 if needed.
 
@@ -18,7 +20,7 @@ Minecraft Java 26.3 players joined in both directions through an internet relay 
 
 [Windows setup and supported packs](windows/README.md) · [Connection help](docs/windows-host.md)
 
-### [Download Game Harbor for Linux (.zip)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.9/Game-Harbor-Lighthouse-Preview-9-linux-x64.zip)
+### [Download Game Harbor for Linux (.zip)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.10/Game-Harbor-Lighthouse-Preview-10-linux-x64.zip)
 
 Extract the ZIP and run `Install Game Harbor.sh`. [Optional player helpers](https://github.com/chasefkss-creator/game-harbor/releases/tag/v0.4.0-alpha.1) are available for guests joining a Linux host.
 

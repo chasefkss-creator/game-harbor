@@ -501,7 +501,7 @@ class Harbor:
         except sqlite3.OperationalError:
             return reply  # Saved by the next poll, so the command is not sent twice.
 
-    def quick_vanilla(self, actor, version, owner):
+    def quick_vanilla(self, actor, version, owner, *, options=None):
         if __package__:
             from . import minecraft_versions
         else:
@@ -510,6 +510,10 @@ class Harbor:
                 or version not in minecraft_versions.releases(self.root)):
             raise ValueError("Choose a supported Minecraft release.")
         profile_session.ready({"version":version})
+        if options is not None:
+            if not owner or actor != OWNER:
+                raise PermissionError()
+            return self.create(actor, options, release=version, direct=True)
         return self.request_world(actor, dict(game="minecraft",world="new",hours=0),
                                   owner=owner,release=version)
 

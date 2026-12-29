@@ -2,7 +2,9 @@
 
 Host a game from your Linux PC and invite people from their own browsers. This is a local preview for testing on a trusted home network. Friends on Windows, phones and other computers need a browser to join Harbor and a compatible copy of the game to play.
 
-## Lighthouse Preview 9 · Linux x64
+## Lighthouse Preview 10 · Linux x64
+
+Select a game under the lighthouse. In **Minecraft → Game settings**, choose a prepared modpack or select **Browse more packs**. After preparing a pack, choose **Use in game settings** to return to your setup. Check the matching Minecraft version and the launch button before continuing. **Start server** launches directly. **Send request** waits for host approval. **World tools** holds Game Night, World Story and backups.
 
 Open **Friends & chat** on the host dashboard and choose **Open Friends & chat**. Use the same private community code and a different username on each person's PC. Add one another and accept the request. Start a game, then choose **Invite** next to a friend. Both players must keep Game Harbor open. For different households use a community reachable from both locations. Valheim uses Crossplay. Share passwords privately. The community server can read messages and relayed traffic. Only use a service you trust.
 
@@ -16,7 +18,7 @@ This preview includes Terraria dedicated hosting, Minecraft server controls, and
 2. Right-click **Install Game Harbor.sh** and choose **Run as a Program**. If your file manager opens a text editor, right-click the folder, choose **Open Terminal Here** and run `sh "Install Game Harbor.sh"`. Use your regular desktop account. Opening **setup.html** by itself shows a demo.
 3. Give the PC a short name people will recognize. Choose your home Wi-Fi or Ethernet. If you see two choices, use the one connected to the same router as your friends. Leave public or shared Wi-Fi off. Review the folder and click **Install Game Harbor**.
 4. Open **Game Harbor** in your applications menu. Keep the terminal open. Its private owner link expires after two minutes. Press Enter in that terminal to open the host dashboard again. Keep this link to yourself.
-5. Choose **Friends → Invite a friend** and enter a name. Use **Copy for Discord** to prepare a private message. Send it to one person. The link works once for 15 minutes on the same home network. Your friend chooses **Accept invite**, then **Play as guest** or **Save account**. Either option lets them request a game or RSVP.
+5. Choose **World tools → Invite a friend** and enter a name. Use **Copy for Discord** to prepare a private message. Send it to one person. The link works once for 15 minutes on the same home network. Your friend chooses **Accept invite**, then **Play as guest** or **Save account**. Either option lets them request a game or RSVP.
 
 If you don't see an app shortcut, run `"$HOME/.local/share/game-harbor/Game Harbor"` in a terminal. Run **Game Harbor Setup** again to choose a different home network. This installer never changes your router, firewall or operating system packages and never starts a game by itself.
 
@@ -44,7 +46,7 @@ Open Door waits 20 minutes after a successful launch, then saves and stops after
 
 ## World Story
 
-Open **World Story** on the dashboard, or pick a world in **Friends → Open Door**. This version covers host-owned Minecraft Java worlds on the home network. The story lives on your Linux host. Friends can use a browser on a phone, Windows or Linux.
+Open **World tools → World Story** on the dashboard, or pick a world in **Friends → Open Door**. This version covers host-owned Minecraft Java worlds on the home network. The story lives on your Linux host. Friends can use a browser on a phone, Windows or Linux.
 
 1. **Revisit a session.** The first card appears once the server is ready. Refresh after saving and stopping to see time hosted, observed players and milestones. Open **Player details** to see in-game names as the host. Older saves can have notes right away. Session tracking starts with this version.
 2. **Add a memory.** Write a note, choose a PNG or JPEG screenshot, or do both. Zoom in to crop out private chat, names or coordinates. Review the actual picture before saving. The browser prepares a smaller copy and the host removes image metadata. Harbor leaves the original file alone and never takes screenshots automatically.
@@ -75,15 +77,15 @@ The dashboard, invitations and chat are for the trusted home network. If TCP 879
 
 ## Find and add mods
 
-Open **My mods → Add mods** and pick Modrinth or CurseForge. Select an installed Fabric instance first. Review the exact release, required downloads and author pages, then give the copy a new name. Harbor checks files before creating a separate profile. This preserves the original. The copy includes the selected version and enabled mods. Configuration changes, worlds and disabled files stay with the original. Verify that any libraries reused across providers meet the author's requirements. Files added directly from Downloads need a manual dependency check.
+Open **Manage mods → Add mods** and pick Modrinth or CurseForge. Select an installed Fabric instance first. Review the exact release, required downloads and author pages, then give the copy a new name. Harbor checks files before creating a separate profile. This preserves the original. The copy includes the selected version and enabled mods. Configuration changes, worlds and disabled files stay with the original. Verify that any libraries reused across providers meet the author's requirements. Files added directly from Downloads need a manual dependency check.
 
-**My mods → Mod sources** is the only place to enter an approved CurseForge developer key on the Linux host. It is optional. The setting is a plain-text file restricted to your Linux account. Other programs running as you may read it. Startup environment credentials take precedence. Reopen Pack Helper after a change. Do not distribute a key or put it in an invitation. Without a key or if the creator requires direct downloads, open the official CurseForge page, save the matching Fabric file, and choose it in Harbor from Downloads. Modrinth public search and Steam item lookup work without a key.
+**Manage mods → Mod sources** is the only place to enter an approved CurseForge developer key on the Linux host. It is optional. The setting is a plain-text file restricted to your Linux account. Other programs running as you may read it. Startup environment credentials take precedence. Reopen Pack Helper after a change. Do not distribute a key or put it in an invitation. Without a key or if the creator requires direct downloads, open the official CurseForge page, save the matching Fabric file, and choose it in Harbor from Downloads. Modrinth public search and Steam item lookup work without a key.
 
 For **Project Zomboid**, open **Steam Workshop mods** under server settings and paste a public Steam item or collection link. Click **Review**, check Build 42 compatibility, map folders, required items and order, then add the selected IDs to the draft. Descriptions may be incomplete. You can correct the entries manually. The server uses the list on launch. Harbor does not subscribe your Steam account or change an active game.
 
 ## Play with the same mods
 
-**My mods** opens Mod workshop. This Linux preview works with native Prism Launcher profiles for Minecraft Java with Fabric. Use it for customized profiles. **Java modpacks** finds published Modrinth releases, including the original version behind an installed profile. A published client-only pack gets a matching plain server. Supported releases include 1.20.5, 1.20.6, 1.21.x and 26.x.
+**Manage mods** opens Mod workshop. This Linux preview works with native Prism Launcher profiles for Minecraft Java with Fabric. Use it for customized profiles. **Java modpacks** finds published Modrinth releases, including the original version behind an installed profile. A published client-only pack gets a matching plain server. Supported releases include 1.20.5, 1.20.6, 1.21.x and 26.x.
 
 1. Select the profile. Review which mods run on players’ PCs, on the server, or on both. Use **Make a copy** before experimenting. It copies the game version, enabled mods and their index entries. Worlds, options and accounts stay in the original profile. Close Prism and Minecraft before changing mods or memory. Harbor backs up each edited file. **Play on this PC** hands the selected instance to native Prism for sign-in and game launch.
 2. **Make a friend pack** exports enabled mods as a small .mrpack file listing download references and checksums. This works offline. **Prepare server & friend pack** also stages required mods separately and may download a Fabric launcher. Neither button starts a server. Review the result before choosing home or online play.

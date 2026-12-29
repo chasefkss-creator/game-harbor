@@ -116,6 +116,46 @@ class PackChoice(unittest.TestCase):
         self.assertNotIn("path", releases[0])
         self.transfer.assert_not_called()
 
+    def test_host_dropdown_pack_options(self):
+        from app import GameHarbor
+        from types import SimpleNamespace
+        host = SimpleNamespace(harbor=self.h)
+        def submit(body, actor=OWNER, scope="local"):
+            return GameHarbor.api(host, "/api/harbor", actor, body, scope, "")
+        ready = self.prepare()
+        body = dict(game="minecraft", world="new", hours=2, modpack="catalog", mod_revision=ready["revision"])
+        for actor, scope in [("Guest", "guest"), (OWNER, "guest"), ("Guest", "local")]:
+            with self.assertRaises(PermissionError):
+                submit(body, actor, scope)
+        with self.assertRaises(ValueError):
+            submit(dict(body, mod_revision="0"*64))
+        with self.assertRaises(ValueError):
+            submit(dict(body, version="1.21.4"))
+        self.launch.assert_not_called()
+        harbor.EULA.write_text("eula=true"+chr(10))
+        row = submit(body)
+        self.assertEqual((row["mod_revision"], row["hours"]), (ready["revision"], 2))
+        self.launch.assert_called_once()
+
+    def test_host_dropdown_java_options(self):
+        from app import GameHarbor
+        from types import SimpleNamespace
+        host = SimpleNamespace(harbor=self.h)
+        def submit(body, actor=OWNER, scope="local"):
+            return GameHarbor.api(host, "/api/harbor", actor, body, scope, "")
+        body = dict(game="minecraft", world="creative", hours=1, version="1.21.4")
+        with self.assertRaises(PermissionError):
+            submit(body, "Guest", "guest")
+        with self.assertRaises(ValueError):
+            submit(dict(body, world="copy:"+"1"*32))
+        harbor.EULA.write_text("eula=true"+chr(10))
+        with patch.object(minecraft_versions, "releases", return_value=["1.21.4"]):
+            with self.assertRaises(ValueError):
+                submit(dict(body, version="invalid"))
+            row = submit(body)
+        self.assertEqual((row["version"], row["world"], row["hours"]), ("1.21.4", "creative", 1))
+        self.launch.assert_called_once()
+
     def test_prepare_resolves_archive_and_launch_requires_explicit_confirmation(self):
         ready = self.prepare()
         self.assertEqual((ready["version"], ready["loader"]), ("1.21.4", "Fabric 0.16.10"))

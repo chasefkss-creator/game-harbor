@@ -13,7 +13,7 @@ const guide = {
   palworld:"Install Palworld Dedicated Server and choose Play Palworld Dedicated Server in Steam. Configure the world in PalWorldSettings.ini.",
   terraria:"Start a dedicated world below, or choose Host & Play inside Terraria."
 };
-let selected = "minecraft";
+let selected = "";
 let library;
 let active = false;
 let address = "";
@@ -39,7 +39,9 @@ function on(id, action) {
   };
 }
 function selectGame(id) {
+  visit("editor",games.find(game=>game[0]===id)[1]+(id==="minecraft"?" Java":""));
   selected = id;
+  el("mcFoot").hidden=id!=="minecraft";
   report("");
   for (const button of document.querySelectorAll(".game")) {
     const chosen = button.dataset.id === id;
@@ -70,12 +72,19 @@ for (const [id, title, scene] of games) {
     ? '<svg aria-hidden="true" class="gameScene"><use href="#'+id+'Scene"/></svg>'
     : '<canvas aria-hidden="true"></canvas>') +
     '<span><strong>'+title+'</strong>'+(id === "minecraft" ? '<small>Java Edition</small>' : '')+
-    '</span><i class="check"><svg><use href="#tick"/></svg></i>';
+    '</span><i class="gameArrow" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg></i>';
   if (scene !== undefined) landscape(button.querySelector("canvas"),scene);
-  button.onclick = () => selectGame(id);
+  button.onclick = () => {
+    if(!library)return;
+    selectGame(id);
+    if(id==="minecraft"&&!active&&selectedWorld()){
+      el("world").value="";
+      showWorld();
+    }
+  };
   document.querySelector(".games").append(button);
 }
-selectGame("minecraft");
+
 
 function updateButtons() {
   el("submit").disabled = pending || active || !library || (!!el("world").value && !el("accepted").checked);
@@ -87,11 +96,20 @@ function updateButtons() {
 function selectedWorld() {
   return library.worlds.find(w => w.ID === el("world").value);
 }
+function populatePacks(packs, locked = false) {
+  const picker = el("pack");
+  picker.replaceChildren(...packs.map((p,i) => new Option(p.Name,i)));
+  if (!locked) {
+    picker.add(new Option("Browse more packs…","browse"));
+    picker.add(new Option("Manage my mods…","mods"));
+  }
+}
 function describePack() {
   const pack = selectedWorld()?.Pack || library.packs[el("pack").selectedIndex];
   if (!pack) return;
+  el("pack").dataset.current = el("pack").selectedIndex;
   if (pack.Game) el("version").value = pack.Game;
-  el("version").disabled = !!pack.Game;
+  el("version").disabled = !!pack.Game||!!selectedWorld();
   const release = library.versions.find(v => v.Version === el("version").value);
   const detail = pack.Loader ? "Fabric " + pack.Loader + " · " + (pack.Mods || []).length + " server mods. Only use trusted mods." :
     pack.Name === "Vanilla" ? "Use the same Minecraft version on each PC." : "Client pack only. The server runs matching vanilla Minecraft.";
@@ -103,6 +121,7 @@ function showWorld() {
   el("accepted").checked=false;
   el("nameRow").hidden = !!world;
   el("import").hidden = !!world;
+  el("lockedPack").hidden = !world;
   el("pack").disabled = !!world;
   el("accepted").checked = false;
   el("joinMode").value = world?.Anyone ? "anyone" : "list";
@@ -110,15 +129,16 @@ function showWorld() {
   el("players").value = (world?.Players || []).join(", ");
   el("submit").textContent = world ? "Start server" : "Create server";
   const packs = world ? [world.Pack] : library.packs;
-  el("pack").replaceChildren(...packs.map((p,i) => new Option(p.Name,i)));
+  populatePacks(packs, !!world);
   describePack();
   showSettings(world);
   updateButtons();
 }
 function showNetwork(data) {
   const ip = data.network.Address;
-  el("connection").textContent = ip ? "Home network  ·  " + data.network.Name : "Choose a home network";
-  el("address").textContent = ip ? "Players on your home network can join once the server is running." : "Open Network settings";
+  el("connection").textContent=ip?data.network.Name:"Choose network";
+  el("network").classList.toggle("offline",!ip);
+  el("address").textContent=ip?"Hosted on this PC. Invite friends once your server is running.":"Choose your home network in Network settings.";
 }
 async function load(id) {
   library = await call("library");
@@ -133,23 +153,24 @@ async function load(id) {
 }
 function updateJoinMode() {
   el("playerList").hidden = el("joinMode").value === "anyone";
+  if(el("friendProfiles"))el("friendProfiles").hidden=el("playerList").hidden;
 }
 el("joinMode").onchange = updateJoinMode;
 el("world").onchange = showWorld;
-el("pack").onchange = describePack;
+el("pack").onchange = () => {
+  const picker = el("pack"), action = picker.value;
+  if (action === "browse" || action === "mods") {
+    picker.selectedIndex = Number(picker.dataset.current || 0);
+    showMods(action === "mods" ? "sources" : "packs");
+  } else describePack();
+};
 el("version").onchange = describePack;
 el("accepted").onchange = updateButtons;
-on("myServers",async () => {
-  selectGame("minecraft");
-  await load();
-  el("world").focus();
-  if (navigator.userActivation.isActive) el("world").showPicker?.();
-});
 on("import",async () => {
   const pack = await call("import");
   if (!pack) return;
   library.packs.push(pack);
-  el("pack").add(new Option(pack.Name,library.packs.length-1));
+  populatePacks(library.packs);
   el("pack").selectedIndex = library.packs.length - 1;
   describePack();
 });
@@ -196,8 +217,9 @@ async function refresh() {
   active = !["stopped","failed"].includes(s.state);
   if(wasActive && !active && library) await load(el("world").value);
   address = s.address || "";
-  el("nightHeading").textContent = s.state === "stopped" ? "Game night" : "Minecraft · " + s.state[0].toUpperCase() + s.state.slice(1);
-  el("activity").textContent = s.state === "stopped" ? "Choose a game to host on this PC." : [address,s.message].filter(Boolean).join(" · ");
+  el("liveBar").hidden=s.state==="stopped";
+  el("nightHeading").textContent="Minecraft · "+s.state[0].toUpperCase()+s.state.slice(1);
+  el("activity").textContent = [address,s.message].filter(Boolean).join(" · ");
   el("copy").hidden = !address || s.state==="trial";
   inviteButton(el("copy"), "Minecraft Java "+s.version, s.state==="running" ? address : "", "Choose Multiplayer → Direct Connection.");
   el("mcControls").hidden = s.state!=="running";if(el("mcPanel")?.open)updateMcPanel(s);
@@ -227,11 +249,6 @@ function inviteButton(after,game,endpoint,hint="") {
     setTimeout(()=>button.textContent="Copy invite",1800);
   };
 }
-el("people").onclick=()=>{
-  el("paired").hidden=!el("paired").hidden;
-  if (el("paired").hidden) {el("friendLink").value="";el("socialSecret").replaceChildren();}
-  else el("paired").scrollIntoView({block:"nearest"});
-};
 for(const id of ["openFriend","returnFriend"]) on(id,async()=>{
   const value=el("friendLink").value.trim();
   el("friendLink").value="";
@@ -245,7 +262,14 @@ function initializeDashboard(){
  el('openPackHelper').onclick=async()=>{try{await call("packHelper");el("helperMsg").textContent="Check your browser. Paste the host’s code there and review the pack before importing."}catch(e){el("helperMsg").textContent=String(e)}}
   startCommunity(payload=>call("community",{Players:JSON.stringify(payload)}));
   renderFriends(el("access"));
-  load().then(()=>{for(const init of [initNights,initStory,initTrials,initMods,initTerraria,initPrismTools,initSources,initExport])Promise.resolve().then(init).catch(report)}).then(refresh).catch(report);
+  setupNavigation();
+  load("").then(()=>{
+    for(const init of [initNights,initStory,initTrials,initMods,initTerraria,initPrismTools,initSources,initExport]){
+      try{Promise.resolve(init()).catch(report)}catch(error){report(error)}
+    }
+    for(const area of document.querySelectorAll(".workArea:not([hidden])>details")) area.open=true;
+    if(home())refreshSaved();
+  }).then(refresh).catch(report);
   setInterval(() => refresh().catch(report),1500);
 }
 

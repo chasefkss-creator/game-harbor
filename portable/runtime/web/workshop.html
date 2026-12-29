@@ -204,7 +204,8 @@ dialog input[type=checkbox]{vertical-align:middle;min-height:0;height:20px;width
             <textarea id="manual" aria-label="Select and copy the message" rows="7" readonly hidden></textarea>
             <div id="launch" hidden>
               <p class="note">Starting this world runs server mods on this PC. Only start packs you trust. <a href="/minecraft">Review the Minecraft EULA</a>.</p>
-              <button id="start">Start a new home world</button>
+              <a id="configure" class="btn">Use in game settings</a>
+          <button id="start">Start a new home world</button>
               <a id="online" class="btn">Play online with this pack →</a>
             </div>
             <p class="notice" id="started" hidden><a href="/harbor">Check progress on the dashboard →</a></p>
@@ -319,7 +320,7 @@ dialog input[type=checkbox]{vertical-align:middle;min-height:0;height:20px;width
   async function run(task, error='error') {
     if (busy) return;
     busy = $('tools').disabled = true;
-    $('online').inert = true;
+    $('configure').inert = $('online').inert = true;
     $('tools').setAttribute('aria-busy','true');
     say('error','');
     say('jobError','');
@@ -331,7 +332,7 @@ dialog input[type=checkbox]{vertical-align:middle;min-height:0;height:20px;width
       $(error).scrollIntoView({block:'nearest'});
     } finally {
       busy = $('tools').disabled = false;
-      $('online').inert = false;
+      $('configure').inert = $('online').inert = false;
       $('tools').removeAttribute('aria-busy');
     }
   }
@@ -342,6 +343,7 @@ dialog input[type=checkbox]{vertical-align:middle;min-height:0;height:20px;width
     show('manual',false);
     $('manual').value = '';
     $('download').removeAttribute('href');
+    $('configure').removeAttribute('href');
     $('online').removeAttribute('href');
     say('copied','');
     say('jobError','');
@@ -851,6 +853,7 @@ dialog input[type=checkbox]{vertical-align:middle;min-height:0;height:20px;width
     const launch = action==='prepare' && hash.test(data.revision);
     show('launch',launch);
     show('started',false);
+    if (launch) $('configure').href = '/harbor#configure='+data.revision;
     if (launch) $('online').href = '/harbor#play-now='+data.revision;
     show('draft',false);
     show('ready',true);
