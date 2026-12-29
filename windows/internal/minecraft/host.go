@@ -120,7 +120,8 @@ func (h *Host) Approve(root string, w World, player string) error {
 	if !playerName.MatchString(player) {
 		return errors.New("Ask your friend to set their Minecraft Java name first.")
 	}
-	if whitelistContains(w.directory(root), []string{player}) {
+	list := filepath.Join(w.directory(root), "whitelist.json")
+	if whitelistContains(list, []string{player}) {
 		return nil
 	}
 	if _, err := io.WriteString(h.current.stdin, "whitelist add "+player+"\n"); err != nil {
@@ -130,7 +131,7 @@ func (h *Host) Approve(root string, w World, player string) error {
 	h.mu.Unlock()
 	for attempts := 0; attempts < 25; attempts++ {
 		time.Sleep(100 * time.Millisecond)
-		if whitelistContains(w.directory(root), []string{player}) {
+		if whitelistContains(list, []string{player}) {
 			h.mu.Lock()
 			if h.current == run && h.status.State == "running" {
 				return nil

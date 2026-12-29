@@ -86,6 +86,11 @@ func (a *app) readNights() error {
 	return nil
 }
 func (a *app) saveNights() error {
+	// A failed write invalidates the in-memory plans. A later server stop
+	// must never persist that cleared state over the last good file.
+	if !a.night.loaded {
+		return errors.New("Reopen Game Night to reload your plans before saving.")
+	}
 	b, e := json.Marshal(a.night.Plans)
 	if e != nil {
 		return e

@@ -115,6 +115,11 @@ func TestEarlyDataIsDeliveredInOrder(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		// Pipe.Write returns as soon as Read copies the bytes. Wait for both
+		// packets to enter the early buffer before connecting the other side.
+		// Otherwise a concurrent flush can hold the output mutex while the
+		// connect helper waits for quiescence before starting the reader.
+		synctest.Wait()
 		host, _ := connect(t.Context(), &r, "a", true)
 		expect(t, host, "one two ")
 		send(t, guest, host, "three")

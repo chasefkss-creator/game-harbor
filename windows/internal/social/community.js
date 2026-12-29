@@ -11,11 +11,11 @@ function startCommunity(rpc, phone=null, getPrism=null){
  const name=p=>p.Avatar+' '+p.Name;
  const value=id=>$(id).value.trim();
  const hideCode=()=>$('socialSecret').replaceChildren();
- function showSecret(label,code){
+ function showSecret(label,code,keep=false){
    hideCode();const c=card($('socialSecret'),label);c.append(node('p',code));
    row(c).append(copy('Copy code',code),button('Hide',hideCode));
    c.scrollIntoView({block:'nearest'});
-   setTimeout(()=>{if(c.isConnected)c.remove()},90000);
+   if(!keep)setTimeout(()=>{if(c.isConnected)c.remove()},90000);
  }
  function copy(label,text){
    if(phone)return button(label,()=>phone.copy(text,label==='Copy code'));
@@ -130,6 +130,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
        c.append(node('p','Minecraft '+r.Version+' · '+({forge:'Forge',neoforge:'NeoForge',fabric:'Fabric'}[job.Loader]||'Fabric')+' '+(job.LoaderVersion||job.Fabric)+' · '+job.Total+' files · up to '+mb+' MB'));
        c.append(node('p','Game Harbor checks for a matching copy or creates a separate Prism profile. Your other profiles stay untouched. Mods run on your PC. Only install packs you trust.'));
        if(job.Loader==='forge'||job.Loader==='neoforge')c.append(node('p','New profiles go straight to the server. You can adjust narration in Minecraft’s Accessibility Settings.'));
+       if(job.Previous)c.append(node('p','You have played this release before. Install & join checks your profile first. If mods or launch settings changed, it makes a separate copy. To keep your changes, choose your existing profile below.'));
        if(job.Note)c.append(node('p',job.Note));
        const action=row(c);
        if(job.NeedPrism){
@@ -147,7 +148,12 @@ function startCommunity(rpc, phone=null, getPrism=null){
       }
      }
      const details=pinned&&local?node('details'):c;
-     if(details!==c){details.append(node('summary','Use my own profile or copy address'));c.append(details)}
+     if(details!==c){
+      const previous=job?.State==='review'&&job.Previous;
+      details.append(node('summary',previous?'Use my existing profile':'Use my own profile or copy address'));
+      if(previous)details.open=true;
+      c.append(details)
+     }
      details.append(node('p',(minecraft?'Minecraft Java → Multiplayer → Direct Connection · ':'Join details · ')+r.Address));
      const manual=details===c?bar:row(details);
      manual.append(copy('Copy join details',r.Address));
@@ -159,7 +165,10 @@ function startCommunity(rpc, phone=null, getPrism=null){
         const result=await rpc({Op:'matches',ID:i.ID});
         if(!result.Profiles?.length){note('Install a Minecraft '+r.Version+' profile in Prism first.');return}
         const picker=node('select');picker.setAttribute('aria-label','Matching Prism profile');
-        for(const p of result.Profiles)picker.add(new Option([p.ID,p.Pack].filter(Boolean).join(' · '),p.ID));
+        for(const p of result.Profiles){
+         const previous=p.ID===job?.Previous;
+         picker.add(new Option([previous?'Previous profile':'',p.ID,p.Pack].filter(Boolean).join(' · '),p.ID,false,previous));
+        }
         choose.remove();details.append(node('p','These profiles match Minecraft '+r.Version+'. Check the pack and any added mods. Extra gameplay mods may require the same mod on the server.'));
         manual.append(picker,button('Launch and join',()=>{
          if(confirm('Launch '+picker.value+' and join '+i.From+'? Check that your mods match and keep Game Harbor open.'))run('play',{ID:i.ID,Name:picker.value},'Opening Prism Launcher…')
@@ -200,9 +209,14 @@ function startCommunity(rpc, phone=null, getPrism=null){
      showSecret((s.LocalOnly?'Same home only. ':'')+'Send this code privately to one friend. It adds them as a friend when they create an account. It expires in 24 hours or when replaced.',s.FriendPass);
      s.FriendPass='';$('issuerCode').value='';
    }
-   if(s.Secret)showSecret(Op==='device'?'Use once on your other device within 10 minutes':'Save privately. This replaces the old recovery code.',s.Secret);
+   if(s.Secret)showSecret(Op==='device'?'Use once on your other device within 10 minutes':'Save privately. This replaces the old recovery code.',s.Secret,Op!=='device');
    if(s.Current){page='messages';thread=s.Current;$('chatText').value=''}
    if(Op==='profile')dirty=false;
+   if(Op==='poll'&&state.Me?.Name&&!s.Me?.Name){
+    hideCode();$('timeline').replaceChildren();$('timeline').removeAttribute('data-last');
+    $('chatText').value='';page='friends';dirty=false;thread='';
+    note('This device was signed out. Link it again or use your recovery code.');
+   }
    if(['register','registerOnline','link','recover','logout','forget','selectHome','selectOnline'].includes(Op)){
     $('newMC').value=$('issuerCode').value=$('registration').value=$('signCode').value=$('chatText').value='';dirty=false;thread='';page='friends';
     updateSignup();if(!s.Me?.Name){$('timeline').replaceChildren();$('timeline').removeAttribute('data-last')}

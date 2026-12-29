@@ -2,6 +2,7 @@ package main
 
 import (
 	"gameharbor/windows/internal/minecraft"
+	"os"
 	"testing"
 	"time"
 )
@@ -45,5 +46,33 @@ func TestMissedSession(t *testing.T) {
 	a.tickNight(time.Now())
 	if a.night.Plans[0].Status != "Ready" {
 		t.Fatal("sharing disabled")
+	}
+}
+
+func TestFailedPlanSavePreservesPreviousPlans(t *testing.T) {
+	a := &app{home: t.TempDir(), host: minecraft.New()}
+	if err := a.readNights(); err != nil {
+		t.Fatal(err)
+	}
+	a.night.Plans = []nightPlan{{ID: "saved"}}
+	if err := a.saveNights(); err != nil {
+		t.Fatal(err)
+	}
+	tmp := a.nightFile() + ".tmp"
+	if err := os.Mkdir(tmp, 0700); err != nil {
+		t.Fatal(err)
+	}
+	a.night.Plans[0].ID = "new"
+	if err := a.saveNights(); err == nil || a.night.loaded {
+		t.Fatal("write failure was ignored")
+	}
+	if err := os.Remove(tmp); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.saveNights(); err == nil {
+		t.Fatal("stored empty state after write failure")
+	}
+	if err := a.readNights(); err != nil || len(a.night.Plans) != 1 || a.night.Plans[0].ID != "saved" {
+		t.Fatal("previous plans were lost", err)
 	}
 }

@@ -40,9 +40,11 @@ type companion struct {
 	latest   report
 	seen     time.Time
 
-	callMu sync.Mutex
-	client social.Client
-	closed bool
+	callMu    sync.Mutex
+	client    social.Client
+	closed    bool
+	watching  bool
+	refreshed time.Time
 }
 
 // follow returns when the host closes the pipe, exits or sends invalid data.
@@ -97,6 +99,9 @@ func (c *companion) account(q social.Request) (social.Screen, error) {
 		return social.Screen{}, errors.New("Friends & chat is closing.")
 	}
 	now := c.current()
+	if now.IP == "" && q.Op == "invite" {
+		return social.Screen{}, errors.New("Home sharing is paused. Reconnect to your saved network before sending a new invitation.")
+	}
 	c.client.IP = now.IP
 	var rooms []social.Room
 	for _, w := range now.Rooms {
@@ -107,7 +112,50 @@ func (c *companion) account(q social.Request) (social.Screen, error) {
 		}
 		rooms = append(rooms, w.Room)
 	}
-	return c.client.Handle(q, rooms)
+	result, err := c.client.Handle(q, rooms)
+	// Report running sessions for continuity but never offer a paused
+	// destination to the host as an invitation target.
+	if now.IP == "" {
+		result.Rooms = nil
+	}
+	if err == nil && result.Code == "" {
+		c.refreshed = time.Now()
+		c.watching = false
+		for _, i := range result.Invites {
+			if i.Source != "" {
+				c.watching = true
+				break
+			}
+		}
+	}
+	return result, err
+}
+
+// Invitations can be accepted long after the host closes the browser tab.
+// Keep only the outgoing bridges current. Background work must not launch
+// a pending guest install or make a signed-out user come back online.
+func (c *companion) refreshHost(interval time.Duration, stop <-chan struct{}) {
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-tick.C:
+			c.callMu.Lock()
+			if c.watching && !c.closed && time.Since(c.refreshed) >= interval {
+				var rooms []social.Room
+				for _, w := range c.current().Rooms {
+					rooms = append(rooms, w.Room)
+				}
+				if active, err := c.client.RefreshHost(rooms); err == nil {
+					c.watching = active
+					c.refreshed = time.Now()
+				}
+			}
+			c.callMu.Unlock()
+		}
+	}
 }
 
 func (c *companion) close() {
@@ -203,6 +251,9 @@ func run() error {
 	}
 	ended := make(chan struct{})
 	go func() { c.follow(os.Stdin); close(ended) }()
+	stopRefresh := make(chan struct{})
+	defer close(stopRefresh)
+	go c.refreshHost(4*time.Second, stopRefresh)
 	failed := make(chan error, 1)
 	go func() { failed <- srv.Serve(ln) }()
 	// Only the parent process reads this pipe.

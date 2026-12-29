@@ -189,7 +189,10 @@ func (s *Service) serve(ctx context.Context) {
 				return
 			case <-tick.C:
 				s.hub.mu.Lock()
-				s.hub.prune(time.Now().Unix())
+				if s.hub.prune(time.Now().Unix()) {
+					// Do not revive abandoned sessions at the next restart.
+					_ = save(s.hub.file, s.hub.db)
+				}
 				s.hub.mu.Unlock()
 			}
 		}
@@ -253,7 +256,7 @@ func (s *Service) handle(ctx context.Context, c net.Conn) {
 		d, ok := h.db.Devices[k]
 		i := h.db.Invites[p.Request.ID]
 		now := time.Now().Unix()
-		if !ok || i == nil || !i.Room.Relay || !i.Accepted || i.Until <= now || d.Expires <= now || !h.online(i.Source, now) || d.ID != i.Source && d.ID != i.Recipient {
+		if !ok || i == nil || !i.Room.Relay || !i.Accepted || i.Until <= now || d.Expires <= now || !h.reachable(i, now) || d.ID != i.Source && d.ID != i.Recipient {
 			h.mu.Unlock()
 			return
 		}
@@ -277,7 +280,20 @@ func (s *Service) handle(ctx context.Context, c net.Conn) {
 			case <-run.Done():
 			}
 		}()
-		h.relay.Pair(run, p.Request.ID, host, c)
+		if h.public {
+			// The TLS socket belongs to this authenticated account for the
+			// rest of the connection. Never take ownership from the request.
+			t, ok := c.(*tls.Conn)
+			if !ok {
+				return
+			}
+			pc, ok := t.NetConn().(*publicConn)
+			if !ok {
+				return
+			}
+			pc.setRelayAccount(d.Owner)
+		}
+		h.relay.pair(run, p.Request.ID, host, c, d.Owner)
 		return
 	}
 	v, e := s.hub.apply(p.Token, p.Request, c.RemoteAddr().(*net.TCPAddr).IP.String())

@@ -159,8 +159,15 @@ func prepareGuestLaunch(cmd *exec.Cmd, dir, id string) error {
 	if runtime.GOARCH != "amd64" || !guestForgeProfile(dir, id) {
 		return nil
 	}
-	lib, err := filepath.EvalSymlinks("/usr/lib/libz.so.1")
-	if err != nil || !strings.Contains(filepath.Base(lib), "zlib-ng") {
+	needsCompat := false
+	for _, path := range []string{"/usr/lib64/libz.so.1", "/usr/lib/libz.so.1"} {
+		lib, err := filepath.EvalSymlinks(path)
+		if err == nil && strings.Contains(filepath.Base(lib), "zlib-ng") {
+			needsCompat = true
+			break
+		}
+	}
+	if !needsCompat {
 		return nil
 	}
 	base := os.Getenv("XDG_DATA_HOME")

@@ -78,8 +78,10 @@ type Hub struct {
 	last               map[string]int64
 	rate               map[string][]int64
 	registrations      []int64
+	signupAttempts     map[string][]int64
 	relay              Relay
 	streams            map[string]chan struct{}
+	resuming           map[string]int64
 }
 type View struct {
 	Public                             bool
@@ -134,8 +136,20 @@ func openHub(root, key string) (*Hub, error) {
 			return nil, e
 		}
 	}
-	// A restart ends live game handshakes, but not accounts or chats.
-	h.db.Invites = map[string]*Invite{}
+	// After restart no saved address or relay can be used until the same
+	// host device confirms that the original game session is still running.
+	h.resuming = map[string]int64{}
+	if h.db.Invites == nil {
+		h.db.Invites = map[string]*Invite{}
+	}
+	now := time.Now().Unix()
+	for id, i := range h.db.Invites {
+		if i == nil || i.ID != id || i.Source == "" || i.Room.Session == "" || i.Until <= now {
+			delete(h.db.Invites, id)
+			continue
+		}
+		h.resuming[id] = now + hostGrace
+	}
 	return h, nil
 }
 func valid(s string, n int) bool {
@@ -157,17 +171,30 @@ func (h *Hub) removeInvite(id string) {
 	h.relay.CloseInvite(id)
 }
 func (h *Hub) drop(key string) {
-	d := h.db.Devices[key]
+	d, ok := h.db.Devices[key]
+	if !ok {
+		return
+	}
+	if owner := h.db.Users[d.Owner]; owner != nil && owner.Pending == key {
+		owner.Pending = ""
+	}
 	delete(h.db.Devices, key)
 	delete(h.last, key)
 	for id, i := range h.db.Invites {
-		if i.Source == d.ID || i.Recipient == d.ID {
+		if d.ID != "" && (i.Source == d.ID || i.Recipient == d.ID) {
 			h.removeInvite(id)
 		}
 	}
 }
+
+const hostGrace = 180 // seconds
 func (h *Hub) prune(now int64) bool {
 	dirty := false
+	for id := range h.resuming {
+		if h.db.Invites[id] == nil {
+			delete(h.resuming, id)
+		}
+	}
 	for k, d := range h.db.Devices {
 		if d.Expires <= now {
 			h.drop(k)
@@ -175,16 +202,26 @@ func (h *Hub) prune(now int64) bool {
 		}
 	}
 	for id, i := range h.db.Invites {
-		if i.Until <= now || !h.online(i.Source, now) {
+		pending := h.resuming[id]
+		if i.Until <= now || pending != 0 && pending <= now || pending == 0 && !h.reachable(i, now) {
 			h.removeInvite(id)
 			dirty = true
 		}
 	}
 	return dirty
 }
+
+// Keep presence responsive, but give a running game time to survive missed
+// heartbeats. Explicit session changes, revocation and expiry still win.
+func (h *Hub) reachable(i *Invite, now int64) bool {
+	return h.resuming[i.ID] == 0 && (h.onlineSince(i.Source, now-hostGrace) || h.relay.connected(i.ID))
+}
 func (h *Hub) online(id string, now int64) bool {
+	return h.onlineSince(id, now-35)
+}
+func (h *Hub) onlineSince(id string, since int64) bool {
 	for k, d := range h.db.Devices {
-		if d.ID == id && h.last[k] > now-35 {
+		if d.ID == id && h.last[k] > since {
 			return true
 		}
 	}
@@ -199,6 +236,11 @@ func (h *Hub) apply(token string, q Request, source string) (View, error) {
 	// Reject unauthenticated operations before allocating a database snapshot.
 	if _, ok := h.db.Devices[key]; !ok && q.Op != "register" && q.Op != "recover" && q.Op != "link" {
 		return View{}, expired
+	}
+	if h.public && q.Op == "register" {
+		if e := h.admitSignup(source, now); e != nil {
+			return View{}, e
+		}
 	}
 	var before []byte
 	if q.Op != "poll" && q.Op != "heartbeat" || dirty {
@@ -246,7 +288,11 @@ func (h *Hub) apply(token string, q Request, source string) (View, error) {
 		}
 		if q.Op == "poll" || q.Op == "heartbeat" {
 			for id, i := range h.db.Invites {
-				if q.Op == "poll" && i.Source == d.ID && !slices.Contains(q.Active, i.Room.Session) {
+				if q.Op == "poll" && i.Source == d.ID {
+					if slices.Contains(q.Active, i.Room.Session) {
+						delete(h.resuming, id)
+						continue
+					}
 					if before == nil {
 						before, _ = json.Marshal(h.db)
 					}
@@ -313,10 +359,12 @@ func (h *Hub) signin(q Request, now int64) (string, error) {
 				return "", errors.New("That code is incorrect, expired or already used. Ask your friend for a new code.")
 			}
 		}
-		if len(h.registrations) >= 10 && h.registrations[0] > now-60 {
-			return "", errors.New("Wait a minute before creating another account.")
+		if !h.public {
+			if len(h.registrations) >= 10 && h.registrations[0] > now-60 {
+				return "", errors.New("Wait a minute before creating another account.")
+			}
+			h.registrations = append(h.registrations[max(0, len(h.registrations)-9):], now)
 		}
-		h.registrations = append(h.registrations[max(0, len(h.registrations)-9):], now)
 		if u != nil {
 			return "", errors.New("That username is already taken here.")
 		}
@@ -565,6 +613,12 @@ func (h *Hub) change(d device, key string, q Request, v *View, now int64) error 
 		if i.To != me || i.Accepted {
 			return denied
 		}
+		if h.resuming[i.ID] != 0 {
+			return errors.New("The host is reconnecting. Try this invitation again shortly.")
+		}
+		if i.Room.Relay && h.relay.full(i.From, i.To) {
+			return errors.New("Game relay full. Leave this invitation open and try again later.")
+		}
 		i.Accepted = true
 		i.Recipient = d.ID
 		i.Until = now + 86400
@@ -639,6 +693,11 @@ func (h *Hub) view(key string, v *View, now int64) {
 			continue
 		}
 		c := *i
+		if h.resuming[i.ID] != 0 {
+			// A relay invite has no direct address. Keeping its identity
+			// stable preserves a guest's in-progress pack download.
+			c.Room.Address = ""
+		}
 		if i.To == me && !i.Accepted {
 			c.Room.Address = ""
 			if !u.Muted[i.From] {

@@ -22,6 +22,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -306,11 +307,11 @@ func defaultPackField(k, v string) bool {
 		return v == "release"
 	case "ExportVersion":
 		return v == "1.0.0"
-	case "OverrideJavaLocation", "AutoCloseConsole", "CloseAfterLaunch", "CountGameTime", "ExportOptionalFiles", "LaunchMaximized", "LogPrePostOutput", "LowMemWarning", "QuitAfterGameStop", "RecordGameTime", "ShowConsole", "ShowConsoleOnError", "ShowGameTime":
+	case "OverrideMemory", "OverrideJavaLocation", "AutoCloseConsole", "CloseAfterLaunch", "CountGameTime", "ExportOptionalFiles", "LaunchMaximized", "LogPrePostOutput", "LowMemWarning", "QuitAfterGameStop", "RecordGameTime", "ShowConsole", "ShowConsoleOnError", "ShowGameTime":
 		return v == "true" || v == "false"
 	case "AutomaticJava":
 		return v == "true"
-	case "EnableFeralGamemode", "EnableMangoHud", "GlobalDataPacksEnabled", "IgnoreJavaCompatibility", "JoinServerOnLaunch", "ManagedPack", "OnlineFixes", "OverrideConsole", "OverrideEnv", "OverrideGameTime", "OverrideJavaArgs", "OverrideLegacySettings", "OverrideMemory", "OverrideMiscellaneous", "OverrideModDownloadLoaders", "OverrideNativeWorkarounds", "OverridePerformance", "OverrideWindow", "UseAccountForInstance", "UseDiscreteGpu", "UseLatestMinecraftVersion", "UseNativeGLFW", "UseNativeOpenAL", "UseNativeSDL", "UseZink":
+	case "EnableFeralGamemode", "EnableMangoHud", "GlobalDataPacksEnabled", "IgnoreJavaCompatibility", "JoinServerOnLaunch", "ManagedPack", "OnlineFixes", "OverrideConsole", "OverrideEnv", "OverrideGameTime", "OverrideJavaArgs", "OverrideLegacySettings", "OverrideMiscellaneous", "OverrideModDownloadLoaders", "OverrideNativeWorkarounds", "OverridePerformance", "OverrideWindow", "UseAccountForInstance", "UseDiscreteGpu", "UseLatestMinecraftVersion", "UseNativeGLFW", "UseNativeOpenAL", "UseNativeSDL", "UseZink":
 		return v == "false"
 	}
 	return false
@@ -446,6 +447,13 @@ func samePackMetadata(name string, got, want []byte) bool {
 			return false
 		}
 	}
+	if fields["OverrideMemory"] == "true" {
+		lo, e1 := strconv.Atoi(fields["MinMemAlloc"])
+		hi, e2 := strconv.Atoi(fields["MaxMemAlloc"])
+		if e1 != nil || e2 != nil || lo < 256 || hi < 1024 || lo > hi || hi > 16384 {
+			return false
+		}
+	}
 	if fields["OverrideJavaLocation"] == "true" && (fields["JavaPath"] == "" || fields["AutomaticJava"] != "true") {
 		return false
 	}
@@ -556,8 +564,14 @@ func verifyPackCache(ctx context.Context, root *os.Root, plan packPlan, cache ma
 var crashCache = regexp.MustCompile("^minecraft/local/crash_assistant/[0-9]+_[0-9]+_((app|mod)[.]jar|gpu-detect-jni[.]dll)$")
 
 func packRuntimeState(name string) bool {
+	if path.Dir(name) == "minecraft/crash-reports" && path.Ext(name) == ".txt" {
+		return true
+	}
+	if path.Dir(name) == "minecraft/resourcepacks" && path.Ext(name) == ".zip" {
+		return true
+	}
 	switch name {
-	case "minecraft/config/crash_assistant/crash_assistant_localization_overrides/README.md", "minecraft/local/crash_assistant/gpu-detect-jni-README.MD", "minecraft/icon.png", "minecraft/servers.dat", "minecraft/servers.dat_old", "minecraft/usercache.json", "minecraft/downloads/log.json":
+	case "minecraft/heracles_options.json", "minecraft/servers.essential.dat", "minecraft/config/crash_assistant/crash_assistant_localization_overrides/README.md", "minecraft/local/crash_assistant/gpu-detect-jni-README.MD", "minecraft/icon.png", "minecraft/servers.dat", "minecraft/servers.dat_old", "minecraft/usercache.json", "minecraft/downloads/log.json":
 		return true
 	}
 	if strings.HasPrefix(name, "minecraft/local/crash_assistant/") {
@@ -719,6 +733,40 @@ func stagePackFile(ctx context.Context, client *http.Client, stage, root *os.Roo
 			return err
 		}
 	}
+}
+
+// Used only as a suggestion in the profile picker. Reuse still requires
+// full file validation, or explicit manual selection and confirmation.
+func previousProfile(instances, digest string) string {
+	if !filepath.IsAbs(instances) || !packHashFormat.MatchString(digest) {
+		return ""
+	}
+	root, err := os.OpenRoot(instances)
+	if err != nil {
+		return ""
+	}
+	defer root.Close()
+	entries, _ := fs.ReadDir(root.FS(), ".")
+	prefix := "GameHarbor-" + digest[:16] + "-"
+	var newest time.Time
+	var recent string
+	for _, d := range entries {
+		name := d.Name()
+		if !d.IsDir() || !strings.HasPrefix(name, prefix) || !packIDSuffix.MatchString(name[len(prefix):]) {
+			continue
+		}
+		dir, err := root.OpenRoot(name)
+		if err != nil {
+			continue
+		}
+		cfg, err := dir.Lstat("instance.cfg")
+		if err == nil && cfg.Mode().IsRegular() && cfg.ModTime().After(newest) && string(prismSmall(dir, "harbor.sha512")) == digest {
+			newest = cfg.ModTime()
+			recent = name
+		}
+		dir.Close()
+	}
+	return recent
 }
 
 func installClientPack(ctx context.Context, client *http.Client, instances, game string, info *packcheck.ReviewInfo, progress func(int, int)) (string, error) {

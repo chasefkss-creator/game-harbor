@@ -45,13 +45,15 @@ def saved(request):
                 name=time.strftime("Saved %b %d, %Y at %H:%M", time.localtime(request["created"])))
 
 
-def minecraft_rooms(harbor):
+def minecraft_rooms(harbor, address=None):
     """The running home-network Minecraft world, or []. Raises when its state cannot be read."""
+    if address is None:
+        address = harbor.bind
     with closing(sqlite3.connect((harbor.root/"harbor.sqlite").as_uri()+"?mode=ro", uri=True, timeout=.5)) as db:
         db.row_factory = sqlite3.Row
         row = db.execute("""SELECT * FROM requests WHERE status='running' AND game='minecraft' AND _trial=0
-                            AND _bind=? AND (expires=0 OR expires>?)""", (harbor.bind, time.time())).fetchone()
-    if not row or not harbor.bind:
+                            AND _bind=? AND (expires=0 OR expires>?)""", (address, time.time())).fetchone()
+    if not row or not address:
         return []
     # A stale row is not a running server. Its supervisor holds this lock throughout.
     with (harbor.root/"active.lock").open("rb") as lock:
@@ -143,8 +145,15 @@ class Community:
         return url
 
     def rooms(self):
-        address = self.harbor.bind
-        found = minecraft_rooms(self.harbor) + self.app.terraria.rooms(address)
+        return self.report()["Rooms"]
+
+    def report(self):
+        # A missing session cancels its invite. While sharing is paused, look up
+        # live sessions under their last trusted bind but withhold all targets.
+        address = getattr(self.app, "room_bind", self.harbor.bind)
+        if not address:
+            return dict(IP="", Rooms=[])
+        found = minecraft_rooms(self.harbor, address) + self.app.terraria.rooms(address)
         for source in (self.app.valheim, self.app.dedicated):
             try:
                 rows = source.handle(OWNER, OWNER, True, address)["rooms"]
@@ -160,13 +169,17 @@ class Community:
                     dest = r.get("address")
                 if game and dest:
                     found.append(dict(Game=game, Session=r["id"], Address=dest, Version=r.get("gameVersion") or ""))
-        return found
+        if getattr(self.app, "home_paused", False) or self.harbor.bind != address:
+            for room in found:
+                room.update(Address="", Restricted=True, Players=[])
+            return dict(IP="", Rooms=found)
+        return dict(IP=address, Rooms=found)
 
     def _feed(self, stream, ending):
         try:
             while True:
                 try:
-                    report = dict(IP=self.harbor.bind, Rooms=self.rooms())
+                    report = self.report()
                 except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
                     pass  # Never guess. The companion drops its last report after 15 seconds.
                 else:
@@ -327,14 +340,15 @@ class GameHarbor:
                     return h.quick_vanilla(actor, version, True, options=options)
                 if pack != "vanilla":
                     raise ValueError("Use the pack compatibility screen first.")
-                return h.create(actor, body, direct=self.direct_start(actor,scope,token))
+                return h.create(actor, body, direct=(owner and scope == "local") or self.direct_start(actor,scope,token))
             requests = h.list_requests(actor,owner)
             if owner:
                 share.annotate(self, requests)
             night = h.nights.view(actor, scope, token)
             return dict(**h.catalog(), requests=requests, actor=actor, owner=owner,
                         night=night, invited=not owner and self.accounts.pulse(token, night),
-                        directStart=self.direct_start(actor,scope,token),
+                        directStart=(owner and scope == "local") or self.direct_start(actor,scope,token),
+                        homePaused=bool(owner and getattr(self, "home_paused", False)),
                         new_players=0)
         m = re.fullmatch(r"/api/harbor/([0-9a-f]+)/stop", path)
         if m and post:

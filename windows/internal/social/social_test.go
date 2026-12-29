@@ -90,6 +90,13 @@ func TestAccounts(t *testing.T) {
 	must(t, f, Request{Op: "recover", Key: saved})
 	fail(t, a, poll)
 	fail(t, d, poll)
+	if got := must(t, d, poll); got.Me.Name != "" {
+		t.Fatal("revoked client still signed in")
+	}
+	fresh := must(t, f, Request{Op: "device"}).Secret
+	if got := must(t, d, Request{Op: "link", Key: fresh}); got.Me.Name != "alex" {
+		t.Fatal("could not link again")
+	}
 	fail(t, &Client{Home: t.TempDir()}, Request{Op: "recover", Key: saved})
 	must(t, b, Request{Op: "block", Target: "alex"})
 	fail(t, f, Request{Op: "say", ID: chat, Text: "no"})

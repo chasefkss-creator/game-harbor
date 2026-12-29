@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,12 @@ import (
 	"time"
 )
 
+func TestInvalidCertificateTime(t *testing.T) {
+	failure := fmt.Errorf("fetch: %w", x509.CertificateInvalidError{Reason: x509.Expired})
+	if !strings.Contains(downloadFailure(failure, "network").Error(), "clock") || downloadFailure(fmt.Errorf("offline"), "network").Error() != "network" {
+		t.Fatal("certificate help")
+	}
+}
 func TestVerifiedDownload(t *testing.T) {
 	payload := []byte("verified fixture")
 	bad := false
@@ -60,6 +67,8 @@ func TestMinecraftFixture(t *testing.T) {
 		switch scanner.Text() {
 		case "whitelist add Alex":
 			_ = os.WriteFile("whitelist.json", []byte(`[{"name":"Alex","uuid":"01234567-1234-1234-1234-123456789abc"}]`), 0600)
+		case "whitelist add Robin":
+			_ = os.WriteFile("whitelist.json", []byte(`[{"name":"Alex","uuid":"01234567-1234-1234-1234-123456789abc"},{"name":"Robin","uuid":"11111111-1234-1234-1234-123456789abc"}]`), 0600)
 		case "save-all flush":
 			_ = os.WriteFile("saved-fixture", []byte("flush requested"), 0600)
 		case "stop":
@@ -148,6 +157,16 @@ func checkLifecycle(t *testing.T, want int, anyone bool) {
 	if h.Status().Address != fmt.Sprintf("192.168.50.12:%d", want) {
 		t.Fatal(h.Status())
 	}
+	// Emulate the host approving a new guest in Friends & chat. The
+	// first and third calls must recognize players already on disk.
+	for _, name := range []string{"Alex", "Robin", "robin"} {
+		if err := h.Approve(dir, opts.World, name); err != nil {
+			t.Fatal(name, err)
+		}
+	}
+	if !anyone && !whitelistContains(filepath.Join(opts.World.directory(dir), "whitelist.json"), []string{"Alex", "Robin"}) {
+		t.Fatal("invite returned before Minecraft confirmed the guest")
+	}
 	if err := h.Save(); err != nil {
 		t.Fatal(err)
 	}
@@ -184,6 +203,11 @@ func checkLifecycle(t *testing.T, want int, anyone bool) {
 	}
 	if data, e := os.ReadFile(filepath.Join(world, "commands")); e != nil || !strings.Contains(string(data), "gamerule minecraft:pvp false\n") {
 		t.Fatalf("commands: %s %v", data, e)
+	}
+	commands, _ := os.ReadFile(filepath.Join(world, "commands"))
+	count := strings.Count(string(commands), "whitelist add ")
+	if anyone && count != 0 || !anyone && (count != 2 || !strings.Contains(string(commands), "whitelist add Robin\n")) {
+		t.Fatalf("unexpected approval commands: %s", commands)
 	}
 	if _, err := os.Stat(filepath.Join(world, "stopped-fixture")); err != nil {
 		t.Fatal(err)

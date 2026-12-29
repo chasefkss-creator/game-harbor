@@ -13,10 +13,15 @@ import (
 )
 
 const (
-	publicRegister = "public-register-v1"
-	publicMonthly  = int64(200) << 30
-	publicReserve  = int64(16) << 20
-	publicPairs    = 8
+	publicRegister       = "public-register-v1"
+	publicMonthly        = int64(200) << 30
+	publicReserve        = int64(16) << 20
+	publicPairs          = 8
+	publicAccountPairs   = 4
+	publicWaiting        = 24
+	publicAccountWaiting = 8
+	publicControlReserve = int64(10) << 30
+	publicRelayAccount   = int64(20) << 30
 )
 
 var publicLimit = errors.New("This community is at its public service limit. Please try again later.")
@@ -26,6 +31,29 @@ var publicLimit = errors.New("This community is at its public service limit. Ple
 type publicSignup struct {
 	Source string
 	At     int64
+}
+
+// Count failed and successful attempts per source before doing expensive
+// account work. The rolling daily limits below count only completed signups.
+func (h *Hub) admitSignup(source string, now int64) error {
+	if source == "" {
+		return denied
+	}
+	if h.signupAttempts == nil {
+		h.signupAttempts = map[string][]int64{}
+	}
+	for ip, stamps := range h.signupAttempts {
+		if stamps[len(stamps)-1] <= now-60 {
+			delete(h.signupAttempts, ip)
+		}
+	}
+	ip := hash(h.registration + "/" + source)
+	stamps := h.signupAttempts[ip]
+	if len(stamps) >= 10 && stamps[0] > now-60 {
+		return errors.New("Wait a minute before creating another account.")
+	}
+	h.signupAttempts[ip] = append(stamps[max(0, len(stamps)-9):], now)
+	return nil
 }
 
 func (h *Hub) recordSignup(source string, now int64) error {
@@ -93,18 +121,26 @@ func (h *Hub) publicAction(me string, q Request) error {
 type publicUsage struct {
 	Month    string
 	Reserved int64
+	Accounts map[string]int64 `json:",omitempty"`
 	Check    string
 }
 type publicMeter struct {
-	mu         sync.Mutex
-	file, seal string
-	usage      publicUsage
-	credit     int64
-	failed     bool
+	mu            sync.Mutex
+	file, seal    string
+	usage         publicUsage
+	credit        int64
+	accountCredit map[string]int64
+	failed        bool
 }
 
 func (m *publicMeter) check(u publicUsage) string {
-	return hash(fmt.Sprintf("%s/%s/%d", m.seal, u.Month, u.Reserved))
+	// Empty account tables preserve the pre-quota ledger on upgrade.
+	raw := fmt.Sprintf("%s/%s/%d", m.seal, u.Month, u.Reserved)
+	if len(u.Accounts) > 0 {
+		b, _ := json.Marshal(u.Accounts)
+		raw += "/" + string(b)
+	}
+	return hash(raw)
 }
 func (m *publicMeter) commit(u publicUsage) error {
 	u.Check = m.check(u)
@@ -133,33 +169,74 @@ func openMeter(root, seal string, now time.Time, fresh bool) (*publicMeter, erro
 	if json.Unmarshal(b, &m.usage) != nil || m.usage.Check != m.check(m.usage) || m.usage.Month > month || m.usage.Reserved < 0 || m.usage.Reserved > publicMonthly {
 		return nil, errors.New("Public usage ledger invalid. Restore service storage before restarting.")
 	}
+	for _, n := range m.usage.Accounts {
+		if n < 0 || n > publicRelayAccount {
+			return nil, errors.New("Public relay usage invalid. Restore service storage before restarting.")
+		}
+	}
 	return m, nil
 }
 func (m *publicMeter) charge(now time.Time, n int64) bool {
+	return m.chargeFor(now, n, "")
+}
+
+// Relay bytes are charged to the receiving account and to the service, with
+// the last 10 GiB reserved for logins, chat and other non-game traffic.
+// Reserve both balances in a single durable write before allowing the packet.
+func (m *publicMeter) chargeFor(now time.Time, n int64, account string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	month := now.UTC().Format("2006-01")
-	if m.failed || month < m.usage.Month || n < 0 {
+	if m.failed || month < m.usage.Month || n < 0 || n > publicMonthly {
 		return false
+	}
+	if n == 0 {
+		return true
 	}
 	next := m.usage
 	if month > next.Month {
-		m.credit = 0
 		next = publicUsage{Month: month}
+		m.credit = 0
+		m.accountCredit = nil
 	}
-	if m.credit < n {
-		reserve := min(max(publicReserve, n-m.credit), publicMonthly-next.Reserved)
-		if reserve < n-m.credit {
+	var global, personal int64
+	if account != "" {
+		if next.Reserved-m.credit+n > publicMonthly-publicControlReserve {
 			return false
 		}
-		next.Reserved += reserve
+		if need := n - m.accountCredit[account]; need > 0 {
+			personal = min(max(publicReserve, need), publicRelayAccount-next.Accounts[account])
+			if personal < need {
+				return false
+			}
+		}
+	}
+	if need := n - m.credit; need > 0 {
+		global = min(max(publicReserve, need), publicMonthly-next.Reserved)
+		if global < need {
+			return false
+		}
+	}
+	if personal > 0 || global > 0 {
+		next.Reserved += global
+		if personal > 0 {
+			if next.Accounts == nil {
+				next.Accounts = map[string]int64{}
+			}
+			next.Accounts[account] += personal
+		}
 		if m.commit(next) != nil {
 			m.failed = true
 			return false
 		}
-		m.credit += reserve
 	}
-	m.credit -= n
+	m.credit += global - n
+	if account != "" {
+		if m.accountCredit == nil {
+			m.accountCredit = map[string]int64{}
+		}
+		m.accountCredit[account] += personal - n
+	}
 	return true
 }
 
@@ -232,9 +309,16 @@ func (l *publicListener) Accept() (net.Conn, error) {
 
 type publicConn struct {
 	net.Conn
-	parent *publicListener
-	source *trafficWindow
-	once   sync.Once
+	parent  *publicListener
+	source  *trafficWindow
+	once    sync.Once
+	account string // protected by parent.mu
+}
+
+func (c *publicConn) setRelayAccount(owner string) {
+	c.parent.mu.Lock()
+	defer c.parent.mu.Unlock()
+	c.account = hash(c.parent.meter.seal + "/relay/" + owner)
 }
 
 func (c *publicConn) Close() error {
@@ -249,6 +333,7 @@ func (c *publicConn) Close() error {
 func (c *publicConn) Write(b []byte) (int, error) {
 	l := c.parent
 	l.mu.Lock()
+	account := c.account
 	now := time.Now()
 	start := now
 	if l.global.next.After(start) {
@@ -269,7 +354,7 @@ func (c *publicConn) Write(b []byte) (int, error) {
 		case <-time.After(wait):
 		}
 	}
-	if !l.meter.charge(time.Now(), int64(len(b))) {
+	if !l.meter.chargeFor(time.Now(), int64(len(b)), account) {
 		return 0, publicLimit
 	}
 	return c.Conn.Write(b)

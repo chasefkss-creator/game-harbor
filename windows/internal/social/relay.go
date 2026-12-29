@@ -35,13 +35,16 @@ type Relay struct {
 
 // pair is one session. Index 0 is the host and index 1 is the guest.
 type pair struct {
-	id    string
-	conns [2]net.Conn   // guarded by Relay.mu until ready is closed
-	ready chan struct{} // closed once both sides are present
-	done  chan struct{} // closed once the session has ended
-	ended bool          // guarded by Relay.mu
-	err   error         // set before done is closed
-	out   [2]outbound   // data read from each side
+	id         string
+	relay      *Relay
+	lastPacket time.Time     // protected by Relay.mu
+	owners     [2]string     // authenticated names, protected by Relay.mu
+	conns      [2]net.Conn   // guarded by Relay.mu until ready is closed
+	ready      chan struct{} // closed once both sides are present
+	done       chan struct{} // closed once the session has ended
+	ended      bool          // guarded by Relay.mu
+	err        error         // set before done is closed
+	out        [2]outbound   // data read from each side
 }
 
 type outbound struct {
@@ -57,6 +60,10 @@ type outbound struct {
 //
 // The caller must already have authenticated conn and authorized its role.
 func (r *Relay) Pair(ctx context.Context, inviteID string, host bool, conn net.Conn) error {
+	return r.pair(ctx, inviteID, host, conn, "")
+}
+
+func (r *Relay) pair(ctx context.Context, inviteID string, host bool, conn net.Conn, owner string) error {
 	if conn == nil {
 		return ErrInvalid
 	}
@@ -72,7 +79,7 @@ func (r *Relay) Pair(ctx context.Context, inviteID string, host bool, conn net.C
 	if host {
 		side = 0
 	}
-	p, err := r.join(inviteID, side, conn)
+	p, err := r.join(inviteID, side, conn, owner)
 	if err != nil {
 		return err
 	}
@@ -133,23 +140,102 @@ func (r *Relay) CloseInvite(inviteID string) {
 	}
 }
 
-func (r *Relay) join(id string, side int, conn net.Conn) (*pair, error) {
+// UDP clients open both sockets at invite acceptance, before the game
+// sends anything. An idle bridge consumes waiting capacity, not a game slot.
+func (p *pair) active(now time.Time) bool {
+	return p.conns[0] != nil && p.conns[1] != nil && (p.relay.limit == 0 || now.Sub(p.lastPacket) < 2*time.Minute)
+}
+
+func (p *pair) admitPacket() bool {
+	r := p.relay
+	if r.limit == 0 {
+		return true
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := time.Now()
+	if p.ended || (!p.active(now) && r.fullLocked(p.owners[0], p.owners[1])) {
+		return false
+	}
+	p.lastPacket = now
+	return true
+}
+
+func (r *Relay) connected(id string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	p := r.pairs[id]
+	return p != nil && p.active(time.Now())
+}
+
+// Admission at invitation acceptance gives an early, actionable message.
+// A second check under the lock when pairing enforces the limit under races.
+func (r *Relay) full(a, b string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.fullLocked(a, b)
+}
+func (r *Relay) fullLocked(a, b string) bool {
+	if r.limit == 0 {
+		return false
+	}
+	count, first, second := 0, 0, 0
+	now := time.Now()
+	for _, p := range r.pairs {
+		if !p.active(now) {
+			continue
+		}
+		count++
+		if p.owners[0] == a || p.owners[1] == a {
+			first++
+		}
+		if p.owners[0] == b || p.owners[1] == b {
+			second++
+		}
+	}
+	return count >= r.limit || first >= publicAccountPairs || second >= publicAccountPairs
+}
+
+func (r *Relay) join(id string, side int, conn net.Conn, owner string) (*pair, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p := r.pairs[id]
+	if p != nil && p.conns[side] != nil {
+		return nil, ErrDuplicate
+	}
+	if r.limit > 0 {
+		// Count waiting sockets separately so stalled downloads leave
+		// enough connections for chat and login.
+		waiting, personal := 0, 0
+		now := time.Now()
+		for _, q := range r.pairs {
+			if q.active(now) {
+				continue
+			}
+			for _, name := range q.owners {
+				if name != "" {
+					waiting++
+				}
+				if name == owner {
+					personal++
+				}
+			}
+		}
+		if owner == "" || waiting >= publicWaiting || personal >= publicAccountWaiting || p != nil && r.fullLocked(owner, p.owners[1-side]) {
+			return nil, ErrFull
+		}
+	}
 	if p == nil {
-		if len(r.pairs) >= maxPairs || r.limit > 0 && len(r.pairs) >= r.limit {
+		if len(r.pairs) >= maxPairs {
 			return nil, ErrFull
 		}
 		if r.pairs == nil {
 			r.pairs = make(map[string]*pair)
 		}
-		p = &pair{id: id, ready: make(chan struct{}), done: make(chan struct{})}
+		p = &pair{id: id, relay: r, ready: make(chan struct{}), done: make(chan struct{})}
 		r.pairs[id] = p
 	}
-	if p.conns[side] != nil {
-		return nil, ErrDuplicate
-	}
+	p.owners[side] = owner
 	p.conns[side] = conn
 	if p.conns[1-side] != nil {
 		close(p.ready)
@@ -225,6 +311,9 @@ func (p *pair) forward(side int, b []byte) error {
 		}
 	}
 
+	if (len(o.pending) > 0 || len(b) > 0) && !p.admitPacket() {
+		return ErrFull
+	}
 	dst := p.conns[1-side]
 	if len(o.pending) > 0 {
 		if err := write(dst, o.pending); err != nil {

@@ -192,6 +192,31 @@ class PackChoice(unittest.TestCase):
         self.assertNotIn("-jar", command)
         self.launch.assert_not_called()
 
+    def test_pinned_download_cache_verified_across_sessions(self):
+        good = b"official file"
+        key = hashlib.sha256(good).hexdigest()
+        self.transfer.side_effect = None
+        self.transfer.return_value = good
+        def fetch(world):
+            return forge_server._pinned_download(self.root/world, "example.invalid", "/file", 64, key, 20)
+        self.assertEqual(fetch("first"),good)
+        self.assertEqual(fetch("second"),good)
+        self.transfer.assert_called_once()
+        item = self.root/"runtime-cache"/(key + ".bin")
+        item.write_bytes(b"damaged")
+        self.transfer.return_value = b"bad"
+        with self.assertRaisesRegex(ValueError,"did not match"):
+            fetch("third")
+        item.unlink()
+        original = self.root/"unrelated"
+        original.write_bytes(good)
+        item.symlink_to(original)
+        self.transfer.return_value = good
+        self.assertEqual(fetch("fourth"),good)
+        self.assertEqual(self.transfer.call_count,3)
+        self.assertFalse(item.is_symlink())
+        self.assertEqual(original.read_bytes(),good)
+
     def test_forge_download_recovery(self):
         self._forge_profile("1.20.1", "Forge 47.2.17")
 
@@ -259,6 +284,28 @@ class PackChoice(unittest.TestCase):
         self.assertEqual((row["mod_revision"], row["hours"]), (ready["revision"], 2))
         self.launch.assert_called_once()
 
+    def test_default_and_copy_start_for_owner_only(self):
+        from app import GameHarbor
+        from types import SimpleNamespace
+        host = SimpleNamespace(harbor=self.h, direct_start=lambda *_:False)
+        def submit(world, actor=OWNER, scope="local"):
+            return GameHarbor.api(host, "/api/harbor", actor, dict(game="minecraft", world=world), scope, "")
+        with patch.object(harbor, "_requirements", return_value=""):
+            guest = submit("new", "Guest", "guest")
+            self.assertEqual(guest["status"], "pending")
+            self.launch.assert_not_called()
+            row = submit("new")
+            self.assertEqual(row["status"], "starting")
+            self.launch.assert_called_once()
+            with self.h._db() as db:
+                db.execute("UPDATE requests SET status='stopped',backup=1 WHERE id=?", (row["id"],))
+            backup = self.root/row["id"]/"backup"
+            backup.mkdir(parents=True)
+            (backup/"level.dat").write_bytes(b"save")
+            copy = submit("copy:" + row["id"])
+            self.assertEqual(copy["status"], "starting")
+            self.assertEqual(self.launch.call_count,2)
+
     def test_host_dropdown_java_options(self):
         from app import GameHarbor
         from types import SimpleNamespace
@@ -281,6 +328,10 @@ class PackChoice(unittest.TestCase):
     def test_running_catalog_world_publishes_exact_invite_receipt(self):
         import app
         import fcntl
+        import host
+        import os
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
         ready = self.prepare()
         harbor.EULA.write_text("eula=true\n")
         item = pack_choice.handle(self.h, dict(action="start", revision=ready["revision"]))
@@ -289,9 +340,29 @@ class PackChoice(unittest.TestCase):
             db.execute("UPDATE requests SET status='running' WHERE id=?", (item["id"],))
         directory = self.root/item["id"]
         (directory/"server.properties").write_text("white-list=false\n")
-        with (self.root/"active.lock").open("ab") as lock:
+        net = dict(address=self.h.bind, subnet="10.0.0.0/24")
+        games = SimpleNamespace(harbor=self.h, access=SimpleNamespace(), terraria=MagicMock(),
+                                valheim=MagicMock(), dedicated=MagicMock())
+        games.terraria.rooms.return_value = []
+        community = app.Community(games, self.root/"social")
+        with (self.root/"active.lock").open("ab") as lock, patch.dict(os.environ, {}):
             fcntl.flock(lock, fcntl.LOCK_EX)
             room, = app.minecraft_rooms(self.h)
+            host.home_state(games, net)
+            before = community.report()
+            self.assertEqual(before, dict(IP=net["address"], Rooms=[room]))
+            host.home_state(games, None)
+            self.assertEqual(self.h.bind, "")
+            for _ in range(2):
+                report = community.report()
+                self.assertEqual(report["IP"], "")
+                paused, = report["Rooms"]
+                self.assertEqual(paused, dict(room, Address="", Restricted=True, Players=[]))
+            host.home_state(games, net)
+            self.assertEqual(community.report(), before)
+            host.home_state(games, None)
+        # A stopped session must disappear even if its database row still says running.
+        self.assertEqual(community.report(), dict(IP="", Rooms=[]))
         self.assertEqual(room["SyncCode"], f"GH1.{PROJECT}.{VERSION}.1.21.4.0.16.10.{sha512(self.pack)}")
         self.assertEqual(room["Version"], "1.21.4")
 

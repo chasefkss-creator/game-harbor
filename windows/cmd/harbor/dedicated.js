@@ -105,6 +105,7 @@ function renderDedicated(container, id) {
       </div>
     </form>
     <p role="status"></p><p role="alert"></p>
+    <section data-recovery hidden tabindex="-1" aria-label="Recover interrupted session"></section>
     <p>Each clean stop saves a separate snapshot. Back up world copies the latest snapshot to another folder on this PC.</p>
     <button class="nightButton" name="save">Save profile</button>
     <button class="nightButton primary" name="start">Save and start</button>
@@ -145,7 +146,37 @@ function renderDedicated(container, id) {
   preset.onchange = () => {
     for (const spec of fields) field(spec[0]).value = spec[5+preset.selectedIndex];
   };
+  const recovery = container.querySelector("[data-recovery]");
+  function reviewInterrupted(choices) {
+    recovery.replaceChildren();
+    const explanation = document.createElement("p");
+    explanation.textContent = "This server stopped unexpectedly. Make sure the old game server is closed. Choose a save to start from. Game Harbor keeps the originals. Interrupted saves may be incomplete.";
+    recovery.append(explanation);
+    for (const [index, choice] of choices.entries()) {
+      const fallback = index === choices.length - 1;
+      const title = fallback ? choice.Label : "Session " + (index + 1) + " · " + choice.Label;
+      const button = document.createElement(choice.ID ? "button" : "p");
+      if (choice.ID) {
+        button.className = "nightButton";
+        button.type = "button";
+        button.textContent = fallback ? title : "Try a copy of " + title;
+        button.onclick = () => run("start", choice.ID);
+      } else {
+        button.textContent = title + " · Missing save files. Kept on this PC for manual recovery.";
+      }
+      recovery.append(button);
+    }
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "nightButton";
+    cancel.textContent = "Cancel";
+    cancel.onclick = () => { recovery.hidden = true; };
+    recovery.append(cancel);
+    recovery.hidden = false;
+    recovery.focus();
+  }
   profile.onchange = () => {
+    recovery.hidden = true;
     showControls();
     if(!state.busy && state.installed && profile.value!==state.active) status.textContent="";
     const room = state.profiles.find(x => x.ID === profile.value);
@@ -156,7 +187,7 @@ function renderDedicated(container, id) {
     if (room) for (const [key] of fields) field(key).value = room.Settings[key];
     if (zombie) field("mods").value = (room?.Mods || []).map(m => [m.Workshop,m.ID,m.Map].filter(Boolean).join(" | ")).join("\n");
   };
-  async function run(action) {
+  async function run(action, recoveryID = "") {
     if (working) return;
     working = true;
     try {
@@ -179,8 +210,11 @@ function renderDedicated(container, id) {
       const Settings = Object.fromEntries(fields.map(([key])=>[key,field(key).valueAsNumber]));
       update(await rpc("save",{ID:profile.value,Name:field("room").value.trim(),Hours:Number(field("hours").value),Preset:preset.value,Settings,Mods}));
       choose(state.id);
-      if (action === "start") update(await rpc("start",{ID:profile.value}));
-      else status.textContent = "Profile saved.";
+      if (action === "start") {
+        const result = await rpc("start",{ID:profile.value,Recovery:recoveryID});
+        if (result.recovery) reviewInterrupted(result.recovery);
+        else update(result);
+      } else status.textContent = "Profile saved.";
     } catch (e) { error.textContent = String(e); }
     finally { working = false; }
   }

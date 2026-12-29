@@ -89,7 +89,7 @@ def mode(name):
 
 def archive(files, target):
     # ZipInfo gives every entry the same 1980 timestamp. Stored entries avoid
-    # compressor version differences and the whole source bundle fits in 1 MB.
+    # compressor version differences.
     with ZipFile(target, "x") as out:
         for name in sorted(files):
             info = ZipInfo(FOLDER + "/" + name)
@@ -139,12 +139,20 @@ def build(source, dist, *, refresh=False):
     companion = os.environ.get("HARBOR_LINUX_CLIENT")
     if companion:
         data = Path(companion).read_bytes()
-        if not data.startswith(b"\x7fELF\x02") or data[18:20] != b"\x3e\x00":
-            raise ValueError("Build an x86-64 Linux community client first.")
-        files["runtime/harbor-community-client"] = data
-        checks = json.loads(expected)
-        checks["harbor-community-client"] = hashlib.sha256(data).hexdigest()
-        files["files.json"] = (json.dumps(checks, indent=2) + "\n").encode()
+    else:
+        go = os.environ.get("GO_BIN", "go")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "harbor-community-client"
+            env = dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH="amd64")
+            subprocess.run([go, "build", "-trimpath", "-buildvcs=false", "-o", str(out),
+                            "./cmd/linuxcommunity"], cwd=ROOT / "windows", env=env, check=True)
+            data = out.read_bytes()
+    if not data.startswith(b"\x7fELF\x02") or data[18:20] != b"\x3e\x00":
+        raise ValueError("Build an x86-64 Linux community client first.")
+    files["runtime/harbor-community-client"] = data
+    checks = json.loads(expected)
+    checks["harbor-community-client"] = hashlib.sha256(data).hexdigest()
+    files["files.json"] = (json.dumps(checks, indent=2) + "\n").encode()
     dist.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dist) as folder:
         work = Path(folder)

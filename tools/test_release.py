@@ -21,6 +21,13 @@ class ReleaseTests(unittest.TestCase):
         shutil.copytree(release.ROOT / "portable", self.source, symlinks=True)
         self.dist = root / "dist"
 
+    def test_no_partial_release_without_companion(self):
+        os.environ.pop("HARBOR_LINUX_CLIENT", None)
+        os.environ["GO_BIN"] = str(self.dist.parent / "missing-go-tool")
+        with self.assertRaises(FileNotFoundError):
+            release.build(self.source, self.dist)
+        self.assertFalse((self.dist / release.ARCHIVE).exists())
+
     def test_reproducible_checked_archive(self):
         marker = self.dist.parent / "home"
         test = self.source / "tests/test_isolation.py"
@@ -45,6 +52,8 @@ class Isolation(unittest.TestCase):
         with ZipFile(path) as package:
             prefix = release.FOLDER + "/"
             self.assertIn(prefix + "tests/test_isolation.py", package.namelist())
+            client = package.read(prefix + "runtime/harbor-community-client")
+            self.assertIn(sha256(client).hexdigest().encode(), package.read(prefix + "files.json"))
             self.assertEqual(package.getinfo(prefix + release.LAUNCHER).external_attr >> 16, 0o100755)
             self.assertEqual(package.getinfo(prefix + "install.py").external_attr >> 16, 0o100644)
         test.chmod(0o755)

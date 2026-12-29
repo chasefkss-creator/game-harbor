@@ -71,6 +71,7 @@ func TestLinkedWorldAccess(t *testing.T) {
 
 func TestLinkedProfileTransferAndUnlink(t *testing.T) {
 	a := &app{home: t.TempDir(), host: minecraft.New()}
+	a.night.loaded = true
 	p := &nightProfile{ID: "one", DiscordID: "linked", Discord: "fish"}
 	now := time.Now()
 	for _, plan := range []string{"older", "active", "pending"} {

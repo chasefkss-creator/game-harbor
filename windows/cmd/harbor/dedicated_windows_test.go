@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net"
 	"os"
@@ -192,5 +193,82 @@ func TestValheimBackup(t *testing.T) {
 	defer lock.Close()
 	if _, err = handleValheim(home, "backup", string(raw)); err == nil {
 		t.Fatal("Accepted active world")
+	}
+}
+
+func TestInterruptedSessionRequiresExplicitChoice(t *testing.T) {
+	for _, game := range []DedicatedGame{Palworld, Zomboid} {
+		t.Run(string(game), func(t *testing.T) {
+			home := t.TempDir()
+			room := HostRoom{ID: strings.Repeat("a", 32), Admin: strings.Repeat("b", 28), Name: "Home", Game: game, Network: "lan", Preset: "standard", Settings: map[string]float64{"players": 8, "xp": 1, "capture": 1, "resources": 1}}
+			files := map[string]string{"SaveGames/0/example/Level.sav": "progress"}
+			if game == Zomboid {
+				room.Settings = map[string]float64{"players": 8, "xp": 1, "zombies": 1, "day": 1}
+				files = map[string]string{"Saves/Multiplayer/harbor/WorldDictionary.bin": "world", "Saves/Multiplayer/harbor/players.db": "progress", "db/harbor.db": "server", "Server/harbor.ini": "ResetID=42\nServerPlayerID=99"}
+			}
+			prior, next, e := roomSnapshot(home, room)
+			if e != nil || prior != "" {
+				t.Fatal(e)
+			}
+			dir := filepath.Dir(filepath.Dir(next))
+			interrupted := dedicatedWorld(filepath.Join(dir, "run-123"), game)
+			for file, data := range files {
+				if e = writeOptions(filepath.Join(interrupted, file), data); e != nil {
+					t.Fatal(e)
+				}
+			}
+			checkBlocked := func() {
+				t.Helper()
+				if err := runServer(context.Background(), room, home, "", nil, nil, nil); err != errRecovery {
+					t.Fatal("silent rollback or fresh start permitted", err)
+				}
+			}
+			checkBlocked()
+			options, e := recoveryChoices(game, prior, next)
+			if e != nil || len(options) != 2 || options[0].ID == "" || options[1].source != "" {
+				t.Fatal("missing recovery option for first session", e)
+			}
+			src, e := chooseDedicatedSave(options, options[0].ID, prior)
+			if e != nil || src != interrupted {
+				t.Fatal(e)
+			}
+			// The test mimics a clean stop recording an older snapshot.
+			if err := copyServerFiles(context.Background(), src, next, false); err != nil {
+				t.Fatal(err)
+			}
+			prior, next, e = roomSnapshot(home, room)
+			if e != nil || prior == "" {
+				t.Fatal(e)
+			}
+			checkBlocked()
+			partial := dedicatedWorld(filepath.Join(dir, "run-456"), game)
+			if e = writeOptions(filepath.Join(partial, "incomplete"), "partial"); e != nil {
+				t.Fatal(e)
+			}
+			current, e := recoveryChoices(game, prior, next)
+			if e != nil || len(current) != 3 || current[1].ID != "" {
+				t.Fatal("missing, incomplete or stale choices", e)
+			}
+			for _, id := range []string{options[0].ID, "", interrupted, "../run-123"} {
+				if _, err := chooseDedicatedSave(current, id, prior); err == nil {
+					t.Fatal("accepted stale decision or literal path")
+				}
+			}
+			if src, e = chooseDedicatedSave(current, current[2].ID, prior); e != nil || src != prior {
+				t.Fatal("clean save must be explicitly selectable", e)
+			}
+			if src, e = chooseDedicatedSave(current, current[0].ID, prior); e != nil || src != interrupted {
+				t.Fatal("recover selection", e)
+			}
+			if e = finishRecovery(current); e != nil {
+				t.Fatal(e)
+			}
+			if choices, e := recoveryChoices(game, prior, next); e != nil || len(choices) != 0 {
+				t.Fatal("resolved run still offered", e)
+			}
+			if !completeSave(prior, game) || !completeSave(interrupted, game) || !regularFile(filepath.Join(partial, "incomplete")) {
+				t.Fatal("recovery lost originals")
+			}
+		})
 	}
 }

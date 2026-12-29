@@ -205,7 +205,12 @@ func TestInstallAndRepair(t *testing.T) {
 	if strings.Contains(cfg, "\nPreLaunchCommand=bad") || !strings.Contains(cfg, "Game Harbor - My Pack") {
 		t.Fatal(cfg)
 	}
-	put("instance.cfg", cfg+"lastLaunchTime=123\n")
+	if previousProfile(root, p.Digest) != id {
+		t.Fatal("previous profile not offered")
+	}
+	put("instance.cfg", cfg+"lastLaunchTime=123\nOverrideMemory=true\nMinMemAlloc=512\nMaxMemAlloc=4096\n")
+	put("minecraft/crash-reports/crash-test.txt", "test")
+	put("minecraft/resourcepacks/local.zip", "textures")
 	put("minecraft/logs/latest.log", "test")
 	put("minecraft/servers.dat", "state")
 	put("minecraft/usercache.json", "[]")
@@ -383,7 +388,7 @@ func TestPlayedProfileChecks(t *testing.T) {
 	if !samePackMetadata("instance.cfg", []byte(cfg), want) {
 		t.Fatal("Prism defaults")
 	}
-	for _, unsafe := range []string{"OverrideJavaArgs=true", "PreLoadCommand=go", "JavaPath=/tmp/java", "WrapperCommand=test", "Env={X=Y}", "GlobalDataPacksPath=/test", "JvmArgs=-javaagent:test.jar"} {
+	for _, unsafe := range []string{"OverrideMemory=true\nMinMemAlloc=4096\nMaxMemAlloc=1024", "OverrideMemory=true\nMinMemAlloc=512\nMaxMemAlloc=9999999", "OverrideJavaArgs=true", "PreLoadCommand=go", "JavaPath=/tmp/java", "WrapperCommand=test", "Env={X=Y}", "GlobalDataPacksPath=/test", "JvmArgs=-javaagent:test.jar"} {
 		if samePackMetadata("instance.cfg", []byte(cfg+unsafe+"\n"), want) {
 			t.Fatal("accepted", unsafe)
 		}

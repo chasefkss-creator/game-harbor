@@ -97,7 +97,13 @@ class Owner:
 def prepare_minecraft(body):
     if body is None:
         return dict(java=os.access(harbor.JAVA, os.X_OK), version=harbor.VERSION,
+                    eula=harbor.eula_accepted(),
                     ready=not harbor._requirements(os.environ.get("GAME_HARBOR_BIND", "")))
+    if set(body) == {"accept", "profilesOnly"} and body["accept"] is True and body["profilesOnly"] is True:
+        with PREPARE:
+            harbor.EULA.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            write(harbor.EULA, "eula=true\n")
+            return prepare_minecraft(None)
     if set(body) != {"accept"} or body["accept"] is not True:
         raise ValueError("Read and accept the Minecraft EULA before setting up the server.")
     if not os.access(harbor.JAVA, os.X_OK):
@@ -141,6 +147,8 @@ class Handler(Page):
         s = self.server
         app = s.app
         local = s.local
+        if not local and getattr(app, "home_paused", False):
+            raise PermissionError
         if self.headers.get_all("Host") != [s.authority] or ipaddress.ip_address(self.client_address[0]) not in s.network:
             raise PermissionError
         if any(header in self.headers for header in ("Forwarded","X-Forwarded-Host","X-Forwarded-Proto","X-Forwarded-For")):
@@ -228,6 +236,12 @@ class Handler(Page):
             raise PermissionError
         if path in ("/api/valheim-host", "/api/dedicated-host", "/api/windows"):
             raise PermissionError
+        if (post and getattr(app, "home_paused", False)
+                and (path in ("/api/harbor", "/api/invite", "/api/minecraft-versions")
+                     or path.endswith("/resume") or path.endswith("/decide") and body.get("approve")
+                     or path in ("/api/dedicated", "/api/valheim", "/api/terraria", "/api/packs")
+                     and body.get("action") in ("approve", "start", "create", "resume", "upgrade"))):
+            raise ValueError("Home sharing is paused. Reconnect or choose a trusted network in Game Harbor Setup.")
         try:
             data = app.api(path, actor, body, "local" if local else "guest", key, peer=self.client_address[0])
         except UnknownRoute:
@@ -264,9 +278,30 @@ def open_owner(server):
     webbrowser.open(url)
 
 
+def home_state(app, net):
+    # Drop the old address before accepting new launches. Never use a wildcard
+    # or silently move the guest server to a different home.
+    if not net:
+        app.home_paused = True
+        app.access.lan = ""
+    app.harbor.bind = net["address"] if net else ""
+    app.home_subnet = net["subnet"] if net else ""
+    if net:
+        # Remember only a validated binding for identifying still-running games.
+        # A pause keeps their IDs alive, never a connection target.
+        app.room_bind = app.harbor.bind
+        app.home_paused = False
+    os.environ.update(GAME_HARBOR_BIND=app.harbor.bind, GAME_HARBOR_SUBNET=app.home_subnet)
+
+
 def run(settings):
-    net = home_network.restore(settings["network"])
-    os.environ.update(GAME_HARBOR_BIND=net["address"], GAME_HARBOR_SUBNET=net["subnet"])
+    saved = settings["network"]
+    try:
+        net = home_network.restore(saved)
+    except ValueError:
+        net = None
+    os.environ.update(GAME_HARBOR_BIND=net["address"] if net else "",
+                      GAME_HARBOR_SUBNET=net["subnet"] if net else "")
     # Existing desktop settings from other apps must never opt this profile into remote hosting.
     for key in ("HARBOR_FRIEND_ORIGIN", "HARBOR_ZOMBOID_RELAY", "HARBOR_PALWORLD_RELAY",
                 "HARBOR_MINECRAFT_RELAY", "HARBOR_MINECRAFT_PLAYERS"):
@@ -277,17 +312,27 @@ def run(settings):
         raise ValueError("Reopen setup to choose a PC name.")
     app = GameHarbor(HOME)
     app.harbor.nights.settings_path = BASE / "games.json"
-    if app.harbor.bind != net["address"]:
-        raise ValueError("The PC address changed. Run setup again.")
+    if net and app.harbor.bind != net["address"]:
+        raise ValueError("The PC address changed. Run Game Harbor Setup again.")
+    home_state(app, net)
     stopped = threading.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stopped.set())
     with contextlib.ExitStack() as stack:
         local = stack.enter_context(endpoint(("127.0.0.1", 0), ipaddress.ip_network("127.0.0.1/32"), name, app, Owner()))
-        guest = stack.enter_context(guest_endpoint(net, name, app))
-        app.guest_port = guest.server_port
-        app.access.lan = "http://" + guest.authority
-        servers = [local, guest]
+        guest = None
+        servers = [local]
+        if net:
+            try:
+                guest = stack.enter_context(guest_endpoint(net, name, app))
+            except OSError:
+                home_state(app, None)
+            else:
+                app.guest_port = guest.server_port
+                app.access.lan = "http://" + guest.authority
+                servers.append(guest)
+        if not guest:
+            print("Home sharing paused. Reconnect or close the app and open Game Harbor Setup.", flush=True)
         try:
             provider = DiscordLogin.load()
             if provider:
@@ -301,7 +346,7 @@ def run(settings):
             threading.Thread(target=server.serve_forever, daemon=True).start()
             stack.callback(server.shutdown)
         print("Keep this window open for invitations and Game Night. Press Enter for a fresh owner link.\n"
-              "Closing the dashboard leaves active worlds running. Save and stop them in Game Harbor before updating.\n"
+              "Save and stop all servers before closing Game Harbor. Closing it stops Terraria. Other servers may keep running.\n"
               "Press Ctrl+C to close the dashboard.")
         open_owner(local)
         def reopen():
@@ -311,32 +356,27 @@ def run(settings):
                 open_owner(local)
         if sys.stdin.isatty():
             threading.Thread(target=reopen, daemon=True).start()
-        while not stopped.wait(10):
+        while not stopped.wait(10 if guest else 5):
             try:
-                home_network.restore(net)
+                current = home_network.restore(saved)
             except ValueError:
-                # Close LAN access while disconnected. Never follow a changed network.
-                guest.shutdown()
-                guest.server_close()
-                app.access.lan = ""
-                print("Home network interrupted. The local dashboard stays open. Reconnecting…", flush=True)
-                while True:
-                    if stopped.wait(5):
-                        return
-                    try:
-                        home_network.restore(net)
-                        guest = stack.enter_context(guest_endpoint(net, name, app, app.guest_port))
-                    except ValueError:
-                        if any(link["interface"] == net["interface"] and link["id"] != net["id"]
-                               for link in home_network.discover()):
-                            raise ValueError("Your network changed. Reopen Game Harbor Setup to select it again.") from None
-                        continue
-                    except OSError:
-                        continue
-                    app.access.lan = "http://" + guest.authority
-                    threading.Thread(target=guest.serve_forever, daemon=True).start()
-                    stack.callback(guest.shutdown)
-                    break
+                if guest:
+                    home_state(app, None)
+                    guest.shutdown()
+                    guest.server_close()
+                    guest = None
+                    print("Home sharing paused. Reconnect or close the app and open Game Harbor Setup.", flush=True)
+                continue
+            if not guest:
+                try:
+                    guest = stack.enter_context(guest_endpoint(current, name, app, getattr(app, "guest_port", None)))
+                except OSError:
+                    continue
+                home_state(app, current)
+                app.guest_port = guest.server_port
+                app.access.lan = "http://" + guest.authority
+                threading.Thread(target=guest.serve_forever, daemon=True).start()
+                stack.callback(guest.shutdown)
             try:
                 app.harbor.tick()
             except (OSError, sqlite3.Error):

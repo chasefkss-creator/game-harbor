@@ -21,6 +21,8 @@ if [[ -e "$payload" ]]; then
 fi
 trap 'rm -f "$app" "$helper" "$payload" "$res" "$setupres" resources/harbor.ico' EXIT
 cp "$bootstrap" "$payload"
+(cd ../client && go test ./...)
+go test ./internal/social ./cmd/linuxcommunity ./cmd/androidcommunity
 go run resources/icon.go
 "${WINDRES:-x86_64-w64-mingw32-windres}" -i resources/harbor.rc -O coff -o "$res"
 cp "$res" "$setupres"

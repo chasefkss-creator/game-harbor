@@ -8,7 +8,7 @@ Choose a game under the lighthouse or open a saved server. For Minecraft, use **
 
 ### [Download Game Harbor for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.13/Game-Harbor-Lighthouse-Setup-x64.exe)
 
-Run **Game-Harbor-Lighthouse-Setup-x64.exe** on Windows 10 or 11. Choose your trusted home network and click **Install Game Harbor**. The installer opens the lighthouse dashboard and adds Game Harbor to Start. Setup installs Microsoft WebView2 if needed.
+Run **Game-Harbor-Lighthouse-Setup-x64.exe** on Windows 10 or 11. Choose your trusted home network and click **Install Game Harbor**. The installer opens the lighthouse dashboard and adds Game Harbor to Start. Setup installs Microsoft WebView2 if needed. This preview is unsigned. If Windows displays a SmartScreen warning, check the download source and compare the SHA-256 checksum with the release before deciding whether to install.
 
 - **Minecraft Java** — create a world, choose a pack and add players. Game Harbor chooses an available port. When the server says **Running**, use **Copy address** for players on your home network.
 - **Valheim, Project Zomboid and Palworld** — install and launch dedicated server tools through Steam.
@@ -18,9 +18,9 @@ Run **Game-Harbor-Lighthouse-Setup-x64.exe** on Windows 10 or 11. Choose your tr
 
 Start your server and use **Invite** next to your friend. On Linux, approve their Minecraft name in advance for a restricted world. Keep both apps open. The relay connects your PCs without router changes. A copied home address works only on the host’s network. Valheim uses Crossplay.
 
-The limited public preview uses the Toronto service, separate from any private community. The operator can read messages and relayed game traffic. Signup is limited to 5 accounts per source address and 40 total per rolling day, with 250 accounts overall. Up to 8 simultaneous relay pairs share 200 GiB of outbound service traffic per UTC month. The service may refuse new connections when full. Use a private community code instead if you already have one.
+The limited public preview uses the Toronto service, separate from any private community. The operator can read messages and relayed game traffic. Signup is limited to 5 accounts per source address and 40 total per rolling day, with 250 accounts overall. The service supports 8 active relay pairs overall and up to 4 per account. Each account can receive 20 GiB of game traffic per UTC month. Of the shared 200 GiB monthly outbound allowance, the last 10 GiB is reserved for non-game traffic. The service may refuse new connections when full. Use a private community code instead if you already have one.
 
-Windows joined Iron’s Magic hosted on Linux, and Linux joined Magic and rituals hosted on Windows, using the Toronto relay. Both PCs shared a home internet connection. An additional client in Toronto read the Windows server’s Minecraft status. Full gameplay from two households remains untested. This unsigned Windows preview includes Pack Helper. Minecraft requires Java.
+Windows joined Iron’s Magic hosted on Linux, and Linux joined Magic and rituals hosted on Windows, using the Toronto relay. Both PCs shared a home internet connection. An additional process on the Toronto relay VPS read the Windows server’s Minecraft status. Full gameplay from two households remains untested. This unsigned Windows preview includes Pack Helper. Minecraft requires Java.
 
 [Windows setup and supported packs](windows/README.md) · [Connection help](docs/windows-host.md)
 
@@ -69,7 +69,7 @@ Online signup contacts the public Game Harbor endpoint only when selected. No pr
 
 ## Development
 
-For Windows, see [Build and test](windows/README.md#build-and-test). For Linux, use Python 3.11 or later. After reviewing a change to the explicit runtime file list, refresh the integrity manifest. The release tool extracts and tests the exact host archive in an isolated home directory. Browser tests use Firefox. The Go helper is a separate module with no external Go dependencies.
+For Windows, see [Build and test](windows/README.md#build-and-test). For Linux, use Python 3.11 or later and Go 1.25 or later. The release tool builds the Linux Friends & chat client from the windows module. Use GO_BIN for a custom Go executable or HARBOR_LINUX_CLIENT for an existing x64 build. After reviewing a change to the explicit runtime file list, refresh the integrity manifest. The release tool extracts and tests the exact host archive in an isolated home directory. Browser tests use Firefox. The Go helper is a separate module with no external Go dependencies.
 
     python3 -B tools/release.py --refresh-manifest
     python3 -B tools/release.py

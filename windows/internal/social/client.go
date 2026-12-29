@@ -62,9 +62,23 @@ func (c *Client) stop() {
 		delete(c.streams, id)
 	}
 }
+
+// RefreshHost updates accepted invitations without triggering guest UI actions.
+func (c *Client) RefreshHost(rooms []Room) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.Companion || !c.outgoing {
+		return false, nil
+	}
+	_, err := c.handle(Request{Op: "poll"}, rooms, true)
+	return c.outgoing, err
+}
 func (c *Client) Handle(q Request, rooms []Room) (Screen, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.handle(q, rooms, false)
+}
+func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) {
 	var result Screen
 	if q.Op == "registerOnline" {
 		q.Op = "register"
@@ -271,6 +285,19 @@ func (c *Client) Handle(q Request, rooms []Room) (Screen, error) {
 	}
 	v, e := l.call(q)
 	if e != nil {
+		// Clear only the revoked credential acknowledged by the pinned
+		// community. Interrupted connections must leave logins intact.
+		if l.Token != "" && e.Error() == expired.Error() {
+			c.stop()
+			if stored, err := os.ReadFile(file); err == nil && string(stored) == string(data) {
+				if err = os.Remove(file); err != nil && !os.IsNotExist(err) {
+					return result, err
+				}
+				if q.Op == "logout" {
+					return result, nil
+				}
+			}
+		}
 		return result, e
 	}
 	if v.Token != "" {
@@ -325,6 +352,9 @@ func (c *Client) Handle(q Request, rooms []Room) (Screen, error) {
 	result.Rooms = rooms
 	if !c.Companion {
 		c.syncBridges(l, &result)
+		if hostOnly {
+			return result, nil
+		}
 		if err := c.syncPack(local, &result); err != nil {
 			return result, err
 		}

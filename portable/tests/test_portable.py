@@ -135,6 +135,22 @@ class Household(unittest.TestCase):
                     host.prepare_minecraft(choice)
             create.assert_not_called()
 
+    def test_profile_eula_without_default_java_or_jar(self):
+        with patch.object(host.minecraft_versions,'install') as install_mc, patch.multiple(
+                host.harbor, JAVA=self.home/"nojava", JAR=self.home/"nojar",
+                EULA=self.home/"minecraft"/"eula.txt", SYSTEMD_RUN=sys.executable):
+            for choice in ({"accept":False, "profilesOnly":True},{"accept":1,"profilesOnly":True}):
+                with self.assertRaises(ValueError):
+                    host.prepare_minecraft(choice)
+            self.assertFalse(host.prepare_minecraft(None)["eula"])
+            result = host.prepare_minecraft({"accept":True, "profilesOnly":True})
+            self.assertTrue(result["eula"])
+            self.assertFalse(result["ready"])
+            install_mc.assert_not_called()
+            minecraft = host.GameHarbor(self.home/"worlds").harbor.catalog()["games"][0]
+            self.assertTrue(minecraft["profileReady"])
+            self.assertFalse(minecraft["available"])
+
     def test_local_minecraft_setup_requires_matching_jar(self):
         jar = self.home / "server.jar"
         jar.write_bytes(b'Simulated jar')
@@ -162,7 +178,7 @@ class Household(unittest.TestCase):
             find.assert_called_with(27)
 
     def test_temporary_disconnect_pauses_guest_and_restores_same_network(self):
-        self.detect.side_effect = [[NET], [], [], [], [NET]]
+        self.detect.side_effect = [[NET], [], [], [NET]]
         app = MagicMock()
         app.harbor.bind = NET['address']
         local, first, restored = MagicMock(), MagicMock(), MagicMock()
@@ -183,9 +199,56 @@ class Household(unittest.TestCase):
         self.assertEqual(app.access.lan,'http://'+NET['address']+':8798')
         app.harbor.tick.assert_called_once()
 
+    def test_offline_and_changed_network_keep_private_dashboard(self):
+        moved = dict(NET, id='b'*64, address='10.15.2.8')
+        for initial in ([], [NET], [moved]):
+            with self.subTest(initial=initial):
+                self.detect.side_effect = [initial, [moved], [moved]]
+                app = host.GameHarbor(self.home/'offline')
+                local, guest = MagicMock(), MagicMock()
+                for endpoint in [local,guest]:
+                    endpoint.__enter__.return_value = endpoint
+                    endpoint.authority = NET['address'] + ':8798'
+                    endpoint.server_port = host.PORT
+                event = MagicMock()
+                event.wait.side_effect = [False,False,True]
+                with patch.object(host,'BASE',self.base), patch.object(host,'GameHarbor',return_value=app), \
+                        patch.object(host,'endpoint',side_effect=[local,guest]) as bind, \
+                        patch.object(host,'open_owner') as launch, patch.object(host.signal,'signal'), \
+                        patch.object(host.threading,'Thread'), patch.object(host.threading,'Event',return_value=event), \
+                        patch.object(host.DiscordLogin,'load',return_value=None), \
+                        patch.dict(os.environ,{}), patch('builtins.print'):
+                    host.run(dict(network=NET,name="Den"))
+                    self.assertEqual(os.environ["GAME_HARBOR_BIND"], "")
+                self.assertEqual(bind.call_args_list[0].args[0], ('127.0.0.1',0))
+                self.assertEqual(bind.call_count, 2 if initial == [NET] else 1)
+                launch.assert_called_once_with(local)
+                self.assertTrue(app.home_paused)
+                self.assertEqual((app.access.lan, app.harbor.bind), ("",""))
+                if initial == [NET]:
+                    self.assertTrue(guest.shutdown.called)
+
+    def test_paused_home_disables_guest_invites_and_launches(self):
+        app = host.GameHarbor(self.home/'data')
+        owner = host.Owner()
+        scope = ipaddress.ip_network('127.0.0.1/32')
+        local,guest = [self.server(host.endpoint(('127.0.0.1',0), scope, 'Den', app, x)) for x in (owner,None)]
+        ok,_,admin = http(local,'/api/open',{'token':owner.issue()})
+        self.assertEqual(ok, 200)
+        host.home_state(app, None)
+        self.assertTrue(http(local,'/api/harbor',None,admin)[1]['homePaused'])
+        self.assertIn("Game Harbor Setup", http(local,'/harbor',None,admin)[1])
+        self.assertEqual(http(guest, '/play')[0],403)
+        for path,data in (('/api/harbor',{'game':'minecraft'}),('/api/invite',{'local':True,'name':'Pat'}),
+                          ('/api/dedicated',{'action':'start'}),('/api/valheim',{'action':'start'}),
+                          ('/api/terraria',{'action':'start'})):
+            status,msg,_ = http(local,path,data,admin)
+            self.assertEqual(status,400)
+            self.assertIn("Game Harbor Setup",msg['error'])
+
     def test_busy_default_port_uses_alternate_on_same_interface(self):
         with patch.object(host, "endpoint", side_effect=[OSError(errno.EADDRINUSE, "in use"), "alternate"]) as bind:
-            self.assertEqual(host.guest_endpoint(NET, "Den", None), "alternate")
+            self.assertEqual(host.guest_endpoint(NET, "Den", None, port=None), "alternate")
             self.assertEqual(bind.call_args_list[0].args[0], (NET["address"], host.PORT))
             self.assertEqual(bind.call_args_list[1].args[0], (NET["address"], host.ALTERNATE_PORT))
             self.assertEqual(bind.call_args_list[0].args[1], bind.call_args_list[1].args[1])

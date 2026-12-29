@@ -4,31 +4,42 @@
 a{color:#d4c7ff}h1{font-size:2rem;letter-spacing:-.7px}p{color:#c5cbe3}section{border:1px solid #424665;background:#1c2041;padding:1.5rem;border-radius:21px}
 button{display:block;font:inherit;font-weight:650;border:0;border-radius:12px;margin-top:1rem;padding:.7rem 1.1rem;background:#cab3ff;color:#19112b;cursor:pointer}
 button:disabled{opacity:.55;cursor:auto}[hidden]{display:none}input{width:18px;height:18px;vertical-align:middle}#message{color:#8debd9}</style>
-<a href="/harbor">← Game Harbor</a><h1>Set up Minecraft Java</h1>
-<p>This step is optional. It prepares the server for Game Night on __PC_NAME__. You’ll still need a Minecraft Java account to play.</p>
+<a id="back" href="/harbor">← Game Harbor</a><h1>Set up Minecraft Java</h1>
+<p>Accept the Minecraft EULA on __PC_NAME__ before hosting. Game Harbor checks the Java version for your pack when you start it.</p>
 <section><p id="message" role="status">Checking this PC…</p>
 <p id="javaHelp" hidden>Can’t find Java 21 in your software manager? Follow the
 <a href="https://adoptium.net/installation/linux/" target="_blank" rel="noopener noreferrer">Eclipse Temurin Linux guide</a>
 and choose the <strong>temurin-21-jdk</strong> package. Then close Game Harbor and open it again.</p>
-<div id="prepare" hidden><p>Read the <a href="https://www.minecraft.net/eula" target="_blank" rel="noopener noreferrer">Minecraft EULA</a> before continuing. Game Harbor will download the official Minecraft Java server from Mojang, check the file and save your acceptance on this PC.</p>
+<div id="prepare" hidden><p>Read the <a href="https://www.minecraft.net/eula" target="_blank" rel="noopener noreferrer">Minecraft EULA</a> before continuing. You can save acceptance for modpacks and other versions without downloading the default server. The default download comes from Mojang.</p>
 <label><input type="checkbox" id="terms"> I have read and agree to the Minecraft EULA.</label>
-<button disabled id="download">Download server files</button></div></section>
+<button disabled id="profilesOnly">Save acceptance for modpacks and other versions</button>
+<button disabled id="download">Download default server files</button></div></section>
 <p>When you’re ready, go back to Game Harbor. Select Minecraft and choose a world, or plan a Game Night. Downloading files leaves the server stopped.</p>
 <script>
 const message=document.getElementById('message'), prepare=document.getElementById('prepare'), button=document.getElementById('download'), terms=document.getElementById('terms');
-let working=false;
-async function check(install){
- if(working || (install && !terms.checked))return;
- working=true;button.disabled=true;terms.disabled=true;
- if(install)message.textContent='Downloading and checking the server…';
- try{
- const req=await fetch('/api/prepare-minecraft',install?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({accept:true})}:{});
- const data=await req.json();if(!req.ok)throw Error(data.error);
- message.textContent=data.ready?'Minecraft Java '+data.version+' is ready.':!data.java?'Install OpenJDK 21 using your software manager. Then reopen Game Harbor.':'Java 21 is installed. You can download Minecraft Java '+data.version+'.';
- document.getElementById('javaHelp').hidden=data.ready||data.java;
- prepare.hidden=data.ready||!data.java;
- }catch(e){message.textContent=e.message||'Check the connection and try again.'}
- finally{working=false;terms.disabled=false;button.disabled=!terms.checked}
+const profiles=document.getElementById('profilesOnly');
+const pack=/^#configure=[a-f0-9]{64}$/.test(location.hash);
+const back=document.getElementById('back');
+if(pack){
+ back.href='/harbor'+location.hash;
+ back.textContent='← Return to your selected pack';
 }
-terms.onchange=()=>button.disabled=!terms.checked;button.onclick=()=>check(true);check(false);
+let working=false;
+async function check(install,profilesOnly=false){
+ if(working || (install && !terms.checked))return;
+ working=true;profiles.disabled=true;button.disabled=true;terms.disabled=true;
+ if(install)message.textContent=profilesOnly?'Saving your acceptance…':'Downloading and checking the server…';
+ try{
+ const req=await fetch('/api/prepare-minecraft',install?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(profilesOnly?{accept:true,profilesOnly:true}:{accept:true})}:{});
+ const data=await req.json();if(!req.ok)throw Error(data.error);
+ message.textContent=data.ready?'Minecraft Java '+data.version+' is ready.':!data.java?'The default server needs OpenJDK 21. Modpacks may use a different version of Java.':'Java 21 is installed. You can download Minecraft Java '+data.version+'.';
+ if(data.eula&&!data.ready)message.textContent='EULA accepted. Return to Game Harbor to select a pack or another release. '+(data.java?'The default server download is optional.':'The default server needs Java 21.');
+ if(pack)message.textContent=data.eula?'EULA accepted. Return to your selected pack to start the server.':'Read the terms and save your acceptance for this PC. Your pack will use its own Minecraft version.';
+ document.getElementById('javaHelp').hidden=pack||data.ready||data.java;
+ button.hidden=pack||!data.java;profiles.hidden=data.eula;
+ prepare.hidden=data.ready||((pack||!data.java)&&data.eula);
+ }catch(e){message.textContent=e.message||'Check the connection and try again.'}
+ finally{working=false;terms.disabled=false;profiles.disabled=button.disabled=!terms.checked}
+}
+terms.onchange=()=>profiles.disabled=button.disabled=!terms.checked;profiles.onclick=()=>check(true,true);button.onclick=()=>check(true);check(false);
 </script></html>

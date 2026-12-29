@@ -1,5 +1,6 @@
 """Local Game Harbor requests. Only the authenticated owner route may call decide()."""
 from contextlib import closing, contextmanager
+import errno
 import fcntl
 import hashlib
 import ipaddress
@@ -163,6 +164,32 @@ def _lan_address():
     return ""
 
 
+def _startup_error(err):
+    # Guests can see this status. Do not copy paths, commands or raw exceptions into it.
+    if isinstance(err, OSError):
+        if err.errno in (errno.ENOSPC, errno.EDQUOT):
+            return "The host is out of space. Free disk space and retry."
+        if isinstance(err, PermissionError):
+            return "Game Harbor cannot access the server files. Check their permissions on the host."
+        return "Check the host’s server files, Java installation and free disk space."
+    if isinstance(err, sqlite3.Error):
+        return "The host could not update the world list. Check disk space and try again."
+    if isinstance(err, subprocess.SubprocessError):
+        return "The game process failed. Check the server log and installed Java version."
+    reason = str(err)
+    if reason.startswith(("Could not install Forge ", "Could not install NeoForge ")):
+        return "The mod loader could not be installed. Check the host connection and installer.log."
+    if "compression library" in reason:
+        return "Could not verify the Forge compression library. Check the host connection."
+    if "Java 17" in reason or "OpenJDK 17" in reason:
+        return "Java 17 is unavailable. Install OpenJDK 17 on the host and retry."
+    if "port" in reason.lower() and "unavailable" in reason:
+        return "The Minecraft port is unavailable. Stop the other server and retry."
+    if "connection" in reason or "download" in reason:
+        return "A server download failed. Check the host connection and try again."
+    return "Check the selected pack, Minecraft version and server files on the host."
+
+
 def _requirements(bind, pack="vanilla"):
     if not bind:
         return "Connect the host PC to the home network."
@@ -173,13 +200,17 @@ def _requirements(bind, pack="vanilla"):
             return "The cached Minecraft 26.3 Fabric server is incomplete."
     elif pack not in ("catalog","release") and (not os.access(JAVA, os.X_OK) or not JAR.is_file() or JAR.is_symlink()):
         return f"Ask the host to open Set up Minecraft and install Java 21 and the server files."
+    if not eula_accepted():
+        return "Read and accept the Minecraft EULA in Set up Minecraft."
+    return ""
+
+
+def eula_accepted():
     try:
         lines = EULA.read_text().splitlines() if not EULA.is_symlink() else []
     except (OSError, UnicodeError):
-        lines = []
-    if [s.strip() for s in lines if s.strip() and not s.lstrip().startswith("#")] != ["eula=true"]:
-        return "The existing Minecraft installation needs a valid accepted EULA."
-    return ""
+        return False
+    return [s.strip() for s in lines if s.strip() and not s.lstrip().startswith("#")] == ["eula=true"]
 
 
 def _check_port(bind, port=None):
@@ -320,7 +351,8 @@ class Harbor:
     def catalog(self):
         reason = _requirements(self.bind)
         games = [dict(id="minecraft", name="Minecraft Java", version=VERSION, available=not reason,
-                      reason=reason, ram_gb=RAM_GB, players=PLAYERS, port=PORT)]
+                      reason=reason, profileReady=not _requirements(self.bind, "catalog"),
+                      ram_gb=RAM_GB, players=PLAYERS, port=PORT)]
         games.append(dict(id="valheim",name="Valheim",available=False,version="",
                           reason="Use Valheim worlds in Game Harbor for dedicated hosting.",setup="/api/valheim"))
         settings = server_options.choices()
@@ -844,8 +876,9 @@ class Harbor:
             self._played = False
             try:
                 status, message, backup = self._serve(row, quitting, story)
-            except (OSError, ValueError, subprocess.SubprocessError, sqlite3.Error):
-                status, message, backup = "failed", "Could not prepare or run the server. Check the host.", False
+            except (OSError, ValueError, subprocess.SubprocessError, sqlite3.Error) as err:
+                status, message, backup = "failed", _startup_error(err), False
+                print(f"Minecraft session {id} failed ({type(err).__name__}). {message}", file=sys.stderr)
             self._record(id, status, message, backup)
         if status == "failed" and self._played:
             self._salvage(id)

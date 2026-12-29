@@ -328,7 +328,7 @@ func fetch(ctx context.Context, link string, max int64) ([]byte, error) {
 	req.Header.Set("User-Agent", "GameHarbor/0.1 (https://github.com/chasefkss-creator/game-harbor)")
 	resp, err := downloader.Do(req)
 	if err != nil {
-		return nil, errors.New("Couldn’t reach the pack provider. Check your connection and try again.")
+		return nil, downloadFailure(err, "Couldn’t reach the pack provider. Check your connection and try again.")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 || resp.ContentLength > max {

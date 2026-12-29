@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha1"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -44,6 +45,14 @@ var downloader = &http.Client{
 	},
 }
 
+func downloadFailure(err error, fallback string) error {
+	var invalid x509.CertificateInvalidError
+	if errors.As(err, &invalid) && invalid.Reason == x509.Expired {
+		return errors.New("The download certificate is outside its valid dates. Check Settings → Time & language → Date & time and sync your clock. If the time is correct, try again later.")
+	}
+	return errors.New(fallback)
+}
+
 func checkFile(file string, expected artifact) bool {
 	info, err := os.Lstat(file)
 	if err != nil || !info.Mode().IsRegular() || info.Size() != expected.size {
@@ -73,7 +82,7 @@ func prepareJar(ctx context.Context, dir string, expected artifact, client *http
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return errors.New("Couldn’t download the server from Mojang. Check your connection and try again.")
+		return downloadFailure(err, "Couldn’t download the server from Mojang. Check your connection and try again.")
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK || response.ContentLength >= 0 && response.ContentLength != expected.size {

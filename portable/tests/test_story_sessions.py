@@ -94,6 +94,17 @@ class StorySessions(unittest.TestCase):
             self.h = harbor.Harbor(self.root)
             self.assertEqual(self.detail(key)["players"], ["Alex","Sam_2"])
 
+    def test_worker_records_loader_failure_without_private_details(self):
+        key = self.h.create(OWNER, dict(game="minecraft"), direct=True)["id"]
+        error = ValueError("Could not install Forge 47.2.17. Private file personal.ini.")
+        with patch.object(self.h, "_serve", side_effect=error), patch("builtins.print") as log:
+            self.h._worker(key, lambda:False)
+        row = self.row(key)
+        self.assertEqual(row["status"], "failed")
+        self.assertIn("installer.log", row["message"])
+        self.assertNotIn("personal.ini", row["message"])
+        self.assertIn(key, log.call_args.args[0])
+
     def test_unsuccessful_launch_guest_and_relay_never_read_logs(self):
         with patch.object(stories._Summary, "read", side_effect=AssertionError("Unexpected console access")):
             self.assertIsNone(self.story(self.run_server(b"Loading...\n")))

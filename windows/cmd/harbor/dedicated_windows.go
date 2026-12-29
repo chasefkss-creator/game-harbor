@@ -47,7 +47,8 @@ type DedicatedMod struct {
 }
 
 type HostRoom struct {
-	port                                       int // Runtime only, always chosen on the hosting PC.
+	port                                       int    // Runtime only, always chosen on the hosting PC.
+	recovery                                   string // One launch only. Never persist a recovery decision in a profile.
 	ID, Name, Password, Admin, Preset, Network string
 	Game                                       DedicatedGame
 	Hours                                      int
@@ -486,6 +487,13 @@ func (out *serverOutput) Write(data []byte) (int, error) {
 	return len(data), nil
 }
 
+func dedicatedWorld(engine string, game DedicatedGame) string {
+	if game == Palworld {
+		return filepath.Join(engine, "Pal/Saved")
+	}
+	return filepath.Join(engine, "harbor-world")
+}
+
 func prepareServer(ctx context.Context, room HostRoom, installed, engine, prior string) (*exec.Cmd, string, error) {
 	if !room.Valid() || room.Resume != (prior != "") {
 		return nil, "", errInvalid
@@ -493,10 +501,7 @@ func prepareServer(ctx context.Context, room HostRoom, installed, engine, prior 
 	if err := copyServerFiles(ctx, installed, engine, true); err != nil {
 		return nil, "", errors.New("Could not copy a clean Steam server. Check local disk space and verify the installation.")
 	}
-	world := filepath.Join(engine, "harbor-world")
-	if room.Game == Palworld {
-		world = filepath.Join(engine, "Pal/Saved")
-	}
+	world := dedicatedWorld(engine, room.Game)
 	if room.Resume {
 		if copyServerFiles(ctx, prior, world, false) != nil || !completeSave(world, room.Game) {
 			return nil, "", errors.New("The latest save is incomplete or could not be copied. The original was left in place.")
@@ -609,12 +614,113 @@ func supervise(ctx context.Context, room HostRoom, world string, stdin io.Writer
 	return nil
 }
 
+// Recovery never runs an old engine. The chosen save is copied to a
+// clean Steam installation using the same checks as a regular snapshot.
+type recoveryChoice struct {
+	ID, Label      string
+	engine, source string
+}
+
+var errRecovery = errors.New("An interrupted server session needs your attention. Choose Save and start again to review your saves.")
+
+// next and prior come from roomSnapshot, after checking the room owner.
+// The UI only sees opaque choices, bound to this exact set of sessions.
+func recoveryChoices(game DedicatedGame, prior, next string) ([]recoveryChoice, error) {
+	dir := filepath.Dir(filepath.Dir(next))
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var choices []recoveryChoice
+	stamp := sha256.New()
+	fmt.Fprintln(stamp, next)
+	for _, d := range entries {
+		if !strings.HasPrefix(d.Name(), "run-") {
+			continue
+		}
+		engine := filepath.Join(dir, d.Name())
+		if !d.IsDir() || !directPath(engine) {
+			return nil, errRecovery
+		}
+		if _, e := os.Lstat(filepath.Join(engine, ".harbor-reviewed")); e == nil {
+			continue
+		} else if !os.IsNotExist(e) {
+			return nil, errRecovery
+		}
+		world := dedicatedWorld(engine, game)
+		info, e := os.Lstat(world)
+		if os.IsNotExist(e) {
+			continue
+		} // A clean stop already moved the world to backups.
+		if e != nil || !info.IsDir() || !directPath(world) {
+			return nil, errRecovery
+		}
+		mod := info.ModTime()
+		choice := recoveryChoice{engine: engine}
+		if completeSave(world, game) {
+			choice.source = world
+			if game == Palworld {
+				mod, _ = palSave(world)
+			} else if players, e := os.Lstat(filepath.Join(world, "Saves/Multiplayer/harbor/players.db")); e == nil {
+				mod = players.ModTime()
+			}
+		}
+		choice.Label = mod.Local().Format("Jan 2, 2006 at 3:04:05 PM")
+		fmt.Fprintln(stamp, d.Name(), mod.UnixNano(), choice.source != "")
+		choices = append(choices, choice)
+	}
+	if len(choices) == 0 {
+		return nil, nil
+	}
+	base := fmt.Sprintf("%x", stamp.Sum(nil))
+	for i := range choices {
+		if choices[i].source != "" {
+			choices[i].ID = base + "-" + strconv.Itoa(i)
+		}
+	}
+	label := "Use the last clean save"
+	if prior == "" {
+		label = "Start a new world"
+	}
+	return append(choices, recoveryChoice{ID: base + "-clean", Label: label, source: prior}), nil
+}
+
+func chooseDedicatedSave(choices []recoveryChoice, id, prior string) (string, error) {
+	if len(choices) == 0 && id == "" {
+		return prior, nil
+	}
+	for _, c := range choices {
+		if id != "" && id == c.ID {
+			return c.source, nil
+		}
+	}
+	return "", errRecovery
+}
+
+// Keep the originals. Only stop prompting after a clean replacement save.
+func finishRecovery(choices []recoveryChoice) error {
+	for _, c := range choices {
+		if c.engine != "" && (!directPath(c.engine) || os.Mkdir(filepath.Join(c.engine, ".harbor-reviewed"), 0700) != nil) {
+			return errors.New("World saved. Game Harbor could not mark the interrupted session as reviewed, so it may appear again.")
+		}
+	}
+	return nil
+}
+
 func runServer(ctx context.Context, room HostRoom, local, installed string, ready func(), configure func(*exec.Cmd), signal func(int) bool) error {
 	prior, next, err := roomSnapshot(local, room)
-	room.Resume = prior != ""
 	if err != nil {
 		return errors.New("Check this PC’s GameHarborWorlds folder and the original room. No existing save was replaced.")
 	}
+	choices, err := recoveryChoices(room.Game, prior, next)
+	if err != nil {
+		return err
+	}
+	prior, err = chooseDedicatedSave(choices, room.recovery, prior)
+	if err != nil {
+		return err
+	}
+	room.Resume = prior != ""
 	engine, err := os.MkdirTemp(filepath.Dir(filepath.Dir(next)), "run-")
 	if err != nil {
 		return err
@@ -653,7 +759,7 @@ func runServer(ctx context.Context, room HostRoom, local, installed string, read
 		return errors.New("Could not archive the save. Session files were retained for recovery.")
 	}
 	cleanup = true
-	return nil
+	return finishRecovery(choices)
 }
 
 func fixedDisk(path string) bool {
@@ -702,8 +808,13 @@ func RunDedicated(ctx context.Context, room HostRoom, ready func()) error {
 	if err != nil {
 		return errors.New("Another Game Harbor server may already be running.")
 	}
+	// Keep the game mutex alive if the dashboard crashes while the
+	// child is still writing its run folder.
+	if windows.SetHandleInformation(lock, windows.HANDLE_FLAG_INHERIT, windows.HANDLE_FLAG_INHERIT) != nil {
+		return errors.New("Could not protect the active save. Restart Game Harbor and try again.")
+	}
 	return runServer(ctx, room, local, installed, ready, func(cmd *exec.Cmd) {
-		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NEW_CONSOLE}
+		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NEW_CONSOLE, AdditionalInheritedHandles: []syscall.Handle{syscall.Handle(lock)}}
 	}, signalServer)
 }
 
@@ -925,6 +1036,28 @@ func handleDedicated(home, action, payload string) (any, error) {
 		}
 		if dedicatedInstall(game) == "" {
 			return nil, errors.New("Install or update the dedicated server through Steam first.")
+		}
+		var selection struct{ Recovery string }
+		if json.Unmarshal([]byte(payload), &selection) != nil {
+			return nil, errInvalid
+		}
+		room.recovery = selection.Recovery
+		if room.recovery == "" {
+			local, e := windows.KnownFolderPath(windows.FOLDERID_LocalAppData, 0)
+			if e != nil || !fixedDisk(local) {
+				return nil, errors.New("Local Windows storage is unavailable.")
+			}
+			prior, next, e := roomSnapshot(local, room)
+			if e != nil {
+				return nil, e
+			}
+			choices, e := recoveryChoices(room.Game, prior, next)
+			if e != nil {
+				return nil, e
+			}
+			if len(choices) > 0 {
+				return map[string]any{"recovery": choices}, nil
+			}
 		}
 		room.port, e = availableGamePort(game, net.ListenUDP)
 		if e != nil {

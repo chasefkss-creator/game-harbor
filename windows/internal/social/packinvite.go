@@ -35,6 +35,7 @@ func PackSession(session, version, code string) string {
 // PackProgress belongs only to this device. The service never receives
 // profile paths, launcher settings, or the decision to install.
 type PackProgress struct {
+	Previous                                                                string
 	NeedPrism                                                               bool
 	ID, State, Title, Version, Loader, LoaderVersion, Fabric, Note, Profile string
 	Done, Total                                                             int
@@ -162,6 +163,8 @@ func (p *localPack) review(ctx context.Context, pin []string) {
 		p.status.Note = "This release has no required client files. Ask the host which client pack to use."
 		return
 	}
+	_, dir := prismLocation()
+	p.status.Previous = previousProfile(dir, info.Digest)
 	p.status.State = "review"
 }
 func (p *localPack) install(ctx context.Context, dir string) {

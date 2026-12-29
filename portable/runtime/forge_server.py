@@ -3,6 +3,7 @@ import hashlib
 import io
 from typing import NamedTuple
 import os
+import secrets
 import subprocess
 import tarfile
 import zipfile
@@ -90,14 +91,38 @@ def installer(key):
     return raw
 
 
+def _pinned_download(directory, host, path, limit, digest, timeout):
+    """Reuse verified bytes across worlds, outside the directory shared with Java."""
+    name = digest + ".bin"
+    with prism._directory(directory.parent / "runtime-cache", create=True) as folder:
+        try:
+            data = prism._read(folder, name, limit)[0]
+            if hashlib.sha256(data).hexdigest() == digest:
+                return data
+        except (OSError, ValueError):
+            pass
+        data = catalog._read(host, path, limit, timeout=timeout)
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise ValueError("The runtime download did not match the expected file.")
+        temp = secrets.token_hex(16) + ".part"
+        fd = os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=folder)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(data)
+            os.replace(temp, name, src_dir_fd=folder, dst_dir_fd=folder)
+        except BaseException:
+            os.unlink(temp, dir_fd=folder)
+            raise
+        return data
+
+
 def _java17(directory):
     # The vendor SHA256 pins this exact archive, independently of the pack.
     if os.uname().machine != "x86_64":
         raise ValueError("Install OpenJDK 17 on the host for this Forge release.")
     try:
-        raw = catalog._read("cdn.azul.com", f"/zulu/bin/{JRE}.tar.gz", 80*1024**2, timeout=120)
-        if hashlib.sha256(raw).hexdigest() != JRE_SHA:
-            raise ValueError()
+        raw = _pinned_download(directory, "cdn.azul.com", f"/zulu/bin/{JRE}.tar.gz",
+                               80*1024**2, JRE_SHA, 120)
         target = directory / ".jdk"
         target.mkdir(mode=0o700)
         with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as archive:
@@ -109,10 +134,12 @@ def _java17(directory):
 def _compression(directory):
     # zlib-ng (Arch/CachyOS) emits different DEFLATE bytes than Forge's
     # required hashes. Scope standard zlib strictly to the installer process.
-    raw = catalog._read("deb.debian.org",
-        "/debian/pool/main/z/zlib/zlib1g_1.3.dfsg+really1.3.1-1+deb13u1_amd64.deb", 200000)
-    if hashlib.sha256(raw).hexdigest() != "8c27c342230503b73dfde629642c3b352e87b554e06d60cf58772f236a305ceb":
-        raise ValueError("Could not verify the Forge installer compression library.")
+    try:
+        raw = _pinned_download(directory, "deb.debian.org",
+            "/debian/pool/main/z/zlib/zlib1g_1.3.dfsg+really1.3.1-1+deb13u1_amd64.deb",
+            200000, "8c27c342230503b73dfde629642c3b352e87b554e06d60cf58772f236a305ceb", 30)
+    except (OSError, ValueError):
+        raise ValueError("Could not verify the Forge installer compression library. Check your connection and retry.") from None
     target = directory / ".compression"
     target.mkdir(mode=0o700)
     # The pinned Debian ar member starts with a 60-byte header.

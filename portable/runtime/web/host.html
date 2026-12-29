@@ -670,6 +670,7 @@ Game Harbor</div>
 <button type="button" id="nightCurrent" class="nightButton" hidden>View current Game Night</button>
 <a id="arrivals"href="/players" target="_top" style="display:block;color:#c5adff;margin-bottom:12px" hidden></a>
 <p id="loading" role="status">Checking games on the host PC…</p>
+<div class="alert" id="homePaused" role="status" hidden><span><b>Home sharing is paused.</b> Reconnect to the saved network. To choose a different trusted network, save and stop your servers, close Game Harbor in its terminal and open <b>Game Harbor Setup</b> from Applications.</span></div>
 <div class="alert" id="network" role="alert" hidden><span></span><button id="retry">Retry</button></div>
 <div class="alert" id="problem" role="alert" hidden><span></span><button id="dismiss">Dismiss</button></div>
 <section id="requests" hidden>
@@ -1050,7 +1051,7 @@ function selectGame(id) {
   updateSettings();
   window.valheimPanel?.show(viking && !viewingHistory);
   window.dedicatedPanel?.show(dedicated && !viewingHistory ? id : '');
-  $('setUpJava').hidden = !(id === 'minecraft' && state.owner && !game?.available);
+  if (!ownerMinecraft()) $('setUpJava').hidden = true;
 }
 
 // Prepared packs are verified, local server profiles. Never request their metadata as a guest.
@@ -1096,14 +1097,18 @@ function updatePackVersion() {
     !field.value ? 'Select an available Minecraft version.' : '';
   const details = pack ? 'Minecraft ' + pack.version + ' selected automatically. ' + (pack.message || (pack.clientOnly ? 'Client pack only. Your server will use matching vanilla Minecraft.' : pack.loader)) :
     copy ? 'A saved world keeps its original Minecraft version.' : versionError;
-  const launches = !missing && (pack || (!copy && javaRelease && javaRelease !== minecraftDefault()));
   info.textContent = [missing, packError, details].filter(Boolean).join(' ');
-  setLaunchText(launches);
+  setLaunchText(true);
   info.hidden = !info.textContent;
-  if (!document.body.hasAttribute('aria-busy')) {
-    const game = state.games.find(g=>g.id === 'minecraft');
-    $('submit').disabled = !game?.available || !!missing;
-  }
+  const game = state.games.find(g=>g.id === 'minecraft');
+  const profile = !!pack || version !== minecraftDefault();
+  const available = profile ? (game?.profileReady ?? game?.available) : game?.available;
+  $('setUpJava').hidden = !!available || !!state.homePaused;
+  $('setUpJava').href = pack ? '/minecraft#configure=' + pack.revision : '/minecraft';
+  $('reason').textContent = available || state.homePaused ? '' :
+    profile ? 'Open Set up Minecraft to accept the EULA for modpacks and other versions.' :
+    game?.reason?.startsWith('Ask the host') ? 'Choose Set up Minecraft to prepare the default server.' : game?.reason;
+  if (!document.body.hasAttribute('aria-busy')) $('submit').disabled = !available || !!missing;
 }
 
 function refreshPacks() {
@@ -1137,7 +1142,7 @@ function refreshPacks() {
 function setLaunchText(direct) {
   $('launchAction').textContent = direct ? 'Start server' : 'Send request';
   $('hostNote').textContent = direct ? 'Linux · Starts on this PC.' : 'Linux · The host approves requests.';
-  $('launchNote').textContent = direct ? 'Once running, copy the address or stop the server there.' :
+  $('launchNote').textContent = direct ? 'Anyone on your home network with the address can join. Stop the server here when finished.' :
     'Once approved, you can copy the address or stop the server there.';
 }
 
@@ -1201,6 +1206,9 @@ function rememberSetup() {
 for (const link of $('editionLinks').querySelectorAll('a[href="/packs"],a[href="/workshop"]')) {
   link.addEventListener('click', rememberSetup);
 }
+$('setUpJava').addEventListener('click', () => {
+  if (selectedPack()) rememberSetup();
+});
 function resumeSetup() {
   const choice = /^#configure=([a-f0-9]{64})$/.exec(location.hash);
   if (!choice || !state.owner) return;
@@ -1229,7 +1237,7 @@ function resumeSetup() {
 }
 
 function renderGames() {
-  const playable = game => !!(game.available || isDedicatedGame(game.id) || (game.id === 'valheim' && window.valheimPanel));
+  const playable = game => !!(game.available || (state.owner && game.profileReady) || isDedicatedGame(game.id) || (game.id === 'valheim' && window.valheimPanel));
   const ordered = [...state.games];
   if(state.owner && !ordered.some(game => game.id==='terraria'))ordered.push({id:'terraria',name:'Terraria',available:true});
   games.innerHTML = ordered.map(game => `
@@ -1415,6 +1423,7 @@ function render(data) {
   if (!state || JSON.stringify(state.settings) !== JSON.stringify(data.settings)) populateSettings(data.settings);
   const roleChanged = state?.owner !== data.owner;
   state = data;
+  $('homePaused').hidden = !data.owner || !data.homePaused;
   if (roleChanged) renderActiveServers();
   renderControls();
   $('joinGuide').hidden = false;
