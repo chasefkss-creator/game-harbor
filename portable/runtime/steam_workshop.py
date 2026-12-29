@@ -93,6 +93,15 @@ def _entry(key, row):
     if re.search(r"\b(?:requires?|required|dependencies|dependency|load order)\b",description,re.I):
         warnings.append("Check required items and load order on the Workshop page.")
     title = "".join(c for c in str(row.get("title","")) if c.isprintable())[:150]
+    tags = row.get("tags") or []
+    metadata = " ".join(str(x.get("tag", "")) for x in tags if isinstance(x, dict))
+    builds = set(re.findall(r"(?i)\b(?:b(?:uild)?[\s.:_-]*)?(4[12])(?:\.\d+)*\b", title + " " + metadata))
+    if builds == {"41"}:
+        warnings.insert(0, "Only Build 41 is advertised. Look for a Build 42 release before adding this mod.")
+    elif builds == {"41", "42"}:
+        warnings.insert(0, "Both builds are advertised. Choose the Build 42 Mod ID.")
+    elif not builds:
+        warnings.append("Build compatibility is unconfirmed. Verify Build 42 with the author.")
     return dict(workshop=key,title=title or "Item "+key,url=SITE+key,ids=ids,maps=maps,warnings=warnings)
 
 

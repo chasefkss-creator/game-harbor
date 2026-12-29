@@ -2,7 +2,37 @@
 window.valheimPanel = (() => {
   let data, visible=false, reading=false, sending=false, serial=0, timer, lastView='';
   const roomList=$('vhRooms'), create=$('vhCreate'), join=$('vhJoin');
-  let pendingMod=null, lastMods='';
+  let pendingMod=null, lastMods='', editing='';
+  const controls=document.createElement('div');
+  controls.hidden=true;
+  controls.innerHTML='<details><summary>World rules &amp; automatic saves</summary>'+
+    '<label>Preset<select id="vhPreset"><option value="">Keep world rules</option>'+
+    ['Normal','Casual','Easy','Hard','Hardcore','Immersive','Hammer'].map(label=>'<option value="'+label.toLowerCase()+'">'+label+'</option>').join('')+
+    '</select></label><small>A preset replaces this world’s current modifiers on each start.</small>'+
+    '<label>Save every<select id="vhSaveInterval">'+[5,10,15,30].map(n=>'<option value="'+n*60+'" '+(n===30?'selected':'')+'>'+n+' minutes</option>').join('')+'</select></label>'+
+    '<label>Automatic backups<select id="vhAutoBackups"><option>2</option><option selected>4</option><option>8</option><option>12</option></select></label></details>'+
+    '<div class="vh-row"><button id="vhSaveProfile" type="button">Save profile</button><button type="button" id="vhCancelEdit" hidden>Cancel edit</button></div>';
+  create.insertBefore(controls,$('vhStart'));
+  function worldOptions(){
+    return {name:$('vhName').value.trim(),profile:$('vhProfile').value,hours:Number($('vhHours').value),network:$('vhNetwork').value,
+      ...(data.owner && !$('vhHost').value ? {preset:$('vhPreset').value,saveInterval:Number($('vhSaveInterval').value),autoBackups:Number($('vhAutoBackups').value)}:{})};
+  }
+  function editWorld(room){
+    editing=room?.id || '';
+    $('vhName').value=room?.name || '';
+    $('vhHost').value='';
+    $('vhNetwork').value=room?.network || 'lan';
+    $('vhHours').value=room?.hours || 0;
+    if(room)$('vhProfile').value=room.profile;
+    $('vhPreset').value=room?.preset || '';
+    $('vhSaveInterval').value=room?.saveInterval || 1800;
+    $('vhAutoBackups').value=room?.autoBackups || 4;
+    $('vhNetwork').onchange();
+    syncControls();
+    if(room)$('vhName').focus();
+  }
+  $('vhCancelEdit').onclick=()=>editWorld();
+  $('vhSaveProfile').onclick=()=>update({action:editing?'edit':'save',...(editing?{id:editing}:{}),...worldOptions()});
   const catalog=()=>Array.isArray(data.modCatalog) ? data.modCatalog : [];
   const desktop=typeof window.harborDesktop?.setupValheim==='function';
   const playerPack=key=>key==='builder' || key==='repair';
@@ -18,6 +48,15 @@ window.valheimPanel = (() => {
     return data.profiles.find(p=>p.label.split(' ')[0]===mod.profilePrefix &&
       p.mods?.length===1 && p.mods[0]===mod.name);
   }
+  function playerInstructions(key){
+    if(!playerPack(key))return '';
+    const packages=[['denikson','BepInExPack_Valheim','5.4.2360'],['Azumatt','AzuAreaRepair','1.1.7']];
+    if(key==='builder')packages.push(['Azumatt','AzuCraftyBoxes','1.8.19']);
+    const links=packages.map(([owner,name,version])=>'<li><a target="_blank" rel="noopener noreferrer" href="https://thunderstore.io/c/valheim/p/'+owner+'/'+name+'/'+version+'/">'+name+' '+version+'</a></li>').join('');
+    return '<details data-section="mods"><summary>Set up player mods</summary>'+
+      '<p>On each playing PC, make a separate Valheim profile in your mod manager. Review and install these versions from Thunderstore, then launch Valheim from that profile.</p>'+
+      '<ul>'+links+'</ul><small>Bedtime runs on the server. Console players may be unable to use these mods.</small></details>';
+  }
   function modSummary(profile){
     const pack=catalog().find(m=>m.profileId===profile.id && playerPack(m.clientPack));
     if(pack)return pack.name+' · '+pack.description;
@@ -28,7 +67,8 @@ window.valheimPanel = (() => {
   }
   function renderMods(win){
     const select=$('vhProfile'), chosen=data.profiles.find(p=>p.id===select.value);
-    const base=data.profiles.find(p=>/^stable(?: build \d+)? \u00b7 Vanilla$/.test(p.label) && !p.mods?.length);
+    const base=data.profiles.find(p=>p.steam && p.label.endsWith('Vanilla') && !p.mods?.length) ||
+      data.profiles.find(p=>/^stable(?: build \d+)? \u00b7 Vanilla$/.test(p.label) && !p.mods?.length);
     const items=catalog();
     const operation=data.owner ? data.modInstall : null;
     const view=JSON.stringify([win,select.value,sending,data.owner,data.profiles,data.modCatalog,operation]);
@@ -58,7 +98,7 @@ window.valheimPanel = (() => {
     options.replaceChildren();
     hint.textContent='';
     if(win){
-      hint.textContent='Choose Linux for modded worlds. Windows hosts support vanilla only.';
+      hint.textContent='Paired Windows offers use vanilla. For mods, create a world in the host PC’s own Game Harbor app.';
     } else {
       // Without a catalog, offer only the already installed Bedtime profile.
       // Do not claim a version or install anything on an older server.
@@ -70,8 +110,8 @@ window.valheimPanel = (() => {
       if(!choices.length)hint.textContent+='Mod installation is unavailable. Choose an installed server profile.';
       else if(!active && (!base || chosen!==base)){
         hint.textContent+=base ? 'Choose the stable profile to add mods. Other versions stay separate.' :
-          'The stable vanilla server must be installed on Linux before adding mods.';
-        if(base)button(options,'Switch to stable',()=>choose(base));
+          'Install the unmodified Valheim Dedicated Server from Steam before adding mods.';
+        if(base)button(options,base.steam?'Use Steam server':'Switch to stable',()=>choose(base));
       } else {
         const build=p=>p?.label.match(/ build (\d+)/)?.[1] || '';
         for(const mod of choices){
@@ -97,6 +137,11 @@ window.valheimPanel = (() => {
             card.append(info);
           };
           if(mod.description)note(mod.description);
+          if(playerPack(mod.clientPack)){
+            const guide=document.createElement('div');
+            guide.innerHTML=playerInstructions(mod.clientPack);
+            card.append(guide);
+          }
           const actions=document.createElement('div');
           actions.className='vh-row';
           if(selected){
@@ -111,9 +156,9 @@ window.valheimPanel = (() => {
           } else if(operation?.status!=='installing' && mod.id && base){
             note('Installs a separate stable profile. Existing worlds stay unchanged.');
             button(actions,'Install on Linux',()=>{
-              if(sending)return;
+              if(sending || !confirm('Install '+mod.name+' and BepInEx in a separate server copy? Only continue if you trust these third-party mods. Steam files stay unchanged.'))return;
               pendingMod={id:mod.id,profile:select.value};
-              update({action:'install_mod',mod:mod.id});
+              update({action:'install_mod',mod:mod.id,trustMods:true});
             });
           }
           if(desktop && playerPack(mod.clientPack) && (!profile || build(profile)===build(base)))
@@ -151,7 +196,15 @@ window.valheimPanel = (() => {
       installingHere ? 'Wait for the mod to finish or choose another profile.' :
       data.busy ? 'A server is already active on this host.' :
       data.owner ? 'Your world stays saved after the server stops.' : 'The owner will review your request before hosting.';
-    $('vhProfile').disabled=missing || win;
+    controls.hidden=!data.owner || win;
+    $('vhSaveProfile').disabled=missing || sending || installingHere;
+    $('vhSaveProfile').textContent=editing?'Save changes':'Save profile';
+    $('vhCancelEdit').hidden=!editing;
+    $('vhStart').hidden=!!editing;
+    $('vhModPanel').hidden=!!editing;
+    $('vhHost').disabled=!!editing;
+    $('vhProfile').disabled=missing || win || !!editing;
+    if(editing)$('vhHint').textContent='Editing a saved world. Save changes, then resume it under Your worlds.';
     $('vhJoinButton').disabled=$('vhShareButton').disabled=sending;
     roomList.querySelectorAll('[data-action]').forEach(b=>b.disabled=sending);
   }
@@ -193,6 +246,8 @@ window.valheimPanel = (() => {
     return '<article data-id="'+esc(id)+'"><div class="vh-row"><h3>'+esc(room.name)+'</h3><span class="status '+esc(status)+'">'+esc(external && live ? 'Shared' : (statusText[status]||status))+'</span></div>'+
       '<p>'+esc(room.actor)+' · '+esc(hosting)+(live && room.expires?' · Ends '+esc(when(room.expires)):'')+'</p>'+
       '<p>'+esc(room.location==='windows'?'Windows · Vanilla':external ? room.label || 'Version unspecified' : profile?.label || 'Original profile unavailable')+(profile?.gameVersion?' · Valheim '+esc(profile.gameVersion):'')+(profile?.mods?.length?' · '+esc(modSummary(profile)):'')+'</p>'+
+      (room.location==='local' ? '<p>'+esc(room.preset || 'Saved rules')+' · Save every '+esc(String((room.saveInterval||1800)/60))+' min · '+esc(String(room.autoBackups||4))+' automatic backups</p>' : '')+
+      (room.guestHint ? '<p>'+esc(room.guestHint)+'</p>'+playerInstructions(room.clientPack) : '')+
       (room.message ? '<p>'+esc(room.message)+'</p>' : '')+
       (data.owner && room.location==='windows' && !room.resumeHost && ['stopped','failed'].includes(status) ?
         '<p>To resume, offer Valheim hosting from Game Harbor on the same PC.</p>' : '')+invite+details+
@@ -205,6 +260,10 @@ window.valheimPanel = (() => {
       (data.owner && live ? inviteActions(!external, !!room.share) : '')+
       (canManage && (live || status==='starting') ? control('stop',external?'Remove listing':'Stop server') : '')+
       (!external && data.owner && profile && !data.busy && ['stopped','failed'].includes(status) ? control('resume','Resume world') : '')+
+      (data.owner && room.location==='local' && ['stopped','failed'].includes(status) ?
+        (profile ? control('edit','Edit profile') : '')+control('backup','Back up world') : '')+
+      (room.updatePack && !data.busy && data.owner && data.modInstall?.status!=='installing' ?
+        control('update_pack',room.updateReady?'Create updated copy':'Prepare updated mods') : '')+
       (room.resumeHost && ['stopped','failed'].includes(status) ? control('resume','Resume world') : '')+
       (!external && room.location==='local' && data.owner && !profile && !data.busy && !room.mods?.length &&
         data.profiles.some(p=>p.steam && !p.mods.length) && ['stopped','failed'].includes(status) ?
@@ -278,6 +337,8 @@ window.valheimPanel = (() => {
       if(body){
         if(body.action==='install_mod')say('');
         else say(body.action==='join'?'World added. Open its connection details to join in Valheim.':'Server list updated.');
+        if(['save','edit'].includes(body.action)){ editWorld();say('Profile saved. Choose Resume world when you’re ready.'); }
+        if(body.action==='backup')say('World backed up. Identical saves share one copy.');
         if(body.action==='share'){
           $('vhShare').reset();
           $('vhExternal').open=false;
@@ -288,7 +349,7 @@ window.valheimPanel = (() => {
           const world=current.rooms.find(r=>r.id===current.joined);
           if(world?.location==='local' && world.status==='running' && playerPack(world.clientPack)){
             say(desktop ? 'World added. Use Set up this PC before launching Valheim.' :
-              'World added. Open Game Harbor on your PC to install this world’s mods.');
+              'World added. Open Set up player mods for the exact releases required on this PC.');
             // One native confirmation for an explicit invite. Polls never install.
             if(desktop && visible)window.harborDesktop.setupValheim(world.clientPack);
           }
@@ -311,7 +372,8 @@ window.valheimPanel = (() => {
     e.preventDefault();
     const name=$('vhName').value.trim();
     if(!/^[A-Za-z0-9 _-]{1,40}$/.test(name))return problem('Choose a server name with letters, numbers, spaces, underscores or hyphens.');
-    if(!$('vhStart').disabled)update({action:'start',name,...($('vhHost').value?{host:$('vhHost').value}:{}),network:$('vhNetwork').value,profile:$('vhProfile').value,hours:Number($('vhHours').value)});
+    if(editing)return $('vhSaveProfile').click();
+    if(!$('vhStart').disabled)update({action:'start',...worldOptions(),...($('vhHost').value?{host:$('vhHost').value}:{})});
   };
   join.onsubmit=e=>{
     e.preventDefault();
@@ -342,6 +404,15 @@ window.valheimPanel = (() => {
     if(!room)return;
     if(window.harborShare?.(button, 'valheim', room))return;
     const {copy,action}=button.dataset;
+    if(action==='update_pack' && room.updatePack && data.owner){
+      const pack=catalog().find(m=>m.id===room.updatePack);
+      const action=room.updateReady?'Pin a backup and make a new copy of this world with the updated server?':'Prepare the same mods on an updated server? The old profile stays installed.';
+      if(pack && confirm(action+' Continue only if you trust '+pack.name+' and BepInEx.'))
+        return update({action:room.updateReady?'update_pack':'install_mod',mod:pack.id,trustMods:true,...(room.updateReady?{id}:{} )});
+      return;
+    }
+    if(action==='edit' && data.owner)return editWorld(room);
+    if(action==='backup' && data.owner)return update({action,id});
     if(action==='client'){
       if(room.status==='running' && room.location==='local')setupClient(room.clientPack);
       return;

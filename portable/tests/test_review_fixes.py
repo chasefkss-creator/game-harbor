@@ -175,6 +175,43 @@ class Worlds(Folder):
 
 
 class CommunityRooms(unittest.TestCase):
+    def test_unreadable_whitelist_only_keeps_identity(self):
+        val, games = mock.Mock(), mock.Mock()
+        val.handle.return_value = dict(rooms=[dict(status="running", name="Lake", id="a", code="123456")])
+        games.handle.return_value = dict(rooms=[])
+        parent = SimpleNamespace(harbor=SimpleNamespace(bind="192.168.1.2"),valheim=val,dedicated=games,
+                                 terraria=SimpleNamespace(rooms=lambda _: []))
+        c = app.Community(parent,Path("/nonexistent"))
+        room = dict(Game="Minecraft", Session="test", Address="192.168.1.2:25565", SyncCode="pin",
+                    Restricted=True, Players=["test"])
+        with mock.patch.object(app,"minecraft_rooms",side_effect=[[room],ValueError(),ValueError(),[]]), \
+                mock.patch.object(app.time,"monotonic",return_value=1) as clock:
+            original, first = c.rooms()
+            stale, second = c.rooms()
+            self.assertEqual(first,second)
+            self.assertEqual(stale,dict(original,Address="",Players=[]))
+            val.handle.return_value["rooms"][0]["code"]="999999"
+            clock.return_value=310
+            third, = c.rooms()
+            self.assertNotEqual(first["Session"],third["Session"])
+            self.assertEqual(c.rooms(),[third])
+
+    def test_faults_and_private_room_metadata(self):
+        val, games = mock.Mock(), mock.Mock()
+        val.handle.return_value = dict(rooms=[dict(status="running", name="Mist", id="a", code="123456",
+                                                   guestHint="Use Repair", clientPack="repair")])
+        games.handle.return_value = dict(rooms=[None, dict(status="running", game="zomboid", id="b",
+            address="192.168.1.2:16261", mods=[dict(workshop="123"),dict(workshop="123")],
+            password="x"*20, admin="x"*30)])
+        parent = SimpleNamespace(harbor=SimpleNamespace(bind="192.168.1.2"),valheim=val,dedicated=games,
+                                 terraria=SimpleNamespace(rooms=mock.Mock(side_effect=OSError())))
+        with mock.patch.object(app,"minecraft_rooms",side_effect=ValueError()):
+            report = app.Community(parent,Path("/nonexistent")).report()
+        a,b = report["Rooms"]
+        self.assertEqual((a["Address"],a["Pack"],a["World"]),("Join code 123456","Repair","Mist"))
+        self.assertEqual(b["Workshop"],"123")
+        self.assertNotIn("x"*20,str(report))
+
     def test_network_pause_masks_cached_rooms_and_old_addresses_expire(self):
         address = "192.168.1.2"
         room = dict(status="running", game="palworld", id="s", address=address + ":8211")

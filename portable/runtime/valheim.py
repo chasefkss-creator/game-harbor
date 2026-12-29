@@ -96,6 +96,17 @@ def _profile(path, label):
     return profile, path, door if preloader.is_file() else None
 
 
+def settings(room):
+    preset = room.get('preset','')
+    interval = room.get('saveInterval',1800)
+    backups = room.get('autoBackups',4)
+    if (preset not in ('','normal','casual','easy','hard','hardcore','immersive','hammer')
+            or type(interval) is not int or interval not in (300,600,900,1800)
+            or type(backups) is not int or backups not in (2,4,8,12)):
+        raise ValueError('Choose a Valheim preset, save interval and backup count from the list.')
+    return dict(preset=preset,saveInterval=interval,autoBackups=backups)
+
+
 def _validate(room):
     if not isinstance(room,dict) or not isinstance(room.get('id'),str) or not ID.fullmatch(room['id']):
         raise ValueError('Invalid Valheim room.')
@@ -112,7 +123,7 @@ def _validate(room):
         raise ValueError('Choose until stopped or 1, 2 or 4 hours.')
     if room.get('network') not in ('lan','crossplay'):
         raise ValueError('Choose LAN or Crossplay.')
-    return {k:room[k] for k in ('id','name','password','hours','network','profile') if k in room}
+    return {k:room[k] for k in ('id','name','password','hours','network','profile') if k in room} | settings(room)
 
 
 def free_port(default, count=1, tries=20):
@@ -282,6 +293,10 @@ def _backup(world, dest, proven=True):
 def _command(path,door,world,room,port=PORT):
     args=[str(path/EXE),'-nographics','-batchmode','-name',room['name'],'-port',str(port),
           '-world','Harbor','-savedir',str(world),'-public','0','-logFile','-']
+    values=settings(room)
+    args.extend(['-saveinterval',str(values['saveInterval']),'-backups',str(values['autoBackups'])])
+    if values['preset']:
+        args.extend(['-preset',values['preset']])
     if room['password']:
         args.extend(['-password',room['password']])
     elif room['network']!='lan':

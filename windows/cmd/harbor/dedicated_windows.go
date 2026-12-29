@@ -67,15 +67,18 @@ func (room HostRoom) gamePort() int {
 	return 8211
 }
 
-// Keep a Zomboid pair reserved together during the probe. The game takes
-// ownership of the ports on launch, so never publish an address until ready.
+// Probe gameplay and its companion port together. Zomboid uses a second
+// gameplay port. PalServer binds a Steam query socket even in a private
+// game, and sharing its default with another game can prevent startup.
+// The game takes ownership on launch. Publish only after readiness.
 func availableGamePort(game DedicatedGame, listen func(string, *net.UDPAddr) (*net.UDPConn, error)) (int, error) {
 	first := (HostRoom{Game: game}).gamePort()
-	count := 1
+	const count = 2
+	stride := 1
 	if game == Zomboid {
-		count = 2
+		stride = 2
 	}
-	for port := first; port < first+40; port += count {
+	for port := first; port+count <= first+40; port += stride {
 		var sockets []*net.UDPConn
 		for n := 0; n < count; n++ {
 			c, err := listen("udp4", &net.UDPAddr{Port: port + n})
@@ -108,7 +111,54 @@ func (room HostRoom) Valid() bool {
 		x, ok := room.Settings[key]
 		return ok && x >= min && x <= max && (!whole || x == math.Trunc(x))
 	}
-	if len(room.Settings) != 4 || !within("players", 1, 32, true) || !within("xp", 0.1, 10, false) {
+	for key := range room.Settings {
+		if key == "players" || key == "xp" {
+			continue
+		}
+		switch room.Game {
+		case Zomboid:
+			switch key {
+			case "zombies", "day":
+			case "pvp", "pauseEmpty", "starterKit", "multiHit":
+				if !within(key, 0, 1, true) {
+					return false
+				}
+			case "saveMinutes":
+				if !within(key, 1, 60, true) {
+					return false
+				}
+			case "startMonth":
+				if !within(key, 1, 12, true) {
+					return false
+				}
+			default:
+				return false
+			}
+		case Palworld:
+			switch key {
+			case "capture", "resources":
+			case "daySpeed", "nightSpeed", "spawn":
+				if !within(key, 0.1, 3, false) {
+					return false
+				}
+			case "deterioration":
+				if !within(key, 0, 5, false) {
+					return false
+				}
+			case "raids":
+				if !within(key, 0, 1, true) {
+					return false
+				}
+			case "bases":
+				if !within(key, 1, 10, true) {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+	}
+	if !within("players", 1, 32, true) || !within("xp", 0.1, 10, false) {
 		return false
 	}
 	switch room.Game {
@@ -177,6 +227,19 @@ func zomboidConfig(engine, world string, room HostRoom) error {
 		}
 		doc = pattern.ReplaceAllString(doc, "${1}"+setting(value))
 	}
+	for key, field := range map[string]string{"starterKit": "StarterKit", "multiHit": "MultiHitZombies", "startMonth": "StartMonth"} {
+		if v, ok := room.Settings[key]; ok {
+			pattern := regexp.MustCompile("(?m)^([ \\t]*" + field + "\\s*=\\s*)[^,\\r\\n]+")
+			if len(pattern.FindAllStringIndex(doc, 2)) != 1 {
+				return errServerTemplate
+			}
+			value := setting(v)
+			if key != "startMonth" {
+				value = strconv.FormatBool(v == 1)
+			}
+			doc = pattern.ReplaceAllString(doc, "${1}"+value)
+		}
+	}
 	doc = regexp.MustCompile(`\bVersion\s*=`).ReplaceAllString(doc, "VERSION =")
 	base := filepath.Join(world, "Server", "harbor")
 	if err := writeOptions(base+"_SandboxVars.lua", doc); err != nil {
@@ -200,6 +263,14 @@ func zomboidConfig(engine, world string, room HostRoom) error {
 		"DefaultPort": strconv.Itoa(room.gamePort()), "UDPPort": strconv.Itoa(room.gamePort() + 1), "PauseEmpty": "true", "SaveWorldEveryMinutes": "5",
 		"MaxPlayers": setting(room.Settings["players"]), "RCONPassword": "",
 		"WorkshopItems": strings.Join(items, ";"), "Mods": strings.Join(mods, ";"), "Map": strings.Join(append(maps, "Muldraugh, KY"), ";"),
+	}
+	for key, field := range map[string]string{"pvp": "PVP", "pauseEmpty": "PauseEmpty"} {
+		if v, ok := room.Settings[key]; ok {
+			options[field] = strconv.FormatBool(v == 1)
+		}
+	}
+	if v, ok := room.Settings["saveMinutes"]; ok {
+		options["SaveWorldEveryMinutes"] = setting(v)
 	}
 	// Keep generated player and reset IDs when restarting a copy of a save.
 	var out strings.Builder
@@ -232,14 +303,23 @@ func palworldConfig(engine, world string, room HostRoom) error {
 	}
 	body := string(m[1])
 	penalty := map[string]string{"standard": "ItemAndEquipment", "relaxed": "None", "hard": "All"}[room.Preset]
-	for key, value := range map[string]string{
+	options := map[string]string{
 		"ServerName": strconv.Quote(room.Name), "ServerPassword": strconv.Quote(room.Password),
 		"AdminPassword": strconv.Quote(room.Admin), "ServerPlayerMaxNum": setting(room.Settings["players"]),
 		"PublicPort": strconv.Itoa(room.gamePort()), "RESTAPIEnabled": "False", "RCONEnabled": "False", "bIsPvP": "False",
 		"bAutoResetGuildNoOnlinePlayers": "False", "DeathPenalty": penalty, "AutoSaveSpan": "30",
 		"ExpRate": setting(room.Settings["xp"]), "PalCaptureRate": setting(room.Settings["capture"]),
 		"CollectionDropRate": setting(room.Settings["resources"]),
-	} {
+	}
+	for key, field := range map[string]string{"daySpeed": "DayTimeSpeedRate", "nightSpeed": "NightTimeSpeedRate", "spawn": "PalSpawnNumRate", "deterioration": "BuildObjectDeteriorationDamageRate", "bases": "BaseCampMaxNumInGuild"} {
+		if v, ok := room.Settings[key]; ok {
+			options[field] = setting(v)
+		}
+	}
+	if v, ok := room.Settings["raids"]; ok {
+		options["bEnableInvaderEnemy"] = map[bool]string{true: "True", false: "False"}[v == 1]
+	}
+	for key, value := range options {
 		pattern := regexp.MustCompile(`(^|,)\s*` + key + `=("[^"]*"|[^,]*)`)
 		if pattern.MatchString(body) {
 			body = pattern.ReplaceAllString(body, "${1}"+key+"="+value)
@@ -519,7 +599,7 @@ func prepareServer(ctx context.Context, room HostRoom, installed, engine, prior 
 		if err := palworldConfig(engine, world, room); err != nil {
 			return nil, "", err
 		}
-		cmd = exec.Command(filepath.Join(engine, palServer), "-port="+strconv.Itoa(room.gamePort()), "-NoMods", "-stdout", "-FullStdOutLogOutput")
+		cmd = exec.Command(filepath.Join(engine, palServer), "-port="+strconv.Itoa(room.gamePort()), "-QueryPort="+strconv.Itoa(room.gamePort()+1), "-NoMods", "-stdout", "-FullStdOutLogOutput")
 	}
 	cmd.Dir = engine
 	cmd.WaitDelay = 3 * time.Second
@@ -910,6 +990,8 @@ func dedicatedInstall(game DedicatedGame) string {
 }
 
 type dedicatedSession struct {
+	Name                          string
+	Mods                          []DedicatedMod
 	ID, Status, Session, Endpoint string
 	Started                       int64
 	cancel                        context.CancelFunc
@@ -1021,6 +1103,20 @@ func handleDedicated(home, action, payload string) (any, error) {
 	}
 	switch action {
 	case "status":
+	case "workshop":
+		if game != Zomboid {
+			return nil, errInvalid
+		}
+		return localZomboidWorkshop(steamApps()), nil
+	case "copies":
+		if idx < 0 || s.cancel != nil {
+			return nil, errInvalid
+		}
+		local, e := windows.KnownFolderPath(windows.FOLDERID_LocalAppData, 0)
+		if e != nil {
+			return nil, e
+		}
+		return dedicatedCopies(home, local, rooms[idx])
 	case "backup":
 		if idx < 0 || s.cancel != nil {
 			return nil, errors.New("Choose a saved world and stop its server before backing up.")
@@ -1030,9 +1126,23 @@ func handleDedicated(home, action, payload string) (any, error) {
 			return nil, e
 		}
 		return backupDedicated(home, local, rooms[idx])
-	case "save":
+	case "save", "restore":
 		if s.cancel != nil {
 			return nil, errors.New("Stop the server before editing profiles.")
+		}
+		var restoreSource, restoreKey string
+		if action == "restore" {
+			var req struct{ Backup string }
+			if idx < 0 || json.Unmarshal([]byte(payload), &req) != nil || req.Backup == "" {
+				return nil, errInvalid
+			}
+			restoreSource = room.ID
+			restoreKey = req.Backup
+			name := room.Name
+			room = rooms[idx]
+			room.Name = name
+			room.ID = ""
+			idx = -1
 		}
 		room.Network = "lan"
 		room.Resume = false
@@ -1043,7 +1153,9 @@ func handleDedicated(home, action, payload string) (any, error) {
 				return nil, err
 			}
 			room.ID = fmt.Sprintf("%x", secret[:16])
-			room.Admin = fmt.Sprintf("%x", secret[16:])
+			if action != "restore" {
+				room.Admin = fmt.Sprintf("%x", secret[16:])
+			}
 			rooms = append(rooms, room)
 		} else {
 			if idx < 0 {
@@ -1072,6 +1184,17 @@ func handleDedicated(home, action, payload string) (any, error) {
 		}
 		if closeErr != nil {
 			return nil, closeErr
+		}
+		if action == "restore" {
+			local, e := windows.KnownFolderPath(windows.FOLDERID_LocalAppData, 0)
+			if e != nil {
+				return nil, e
+			}
+			source := room
+			source.ID = restoreSource
+			if e = restoreDedicated(home, local, source, room, restoreKey); e != nil {
+				return nil, e
+			}
 		}
 		if err = os.Rename(temp.Name(), file); err != nil {
 			return nil, err
@@ -1116,6 +1239,8 @@ func handleDedicated(home, action, payload string) (any, error) {
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		s.ID = room.ID
+		s.Name = room.Name
+		s.Mods = slices.Clone(room.Mods)
 		s.Session = rand.Text()
 		s.Started = 0
 		s.Endpoint = fmt.Sprintf("%s:%d", conf.Network.Address.String(), room.gamePort())

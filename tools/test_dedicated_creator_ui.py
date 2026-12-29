@@ -1,0 +1,108 @@
+"""Exercise both server profile forms using the local Firefox Steam harness."""
+from pathlib import Path
+from unittest.mock import patch
+import unittest
+import test_steam_ui as browser
+
+WINDOWS = Path(__file__).resolve().parents[1]/'windows/cmd/harbor/dedicated.js'
+FIXTURE = r"""
+const statusText = value=>String(value);
+const esc = value => String(value);
+const when = value => String(value);
+const inviteButton = ()=>{};
+const gameCalls = [];
+async function call(name, params) {
+  const data = JSON.parse(params.Players);
+  gameCalls.push([params.ID,data]);
+  if(params.ID==='start')return {profiles:[],active:'one',installed:true,busy:true,status:'Running locally',endpoint:'127.0.0.1:8211'};
+  if(params.ID==='stop')return {profiles:[],active:'one',installed:true,busy:true,status:'Stopping and saving'};
+  if(params.ID==='workshop')return [
+    {Workshop:'123',ID:'Feature',Name:'<img> Feature',Requires:['Library'],Build:'42.13',Maps:['City']},
+    {Workshop:'456',ID:'Library',Name:'Library',Build:'42'}];
+  if(params.ID==='copies')return [{Label:'Yesterday',Key:'yesterday'}];
+  return {profiles:params.ID==='status'?[]:[{...data,ID:'one'}],installed:true,busy:false,id:'one',status:''};
+}
+"""
+CHECK = r"""
+(async()=>{
+  const assert=(ok,why)=>{if(!ok)throw Error(why)};
+  const flush=async()=>{for(let i=0;i<20;i++)await Promise.resolve()};
+  for(const id of ['palworld','zomboid']){
+    const box=document.createElement('div');
+    document.body.append(box);
+    renderDedicated(box,id);
+    const field=name=>box.querySelector('[name="'+name+'"]');
+    await flush();
+    assert(!field('start').disabled,'status request');
+    field('room').value='Weekend';
+    if(id==='zomboid'){
+      field('installedMods').click();
+      await flush();
+      assert(!box.querySelector('img'),'untrusted mod labels');
+      box.querySelector('[data-workshop] button').click();
+      assert(field('mods').value==='456 | Library\n123 | Feature | City','dependency order');
+      field('mods').value='456 | \\Library\n123 | \\Feature | City';
+      field('pvp').value='0';
+    }else{
+      field('raids').value='1';
+      field('spawn').value='1.5';
+    }
+    field('save').click();
+    await flush();
+    const [action,body]=gameCalls.at(-1);
+    assert(action==='save' && body.Name==='Weekend','saved');
+    assert(id==='zomboid'?body.Settings.pvp===0 && body.Mods[0].ID==='Library' && body.Mods[1].ID==='Feature' && body.Mods[1].Map==='City':body.Settings.raids===1 && body.Settings.spawn===1.5,'settings');
+    field('listCopies').click();
+    await flush();
+    field('restoredName').value='New weekend';
+    field('restore').click();
+    await flush();
+    assert(gameCalls.at(-1)[0]==='restore' && gameCalls.at(-1)[1].Backup==='yesterday','restore');
+    field('template').click();
+    assert(!field('profile').value && !field('room').value,'template');
+    field('room').value='Test launch';
+    window.confirm=()=>true;
+    field('start').click();
+    await flush();
+    assert(gameCalls.at(-1)[0]==='start' && field('room').disabled,'running state');
+    assert(!field('stop').hidden && !field('stop').disabled,'stop remains available');
+    field('stop').click();
+    await flush();
+    assert(gameCalls.at(-1)[0]==='stop' && field('stop').disabled,'stop request accepted once');
+    box.remove();
+  }
+  feed.games[0].settings={startMonth:['Start month',1,12,7],pvp:['PVP',0,1,0]};
+  feed.rooms=[{game:'zomboid',id:'one',status:'stopped',name:'Weekend',hours:1,preset:'normal',network:'lan',
+    settings:{startMonth:5,pvp:0},mods:[{workshop:'123',id:'Demo'}]}];
+  dedicatedPanel.show('zomboid');
+  await flush();
+  const edit=$('dsRooms').querySelector('[data-action=edit]');
+  assert(edit,'edit button '+$('dsProblem').textContent+' '+$('dsRooms').textContent);
+  edit.click();
+  await flush();
+  assert($('dsName').value==='Weekend' && $('dsMods').value==='123 | Demo','load existing');
+  assert($('dsOverrides').querySelector('[name=pvp]').value==='0','explicit off');
+  $('dsName').value='Weekend two';
+  $('dsCreate').querySelector('button[type=submit]').click();
+  await flush();
+  const draft=calls.at(-1).body;
+  assert(draft.action==='profile' && draft.id==='one' && draft.settings.pvp===0 && draft.settings.startMonth===5,'profile body');
+  assert(gameCalls.filter(([key])=>key==='start').length===2,'only explicit startup');
+})().then(()=>report('ok'),err=>report(String(err)+' at '+err.lineNumber));
+function report(verdict) {
+  const xhr=new XMLHttpRequest();
+  xhr.open('POST','/result',false);
+  xhr.send(verdict);
+}
+"""
+
+
+class CreatorForms(browser.SteamBrowser):
+    def test_steam(self):
+        fixture = browser.FIXTURE.replace("if(path==='/api/dedicated' && !body)", "if(path==='/api/dedicated')")
+        with patch.object(browser, 'FIXTURE', fixture+FIXTURE+WINDOWS.read_text()), patch.object(browser, 'CHECK', CHECK):
+            super().test_steam()
+
+
+if __name__ == '__main__':
+    unittest.main()

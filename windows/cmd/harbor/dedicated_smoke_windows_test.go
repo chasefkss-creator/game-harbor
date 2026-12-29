@@ -1,0 +1,189 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"golang.org/x/sys/windows"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// Requires the installed Build 42 tool and room for two private engine
+// copies. No Steam login, public discovery or real saved worlds. Local
+// Workshop copies are loaded only with GH_ZOMBOID_LOCAL_MODS=1.
+func TestZomboidIsolatedSmoke(t *testing.T) {
+	if os.Getenv("GH_ZOMBOID_SMOKE") != "1" {
+		t.Skip("opt-in real Zomboid server test")
+	}
+	installed := dedicatedInstall(Zomboid)
+	if installed == "" {
+		t.Fatal("Install the Build 42 server tool first")
+	}
+	local := t.TempDir()
+	var secret [14]byte
+	rand.Read(secret[:])
+	room := HostRoom{ID: strings.Repeat("d", 32), Name: "Harbor isolated test", Password: "", Admin: hex.EncodeToString(secret[:]), Game: Zomboid, Network: "lan", Preset: "standard", port: 37621, Settings: map[string]float64{"players": 2, "xp": 1, "day": 1, "zombies": 0.65}}
+	stages := []string{"save", "crash", "recover"}
+	modded := os.Getenv("GH_ZOMBOID_LOCAL_MODS") == "1"
+	if modded {
+		stages = []string{"local-mods"}
+		room.port = 37631
+		room.Mods = []DedicatedMod{{Workshop: "3508537032", ID: "NeatUI_Framework"}, {Workshop: "3451167732", ID: "ModernStatus"}}
+	}
+	for _, stage := range stages {
+		for _, port := range []int{room.port, room.port + 1} {
+			c, e := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: port})
+			if e != nil {
+				t.Fatal("QA port busy", e)
+			}
+			c.Close()
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
+		var cmd *exec.Cmd
+		var ready, recovered bool
+		t.Log("starting", stage)
+		e := runServer(ctx, room, local, installed, func() {
+			ready = true
+			t.Log("ready", stage)
+			if stage == "crash" {
+				time.Sleep(4 * time.Second)
+				if err := cmd.Process.Kill(); err != nil {
+					t.Error(err)
+					cancel()
+				}
+			} else {
+				cancel()
+			}
+		}, func() { recovered = true }, func(c *exec.Cmd) {
+			cmd = c
+			c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NEW_CONSOLE}
+			for i, x := range c.Args {
+				if x == "-Dzomboid.steam=1" {
+					c.Args[i] = "-Dzomboid.steam=0"
+				}
+				if x == "-Xmx8g" {
+					c.Args[i] = "-Xmx3g"
+				}
+			}
+			c.Args = append([]string{c.Args[0], "-Duser.home=" + local, "-Djava.io.tmpdir=" + local}, c.Args[1:]...)
+			c.Args = append(c.Args, "-nosteam", "-ip", "127.0.0.1")
+			config := filepath.Join(dedicatedWorld(c.Dir, Zomboid), "Server", "harbor.ini")
+			data, err := os.ReadFile(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b := strings.Replace(string(data), "\nPassword=\n", "\nPassword="+rand.Text()+"\n", 1)
+			if modded {
+				// Offline QA uses private copies in the cache, avoiding Steam
+				// downloads, subscription changes or Workshop auto-updates.
+				b = strings.Replace(b, "WorkshopItems=3508537032;3451167732", "WorkshopItems=", 1)
+				root := filepath.Join(steamApps(), "workshop", "content", "108600")
+				for i, folder := range []string{"NeatUI_Framework", "MS"} {
+					from := filepath.Join(root, room.Mods[i].Workshop, "mods", folder)
+					to := filepath.Join(dedicatedWorld(c.Dir, Zomboid), "mods", folder)
+					if e := copyServerFiles(ctx, from, to, false); e != nil {
+						t.Fatal(e)
+					}
+				}
+			}
+			if !strings.Contains(b, "\nPassword=") || strings.Contains(b, "\nPassword=\n") {
+				t.Fatal("unable to lock down QA server")
+			}
+			if err = os.WriteFile(config, []byte(b), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}, signalServer)
+		cancel()
+		if !ready {
+			t.Fatal("did not reach server readiness", stage, e)
+		}
+		prior, next, err := roomSnapshot(local, room)
+		if err != nil || !completeSave(prior, Zomboid) {
+			t.Fatal("missing prior save", err)
+		}
+		choices, err := recoveryChoices(room.Game, prior, next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stage == "crash" {
+			if e == nil || len(choices) != 2 || choices[0].ID == "" {
+				t.Fatal("crash did not retain a recoverable copy", e)
+			}
+			room.recovery = choices[0].ID
+		} else if e != nil || len(choices) != 0 || recovered != (stage == "recover") {
+			t.Fatal("unclean stop or failed recovery", stage, e)
+		}
+		t.Log("completed", stage, filepath.Base(prior))
+	}
+}
+
+// Runs the actual server under a test-owned directory. Never publish a
+// community lobby, advertise an address, or load any third-party code.
+func TestPalworldIsolatedSmoke(t *testing.T) {
+	if os.Getenv("GH_PALWORLD_SMOKE") != "1" {
+		t.Skip("opt-in local Palworld server test")
+	}
+	installed := dedicatedInstall(Palworld)
+	if installed == "" {
+		t.Fatal("Install the Steam PalServer tool first")
+	}
+	local := t.TempDir()
+	for _, port := range []int{37641, 37642} {
+		c, e := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: port})
+		if e != nil {
+			t.Fatal("QA port busy", e)
+		}
+		c.Close()
+	}
+	var secret [14]byte
+	rand.Read(secret[:])
+	room := HostRoom{ID: strings.Repeat("e", 32), Name: "Local QA", Admin: hex.EncodeToString(secret[:]), Game: Palworld, Network: "lan", Preset: "standard", port: 37641,
+		Settings: map[string]float64{"players": 2, "xp": 1, "resources": 1, "capture": 1, "raids": 0, "spawn": 0.5, "daySpeed": 2}}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	// Match a GUI host with no console. The only attach target is the new
+	// hidden console created for the test-owned server.
+	windows.NewLazySystemDLL("kernel32.dll").NewProc("FreeConsole").Call()
+	var ready bool
+	t.Log("preparing private PalServer copy")
+	err := runServer(ctx, room, local, installed, func() {
+		ready = true
+		t.Log("reached PalServer readiness; waiting for a new autosave")
+		cancel()
+	}, func() { t.Error("unexpected recovery") }, func(c *exec.Cmd) {
+		c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NEW_CONSOLE}
+		c.Args = append(c.Args, "-MULTIHOME=127.0.0.1", "-NoSteam", "-NoEOS", "-unattended", "-NoCrashDialog", "-NoSplash", "-NoSound", "-NullRHI")
+		c.Env = append(os.Environ(), "LOCALAPPDATA="+local, "APPDATA="+local, "USERPROFILE="+local, "TEMP="+local, "TMP="+local)
+		config := filepath.Join(dedicatedWorld(c.Dir, Palworld), "Config/WindowsServer/PalWorldSettings.ini")
+		raw, e := os.ReadFile(config)
+		if e != nil {
+			t.Fatal(e)
+		}
+		body := strings.Replace(string(raw), "ServerPassword=\"\"", "ServerPassword=\""+rand.Text()+"\"", 1)
+		if body == string(raw) || !strings.Contains(body, "RCONEnabled=False") || !strings.Contains(body, "RESTAPIEnabled=False") {
+			t.Fatal("cannot secure QA server")
+		}
+		if e = os.WriteFile(config, []byte(body), 0600); e != nil {
+			t.Fatal(e)
+		}
+	}, signalServer)
+	if err != nil || !ready {
+		t.Fatal("private PalServer startup, save and stop", err)
+	}
+	prior, next, err := roomSnapshot(local, room)
+	if err != nil || !completeSave(prior, Palworld) {
+		t.Fatal("missing save", err)
+	}
+	pending, err := recoveryChoices(Palworld, prior, next)
+	if err != nil || len(pending) != 0 {
+		t.Fatal("unclean shutdown", err)
+	}
+	t.Log("verified saved world", filepath.Base(prior))
+}

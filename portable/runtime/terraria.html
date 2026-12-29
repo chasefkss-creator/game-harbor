@@ -17,99 +17,257 @@ label{display:block;margin-bottom:14px;color:#d1d8fa}fieldset{min-width:0;displa
 .actions{display:flex;gap:9px;flex-wrap:wrap}#address{font-weight:700;font-size:1.3em;color:#a2ffe0;user-select:all}
 #notice{color:#fcdb9f}#access{color:#b9c3e2}#clock{float:right;color:#c4d9ff}
 @media(max-width:600px){fieldset{display:block}body{padding:0 10px}#clock{float:none;display:block}}
+#tools .config{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:18px;margin:18px 0}
+.config>div{min-width:0;border:1px solid #3f4668;border-radius:18px;background:#181d35;padding:20px}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+input[type=checkbox]{width:auto;display:inline}
+button{margin-bottom:6px}
+#terraError{color:#fcbb9f}
+#terraNotice,#terraJoin{color:#96f8db;overflow-wrap:anywhere;white-space:pre-line}
+#terraHistory{border-top:1px solid #414967;padding-top:16px;margin-top:16px}
+#terraSelected button{max-width:100%;overflow-wrap:anywhere}
 </style>
 <a href="/harbor">← Game Harbor</a>
-<header>
-<small>Terraria · This PC</small>
-<h1 id="title">Terraria server</h1>
-<span id="clock"></span><strong role="status" id="state">Checking…</strong>
-<p id="message"></p><p id="address"></p>
-<div class="actions">
-<button id="save" hidden>Save world</button>
-<button id="stop" hidden>Save and stop</button>
-<button id="copy" hidden>Copy address</button>
-<button id="invite" hidden>Copy invite</button>
-</div>
-<p id="notice" role="alert"></p>
-</header>
-<section id="install" hidden>
-<h2>Install the Linux version of Terraria</h2>
-<p>In Steam, install Terraria with its native Linux files. The dedicated server comes with the game. This page checks automatically.</p>
-<a href="steam://install/105600">Open Terraria in Steam</a>
-</section>
-<form id="setup">
-<fieldset id="fields" disabled>
-<label>World<select id="world"><option value="">New world</option></select></label>
-<label id="newName">World name<input id="name" maxlength="32" required placeholder="Sky Islands"></label>
-<label id="newSize">World size<select id="size"><option value="1">Small</option><option value="2">Medium</option><option value="3">Large</option></select></label>
-<label id="newMode">Difficulty<select id="difficulty"><option value="0">Classic</option><option value="1">Expert</option><option value="2">Master</option><option value="3">Journey</option></select></label>
-<label>Maximum players<input type="number" id="players" min="1" max="32" value="8" required></label>
-<label>Password for this session (optional)<input type="password" id="password" maxlength="64" autocomplete="new-password"></label>
-</fieldset>
-<p id="access">Without a password, anyone who can reach the server can join. Game Harbor checks for a free TCP port starting at 7777. Share the password separately.</p>
-<button class="primary" id="start" disabled>Start server</button>
-</form>
+<div id="tools"><header><small>Terraria · This PC</small><h1>Terraria server</h1></header><div id="instructions"></div></div>
 <script>
 const el=id=>document.getElementById(id);
-let pending=false, endpoint="", activeName="", worlds="";
-function selectWorld(){
-  const existing=!!el("world").value;
-  for(const id of ["newName","newMode","newSize"])el(id).hidden=existing;
-  el("name").disabled=existing;
-}
-el("world").onchange=selectWorld;
-function render(data){
-  const running=data.status==="running", active=running || data.status==="starting" || data.status==="stopping";
-  activeName=data.name;
-  endpoint=data.endpoint;
-  el("title").textContent=activeName || "Terraria server";
-  el("state").textContent=data.status[0].toUpperCase()+data.status.slice(1);
-  el("message").textContent=data.message;
-  el("address").textContent=endpoint;
-  el("clock").textContent=running ? "Online for "+Math.max(0,Math.floor(Date.now()/1000-data.started))+" seconds" : "";
-  el("save").hidden=!running;
-  el("stop").hidden=!active;
-  el("stop").disabled=data.status==="stopping";
-  el("stop").textContent=data.status==="starting"?"Cancel start":"Save and stop";
-  el("copy").hidden=el("invite").hidden=!endpoint;
-  el("install").hidden=data.installed || active;
-  el("fields").disabled=el("start").disabled=active || !data.installed;
-  el("setup").hidden=active;
-  if(worlds!==JSON.stringify(data.worlds)){
-    const chosen=el("world").value;
-    worlds=JSON.stringify(data.worlds);
-    el("world").replaceChildren(new Option("New world",""),...data.worlds.map(n=>new Option(n,n)));
-    el("world").value=data.worlds.includes(activeName)?activeName:chosen;
-    selectWorld();
+function initTerraria(){
+ const host=el("tools");
+ if(!host||el("terraWorld"))return;
+ const panel=document.createElement("div");
+ panel.className="config";
+ host.insertBefore(panel,el("instructions"));
+ const linux=true;
+ let last;
+ async function request(body){
+  const response=await fetch("/api/terraria",body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{cache:"no-store"});
+  const data=await response.json();
+  if(!response.ok)throw Error(data.error||"Could not reach Game Harbor.");
+  return data;
+ }
+ async function ask(action,{Profile:p,Password,Backup,CopyName,ID}={}){
+  if(action==="details")return last.profiles.find(item=>item.name===p.ID);
+  if(action==="workshop")return request({action});
+  if(action==="modpage"||action==="modloader"){
+   if(action==="modloader")window.open("https://store.steampowered.com/app/1281930/tModLoader/","_blank","noopener");
+   else if(/^[1-9][0-9]{0,17}$/.test(ID))window.open("https://steamcommunity.com/sharedfiles/filedetails/?id="+ID,"_blank","noopener");
+   return;
   }
-}
-async function request(body){
-  if(pending)return;
-  pending=true;
-  if(body)el("notice").textContent="";
+  const query=p?{action,name:p.Name,new:!p.ID,size:p.Size,difficulty:p.Difficulty,players:p.Players,seed:p.Seed,message:p.Message,
+    modded:p.Modded,mods:p.Mods,password:Password,backup:Backup,copyName:CopyName}:["save","stop"].includes(action)?{action}:null;
+  const data=last=await request(query);
+  if(data.selected&&action!=="start")return {ID:data.selected};
+  const state={ID:data.name,Name:data.name,Address:data.endpoint,Ready:!!data.endpoint,Active:["starting","running","stopping"].includes(data.status),
+   Stopping:data.status==="stopping",Status:[data.status,data.message,data.started&&data.endpoint?"Online for "+Math.max(0,Math.floor(Date.now()/1000-data.started))+" seconds":""].filter(Boolean).join(" · ")};
+  if(action!=="list")return state;
+  if(data.installing&&!installing)install(false);
+  return {state,installed:data.installed,profiles:data.profiles.map(t=>({ID:t.name,Name:t.name,Players:t.players,Size:t.size,
+   Difficulty:t.difficulty,Seed:t.seed,Message:t.message,Modded:t.modded,Mods:t.mods}))};
+ }
+ async function setup(start){
+  const info=await request(start?{action:"install"}:null);
+  return {Message:info.installStatus,Busy:info.installing,Done:info.installed};
+ }
+ panel.innerHTML=`
+ <div>
+  <h2>World settings</h2>
+  <label>Saved server<select id="terraWorld"><option value="">New world</option></select></label>
+  <label>Server type<select id="terraType"><option value="vanilla">Terraria · Dedicated</option><option value="mods">tModLoader · Manual Host &amp; Play</option></select></label>
+  <label>World name<input id="terraName" maxlength="40" placeholder="Coral Cove"></label>
+  <div id="terraVanilla">
+   <label>Size<select id="terraSize"><option value="1">Small</option><option value="2">Medium</option><option value="3">Large</option></select></label>
+   <label>Difficulty<select id="terraMode"><option value="0">Classic</option><option value="1">Expert</option><option value="2">Master</option><option value="3">Journey</option></select></label>
+   <label>Seed (optional)<input id="terraSeed" maxlength="40" placeholder="Random if empty"></label>
+   <label>Player limit<input id="terraPlayers" type="number" min="1" max="16" value="8"></label>
+   <label>Welcome message<input id="terraMessage" maxlength="100" placeholder="Welcome to Coral Cove!"></label>
+   <label>Session password<input id="terraPass" type="password" autocomplete="new-password" maxlength="32" placeholder="8 to 32 characters"></label>
+   <p id="terraPrivacy">Choose a password each time you host. Share it privately. It stays out of profiles and invites.</p>
+  </div>
+  <div id="terraMods" hidden>
+   <p>Save a Workshop list for this group. Open tModLoader to host manually. Game Harbor won’t install or enable mods or open your vanilla world.</p>
+   <label>Steam Workshop item IDs<input id="terraIDs" maxlength="1216" placeholder="Separate IDs with commas"></label>
+   <button class="nightButton" id="terraScan">Find local tModLoader mods</button>
+   <div id="terraChoices"></div>
+   <p id="terraCount"></p>
+   <div id="terraSelected"></div>
+   <div class="row"><button class="nightButton" id="terraShare">Copy mod list</button><button class="nightButton" id="terraLoader">View tModLoader on Steam</button></div>
+  </div>
+  <div class="row">
+   <button id="terraProfile" class="nightButton">Save settings</button>
+   <button id="terraStart" class="nightButton primary">Start server</button>
+   <button id="terraRefresh" class="nightButton">Refresh</button>
+  </div>
+  <p id="terraError" role="alert"></p>
+<p id="terraNotice" role="status"></p>
+ </div>
+ <div>
+  <div id="terraGuide" hidden><h2>Host a modded game</h2>
+   <p>1. Open each Workshop page and confirm it is a tModLoader mod you trust. Subscribe to the mods and their required dependencies.</p>
+   <p>2. In tModLoader, enable the same mods as your friends and reload. Compare mod versions before joining.</p>
+   <p>3. Choose Multiplayer → Host &amp; Play and create a separate modded world. Set a password and invite your friends from the game.</p>
+   <p>Stop and back up this world in tModLoader. Only the list is saved here.</p>
+  </div>
+  <div id="terraLive">
+   <h2>Host on this PC</h2>
+   <p id="terraInstall"></p>
+   <button id="terraGet" class="nightButton">Get dedicated server · 57 MB</button>
+   <p id="terraDownload" role="status"></p>
+   <p>Game Harbor checks for a free port starting at 7777. Router settings stay unchanged. These worlds are separate from your Terraria saves.</p>
+   <p id="terraStatus" role="status"></p><p id="terraJoin"></p>
+   <div class="row">
+    <button class="nightButton" id="terraAddress" hidden>Copy address</button>
+    <button class="nightButton" id="terraCopy" hidden>Copy invite</button>
+    <button class="nightButton" id="terraSave" hidden>Save world</button>
+    <button class="nightButton" id="terraStop" hidden>Save and stop</button>
+   </div>
+   <div id="terraHistory" hidden>
+    <h2>Backups</h2><p>Game Harbor keeps three automatic backups before restarting a saved world. Manual backups stay until removed from disk.</p>
+    <button id="terraBackup" class="nightButton">Back up world</button>
+    <div id="terraRecover" hidden>
+     <label>Restore point<select id="terraSnapshot"></select></label>
+     <label>Name for restored copy<input id="terraCopyName" maxlength="40"></label>
+     <button class="nightButton" id="terraRestore">Restore as new world</button>
+    </div>
+   </div>
+  </div>
+ </div>`;
+ const f=k=>el("terra"+k);
+ let profiles=[],state={},installed=false,busy=false,installing=false,files={},selection=0;
+ const modded=()=>f("Type").value==="mods";
+ const profile=()=>({ID:f("World").value,Name:f("Name").value.trim(),Players:+f("Players").value,
+  Size:+f("Size").value,Difficulty:+f("Mode").value,Seed:f("Seed").value.trim(),Message:f("Message").value.trim(),
+  Modded:modded(),Mods:modded()?ids().join(","):""});
+ function draw(){
+  const locked=busy||state.Active,mods=modded();
+  for(const key of ["World","Name","Players","Mode","Size","Type","Seed","Message","Pass","IDs","Profile","Restore","Backup"])
+   f(key).disabled=locked||!!f("World").value&&["Name","Mode","Size","Type","Seed"].includes(key);
+  f("Guide").hidden=f("Mods").hidden=!mods;
+  f("Vanilla").hidden=f("Live").hidden=f("Start").hidden=mods;
+  f("Start").disabled=locked||!installed||installing;
+  f("Get").hidden=installed||state.Active;
+  f("Get").disabled=busy||installing;
+  f("Refresh").disabled=busy;
+  f("Stop").hidden=!state.Active;
+  f("Stop").disabled=busy||state.Stopping;
+  f("Save").hidden=f("Address").hidden=f("Copy").hidden=!state.Ready;
+  f("Save").disabled=busy;
+  f("Status").textContent=[state.Name,state.Status].filter(Boolean).join(" · ")||"Stopped";
+  f("Join").textContent=state.Ready?"Multiplayer → Join via IP · "+state.Address:"";
+  f("Install").textContent=installed?"Terraria server found. Use the same game version to join.":"Get the official server from Terraria.org or install Terraria in Steam. You can save settings now.";
+ }
+ function ids(){return f("IDs").value.trim().split(/[\s,]+/).filter(Boolean)}
+ function showMods(){
+  const selected=ids(),valid=selected.length<=64&&new Set(selected).size===selected.length&&selected.every(id=>/^[1-9][0-9]{0,17}$/.test(id));
+  f("Share").disabled=!valid||!selected.length;
+  f("Count").textContent=valid?selected.length+" selected · Local files may need updates.":"Enter up to 64 different numeric IDs.";
+  f("Selected").replaceChildren();f("Choices").replaceChildren();
+  if(!valid)return;
+  for(const id of selected){
+   const b=document.createElement("button");b.className="nightButton";
+   b.textContent=(files[id]||"Workshop")+" · "+id+" ↗";
+   b.onclick=()=>ask("modpage",{ID:id}).catch(error=>f("Error").textContent=String(error));
+   f("Selected").append(b);
+  }
+  for(const [id,name] of Object.entries(files)){
+   const label=document.createElement("label"),box=document.createElement("input");
+   box.type="checkbox";box.checked=selected.includes(id);
+   box.onchange=()=>{f("IDs").value=(box.checked?[...selected,id]:selected.filter(n=>n!==id)).join(", ");showMods()};
+   label.append(box," "+name+" · "+id);f("Choices").append(label);
+  }
+ }
+ async function loadProfile(){
+  const ticket=++selection;
+  const p=profiles.find(v=>v.ID===f("World").value);
+  for(const [key,value] of Object.entries({Name:p?.Name,Type:p?.Modded?"mods":"vanilla",Seed:p?.Seed,Size:p?.Size||1,Mode:p?.Difficulty||0,Players:p?.Players||8,Message:p?.Message,IDs:p?.Mods}))
+   f(key).value=value??"";
+  f("Pass").value=f("CopyName").value="";
+  f("History").hidden=true;
+  draw();showMods();
+  if(!p||p.Modded||state.Active)return;
   try{
-    const response=await fetch("/api/terraria",body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{cache:"no-store"});
-    const data=await response.json();
-    if(!response.ok)throw Error(data.error || "Unable to reach Game Harbor.");
-    if(body?.action==="start")el("password").value="";
-    render(data);
-  }catch(error){el("notice").textContent=error.message;}
-  finally{pending=false;}
+   const data=await ask("details",{Profile:p});
+   if(ticket!==selection)return;
+   f("History").hidden=!data.generated&&!data.backups.length;
+   f("Backup").hidden=!data.generated;
+   f("Recover").hidden=!data.backups.length;
+   f("Snapshot").replaceChildren(...data.backups.map(file=>{
+    const [kind,stamp]=file.split("-");
+    return new Option((kind==="auto"?"Automatic":"Manual")+" · "+new Date(Number(stamp.slice(0,13))).toLocaleString(),file);
+   }));
+  }catch(error){f("Error").textContent=String(error)}
+ }
+ function runtime(message){
+  if(linux)return;
+  f("Runtime").hidden=!/Visual C\+\+|XNA/.test(message);
+  for(const key of ["2010","2015","xna"])f(key).hidden=!message.toLowerCase().includes(key);
+ }
+ async function update(action){
+  if(busy)return;
+  busy=true;draw();
+  if(action!=="status")f("Error").textContent=f("Notice").textContent="";
+  try{
+   let chosen=f("World").value;
+   if(action==="status"||action==="save"||action==="stop"){
+    const before=state.Active;
+    state=await ask(action);
+    if(!before||state.Active)return;
+   }else if(action!=="list"){
+    const result=await ask(action,{Profile:profile(),Password:action==="start"?f("Pass").value:"",Backup:f("Snapshot").value,CopyName:f("CopyName").value.trim()});
+    chosen=result.ID;
+    if(action==="start"){state=result;f("Pass").value=""}
+    else f("Notice").textContent=({profile:"Settings saved.",backup:"Backup created.",restore:"New copy restored. The original is unchanged."})[action];
+   }
+   const data=await ask("list");
+   profiles=data.profiles;installed=data.installed;state=data.state;
+   if(state.Active)chosen=state.ID;
+   f("World").replaceChildren(new Option("New world",""),...profiles.map(p=>new Option(p.Name+(p.Modded?" · tModLoader":""),p.ID)));
+   f("World").value=chosen||"";
+   if(chosen||action!=="list")await loadProfile();
+  }catch(error){f("Error").textContent=String(error);runtime(String(error))}
+  finally{busy=false;draw()}
+ }
+ async function install(start){
+  try{
+   installing=true;draw();
+   const job=await setup(start);
+   f("Download").textContent=job.Message;
+   installing=job.Busy;
+   if(installing)setTimeout(()=>install(false),1400);
+   else{
+    if(job.Done)installed=true;
+    await update("list");
+    runtime(job.Message||"");
+   }
+  }catch(error){installing=false;f("Error").textContent=String(error)}
+  finally{draw()}
+ }
+ async function copy(text){
+  try{await navigator.clipboard.writeText(text);f("Notice").textContent="Copied."}
+  catch{f("Notice").textContent=text}
+ }
+ f("World").onchange=()=>{f("Notice").textContent=f("Error").textContent="";loadProfile()};
+ f("Type").onchange=()=>{f("Pass").value="";draw();showMods()};
+ f("IDs").oninput=showMods;
+ f("Get").onclick=()=>install(true);
+ f("Address").onclick=()=>copy(state.Address);
+ f("Copy").onclick=()=>copy("Join "+state.Name+" in Terraria. Multiplayer → Join via IP · "+state.Address+". Ask the host privately about the password.");
+ f("Share").onclick=()=>copy(["tModLoader · "+f("Name").value,...ids().map(id=>"https://steamcommunity.com/sharedfiles/filedetails/?id="+id)].join("\n"));
+ f("Loader").onclick=()=>ask("modloader").catch(error=>f("Error").textContent=String(error));
+ f("Scan").onclick=async()=>{
+  try{files=await ask("workshop");showMods();f("Notice").textContent=Object.keys(files).length?"Choose local files above.":"No local tModLoader Workshop files found. You can enter IDs manually."}
+  catch(error){f("Error").textContent=String(error)}
+ };
+ for(const key of ["Profile","Start","Stop","Save","Backup","Restore","Refresh"])f(key).onclick=()=>update(key==="Refresh"?"list":key.toLowerCase());
+ if(linux){
+  f("Players").max=32;f("Name").maxLength=f("CopyName").maxLength=32;
+  f("Pass").maxLength=64;f("Pass").placeholder="Optional";
+  f("Privacy").textContent="Without a password anyone who can reach the server can join. Share passwords privately.";
+ }
+ new MutationObserver(()=>{if(!host.hidden)update("list")}).observe(host,{attributes:true,attributeFilter:["hidden"]});
+ if(!host.hidden)update("list");
+ if(!linux)setup(false).then(job=>{if(job.Busy)install(false)}).catch(()=>{});
+ setInterval(()=>{if(!host.hidden&&state.Active)update("status")},1500);
 }
-el("setup").onsubmit=e=>{
-  e.preventDefault();
-  request({action:"start",name:el("world").value || el("name").value.trim(),new:!el("world").value,
-    size:+el("size").value,difficulty:+el("difficulty").value,players:+el("players").value,password:el("password").value});
-};
-for(const action of ["stop","save"])el(action).onclick=()=>request({action});
-for(const id of ["copy","invite"])el(id).onclick=async()=>{
-  if(!endpoint)return;
-  const [address,port]=endpoint.split(":");
-  const text=id==="copy"?endpoint:"Join "+activeName+" in Terraria. Choose Multiplayer → Join via IP. Address "+address+", port "+port+". Ask the host privately if a password is needed.";
-  try{await navigator.clipboard.writeText(text);el("notice").textContent="Copied.";}
-  catch{el("notice").textContent=text;}
-};
-request();
-setInterval(()=>{if(!document.hidden)request();},2500);
+initTerraria();
 </script>
 </html>

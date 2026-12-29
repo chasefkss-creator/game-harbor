@@ -92,17 +92,34 @@ func (a *app) communityRooms(q social.Request) ([]social.Room, func() error, err
 			}
 		}
 	}
-	if s := valheimStatus(filepath.Join(a.home, "Valheim")); s.Status == "Running" && s.Session != "" {
-		rooms = append(rooms, social.Room{Game: "Valheim", Session: s.Session, Address: s.Join})
+	if s := valheimStatus(filepath.Join(a.home, "Valheim")); s.Status == "Running" && s.Session != "" && strings.TrimSpace(s.Join) != "" {
+		pack := map[string]string{"": "Vanilla", "bedtime": "Bedtime", "repair": "Repair", "builder": "Builder"}[s.ModPack]
+		rooms = append(rooms, social.Room{Game: "Valheim", World: s.Name, Pack: pack, Requirements: valheimGuestHint(s.ModPack), Session: s.Session, Address: s.Join})
 	}
 	dedicatedMu.Lock()
 	for _, g := range []DedicatedGame{Palworld, Zomboid} {
-		if s := dedicatedRuns[g]; s != nil && s.cancel != nil && strings.HasPrefix(s.Status, "Running ") {
+		if s := dedicatedRuns[g]; s != nil && s.cancel != nil && s.Session != "" && strings.TrimSpace(s.Endpoint) != "" && strings.HasPrefix(s.Status, "Running ") {
 			name := "Palworld"
 			if g == Zomboid {
 				name = "Project Zomboid"
 			}
-			rooms = append(rooms, social.Room{Game: name, Session: s.Session, Address: s.Endpoint})
+			r := social.Room{Game: name, World: s.Name, Session: s.Session, Address: s.Endpoint, Pack: "Vanilla"}
+			if g == Zomboid {
+				r.Version = "Build 42"
+				seen := map[string]bool{}
+				var ids []string
+				for _, mod := range s.Mods {
+					if workshopID.MatchString(mod.Workshop) && !seen[mod.Workshop] {
+						ids = append(ids, mod.Workshop)
+						seen[mod.Workshop] = true
+					}
+				}
+				if len(ids) > 0 {
+					r.Pack = "Steam Workshop"
+					r.Workshop = strings.Join(ids, ",")
+				}
+			}
+			rooms = append(rooms, r)
 		}
 	}
 	dedicatedMu.Unlock()

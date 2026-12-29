@@ -75,6 +75,12 @@ func TestDedicatedProfiles(t *testing.T) {
 					cfg = "Config/WindowsServer/PalWorldSettings.ini"
 					key = "PalCaptureRate=2"
 				} else {
+					edited.Settings["saveMinutes"] = 11
+					edited.Settings["startMonth"] = 4
+					edited.Settings["multiHit"] = 1
+					edited.Settings["starterKit"] = 1
+					edited.Settings["pauseEmpty"] = 0
+					edited.Settings["pvp"] = 1
 					edited.port = 16263
 					err = zomboidConfig(installed, dir, edited)
 					cfg = "Server/harbor.ini"
@@ -84,6 +90,17 @@ func TestDedicatedProfiles(t *testing.T) {
 					t.Fatalf("%s: %v", preset, err)
 				}
 				data, e := os.ReadFile(filepath.Join(dir, cfg))
+				if game == Zomboid {
+					for _, option := range []string{"SaveWorldEveryMinutes=11", "PVP=true", "PauseEmpty=false"} {
+						if !strings.Contains(string(data), option) {
+							t.Fatal(option)
+						}
+					}
+					lua, e := os.ReadFile(filepath.Join(dir, "Server", "harbor_SandboxVars.lua"))
+					if e != nil || !strings.Contains(string(lua), "StarterKit = true") || !strings.Contains(string(lua), "MultiHitZombies = true") || !strings.Contains(string(lua), "StartMonth = 4,") {
+						t.Fatal("sandbox options not applied", e)
+					}
+				}
 				if game == Palworld && !strings.Contains(string(data), "PublicPort=8212") || game == Zomboid && (!strings.Contains(string(data), "DefaultPort=16263") || !strings.Contains(string(data), "UDPPort=16264")) {
 					t.Fatal("missing fallback port")
 				}
@@ -99,7 +116,7 @@ func TestDedicatedPortSelection(t *testing.T) {
 	for _, tc := range []struct {
 		game              DedicatedGame
 		first, busy, next int
-	}{{Palworld, 8211, 8211, 8212}, {Zomboid, 16261, 16262, 16263}, {Zomboid, 16261, 16261, 16263}} {
+	}{{Palworld, 8211, 8211, 8212}, {Palworld, 8211, 8212, 8213}, {Zomboid, 16261, 16262, 16263}, {Zomboid, 16261, 16261, 16263}} {
 		if (HostRoom{Game: tc.game}).gamePort() != tc.first {
 			t.Fatal("changed default port")
 		}
@@ -155,6 +172,25 @@ func TestServerBackup(t *testing.T) {
 		if e != nil || string(data) != "saved" {
 			t.Fatal("missing world", e)
 		}
+	}
+	copies, e := dedicatedCopies(home, home, room)
+	if e != nil || len(copies) != 3 {
+		t.Fatal("missing automatic / exported copies", copies, e)
+	}
+	restored := room
+	restored.ID = strings.Repeat("d", 32)
+	if restoreDedicated(home, home, room, restored, "../../anything") == nil {
+		t.Fatal("unlisted key accepted")
+	}
+	if e = restoreDedicated(home, home, room, restored, "Backup-"+filepath.Base(copy1)); e != nil {
+		t.Fatal(e)
+	}
+	prior, _, e := roomSnapshot(home, restored)
+	if e != nil || !completeSave(prior, Palworld) || prior == next {
+		t.Fatal("restore failed", e)
+	}
+	if restoreDedicated(home, home, room, restored, copies[0].Key) == nil {
+		t.Fatal("replaced an existing restore")
 	}
 	room.Admin = strings.Repeat("c", 28)
 	if _, err := backupDedicated(home, home, room); err == nil {
@@ -270,5 +306,36 @@ func TestInterruptedSessionRequiresExplicitChoice(t *testing.T) {
 				t.Fatal("recovery lost originals")
 			}
 		})
+	}
+}
+
+func TestDedicatedSettingsAndWorkshop(t *testing.T) {
+	home := t.TempDir()
+	room := HostRoom{ID: strings.Repeat("a", 32), Admin: strings.Repeat("b", 28), Name: "Test", Game: Palworld, Network: "lan", Preset: "standard", Settings: map[string]float64{"players": 8, "xp": 1, "capture": 1, "resources": 1, "spawn": 1.5, "daySpeed": 2, "raids": 0, "bases": 6, "deterioration": 0}}
+	if !room.Valid() {
+		t.Fatal("invalid profile")
+	}
+	writeOptions(filepath.Join(home, "DefaultPalWorldSettings.ini"), "OptionSettings=(DayTimeSpeedRate=1,bEnableInvaderEnemy=True)")
+	if e := palworldConfig(home, home, room); e != nil {
+		t.Fatal(e)
+	}
+	config, e := os.ReadFile(filepath.Join(home, "Config/WindowsServer/PalWorldSettings.ini"))
+	for _, option := range []string{"DayTimeSpeedRate=2", "bEnableInvaderEnemy=False", "BaseCampMaxNumInGuild=6", "BuildObjectDeteriorationDamageRate=0", "PalSpawnNumRate=1.5"} {
+		if e != nil || !strings.Contains(string(config), option) {
+			t.Fatal(option, e)
+		}
+	}
+	room.Settings["bases"] = 1.5
+	if room.Valid() {
+		t.Fatal("fractional guild size allowed")
+	}
+	for _, version := range []string{"41", "42.13"} {
+		path := filepath.Join(home, "123", "mods", "Fixture", version)
+		writeOptions(filepath.Join(path, "mod.info"), "name=Fixture\nid=Demo\nrequire=\\Dependency,Second\nversionMin=42.13.0")
+		writeOptions(filepath.Join(path, "media", "maps", "Harbor", "map.info"), "title=Harbor")
+	}
+	mods := scanZomboidMods(home)
+	if len(mods) != 1 || mods[0].ID != "Demo" || mods[0].Workshop != "123" || mods[0].Build != "42.13" || strings.Join(mods[0].Requires, ",") != "Dependency,Second" || strings.Join(mods[0].Maps, ",") != "Harbor" {
+		t.Fatal(mods)
 	}
 }

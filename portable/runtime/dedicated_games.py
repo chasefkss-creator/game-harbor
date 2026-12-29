@@ -16,13 +16,25 @@ GAMES = {
     'zomboid': dict(name='Project Zomboid', port=16261, app='380870', exe='start-server.sh',
                     presets=list(_ZOMBOID),
                     settings=dict(_COMMON, zombies=['Zombie population', 0, 4, 0.65],
-                                  day=['Hours per game day', 1, 24, 1]),
+                                  day=['Hours per game day', 1, 24, 1],
+                                  startMonth=['Start month (January = 1)', 1, 12, 7],
+                                  saveMinutes=['Save every (minutes)', 1, 60, 5],
+                                  pauseEmpty=['Pause when empty', 0, 1, 1],
+                                  starterKit=['Starter kit', 0, 1, 0],
+                                  multiHit=['Hit multiple zombies', 0, 1, 0],
+                                  pvp=['Player vs player', 0, 1, 0]),
                     defaults=dict(standard={}, relaxed=dict(zombies=0.15, xp=2, day=2),
                                   hard=dict(zombies=1.2, xp=0.75))),
     'palworld': dict(name='Palworld', port=8211, app='2394010', exe='PalServer.sh',
                      presets=list(_PENALTY),
                      settings=dict(_COMMON, capture=['Capture rate', 0.1, 10, 1],
-                                   resources=['Gathering multiplier', 0.1, 5, 1]),
+                                   resources=['Gathering multiplier', 0.1, 5, 1],
+                                   daySpeed=['Daytime speed', 0.1, 3, 1],
+                                   nightSpeed=['Night speed', 0.1, 3, 1],
+                                   spawn=['Pal spawn multiplier', 0.1, 3, 1],
+                                   deterioration=['Building deterioration', 0, 5, 1],
+                                   bases=['Bases per guild', 1, 10, 4],
+                                   raids=['Enemy raids', 0, 1, 1]),
                      defaults=dict(standard={}, relaxed=dict(xp=2, capture=2, resources=2),
                                    hard=dict(xp=0.75, capture=0.75, resources=0.75))),
 }
@@ -50,11 +62,12 @@ def validate(room):
         value = options.get(key, spec['defaults'][preset].get(key, default))
         if type(value) not in (int, float) or not low <= value <= high:
             raise ValueError(f'{label} must be between {low} and {high}.')
-        if key in ('players', 'day'):
+        if key in ('players', 'day', 'startMonth', 'saveMinutes', 'pauseEmpty', 'starterKit', 'multiHit', 'pvp', 'bases', 'raids'):
             if int(value) != value:
                 raise ValueError(f'{label} must be a whole number.')
             value = int(value)
-        settings[key] = value
+        if key in options or key in ('players','xp','zombies','day','capture','resources'):
+            settings[key] = value
     mods = room.get('mods', [])
     if not isinstance(mods, list) or len(mods) > 100:
         raise ValueError('Use a list of up to 100 Workshop mods.')
@@ -196,6 +209,10 @@ def _zomboid(engine, world, room):
                    RCONPassword='', WorkshopItems=';'.join(dict.fromkeys(m['workshop'] for m in mods)),
                    Mods=';'.join(dict.fromkeys('\\' + m['id'] for m in mods)),
                    Map=';'.join(dict.fromkeys([*maps, 'Muldraugh, KY'])))
+    for key, field in (('pvp','PVP'),('pauseEmpty','PauseEmpty')):
+        if key in settings:
+            options[field] = str(bool(settings[key])).lower()
+    options['SaveWorldEveryMinutes'] = settings.get('saveMinutes', 5)
     ini = world / 'Server' / 'harbor.ini'
     # Keep the generated ResetID, ServerPlayerID and unrelated server options.
     lines = ini.read_text().splitlines() if ini.exists() else []
@@ -211,6 +228,9 @@ def _zomboid(engine, world, room):
     fields = dict(DayLength=day + (2 if day == 1 else 3), Global=settings['xp'],
                   PopulationMultiplier=population,
                   Zombies=1 + sum(population < x for x in (2.5, 1.6, 1.2, 0.65, 0.15)))
+    for key, field in (('startMonth','StartMonth'),('starterKit','StarterKit'),('multiHit','MultiHitZombies')):
+        if key in settings:
+            fields[field] = settings[key] if key == 'startMonth' else str(bool(settings[key])).lower()
     if template.is_file():
         lua = re.sub(r'^\s*return\s*\{', 'SandboxVars = {', template.read_text(), count=1)
         lua = re.sub(r'\bVersion\s*=', 'VERSION =', lua, count=1)
@@ -241,6 +261,13 @@ def _palworld(engine, world, room):
                    bIsPvP='False', bAutoResetGuildNoOnlinePlayers='False',
                    DeathPenalty=_PENALTY[room['preset']], ExpRate=settings['xp'],
                    PalCaptureRate=settings['capture'], CollectionDropRate=settings['resources'])
+    for key, field in (('daySpeed','DayTimeSpeedRate'), ('nightSpeed','NightTimeSpeedRate'),
+                       ('spawn','PalSpawnNumRate'), ('deterioration','BuildObjectDeteriorationDamageRate'),
+                       ('bases','BaseCampMaxNumInGuild')):
+        if key in settings:
+            options[field] = settings[key]
+    if 'raids' in settings:
+        options['bEnableInvaderEnemy'] = str(bool(settings['raids']))
     template = (engine / 'DefaultPalWorldSettings.ini').read_text(encoding='utf-8-sig')
     match = re.search(r'(?m)^OptionSettings=\((.*)\)\s*$', template)
     if not match:
@@ -253,7 +280,7 @@ def _palworld(engine, world, room):
             body += f',{key}={value}'
     _write(saved / 'Config/LinuxServer/PalWorldSettings.ini',
            '[/Script/Pal.PalGameWorldSettings]\nOptionSettings=(' + body + ')\n')
-    return [str(engine / 'PalServer.sh'), f'-port={room_port(room)}','-NoMods', '-log']
+    return [str(engine / 'PalServer.sh'), f'-port={room_port(room)}', f'-QueryPort={room_port(room) + 1}', '-NoMods', '-log']
 
 
 def prepare(server: Path, world: Path, room):

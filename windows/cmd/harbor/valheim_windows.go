@@ -23,17 +23,21 @@ import (
 )
 
 type valheimProfile struct {
-	ID, Name, Network string
-	Hours             int
+	ID, Name, Network         string
+	Hours                     int
+	Preset, ModPack           string
+	SaveInterval, AutoBackups int
 }
 type valheimRequest struct {
-	Profile  valheimProfile
-	Password string
+	Profile          valheimProfile
+	Password         string
+	Backup, CopyName string
+	TrustMods        bool
 }
 type valheimState struct {
-	Name, Status, Join, Session string
-	ID                          string
-	Started                     int64
+	Name, Status, Join, Session, ModPack string
+	ID                                   string
+	Started                              int64
 }
 
 var vhID = regexp.MustCompile("^[a-f0-9]{24}$")
@@ -68,7 +72,7 @@ func valheimExecutable() string {
 }
 
 func validValheim(p valheimProfile) bool {
-	return vhID.MatchString(p.ID) && vhName.MatchString(p.Name) && (p.Network == "lan" || p.Network == "crossplay") && (p.Hours == 0 || p.Hours == 1 || p.Hours == 2 || p.Hours == 4)
+	return valheimOptionsOK(p) && vhID.MatchString(p.ID) && vhName.MatchString(p.Name) && (p.Network == "lan" || p.Network == "crossplay") && (p.Hours == 0 || p.Hours == 1 || p.Hours == 2 || p.Hours == 4)
 }
 
 func writeValheim(path string, value any) error {
@@ -100,7 +104,7 @@ func valheimLock(root string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	return os.NewFile(uintptr(handle), "session.lock"), nil
+	return os.NewFile(uintptr(handle), filepath.Join(root, "session.lock")), nil
 }
 
 func valheimStatus(root string) valheimState {
@@ -120,6 +124,9 @@ func handleValheim(home, action, payload string) (any, error) {
 	root := filepath.Join(home, "Valheim")
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return nil, err
+	}
+	if !directPath(root) {
+		return nil, errInvalid
 	}
 	switch action {
 	case "list":
@@ -143,7 +150,7 @@ func handleValheim(home, action, payload string) (any, error) {
 		return valheimStatus(root), nil
 	case "stop":
 		return nil, os.WriteFile(filepath.Join(root, "stop"), nil, 0600)
-	case "save", "start", "backup":
+	case "save", "start", "backup", "backups", "restore", "playerPack":
 	default:
 		return nil, errors.New("Unknown Valheim action.")
 	}
@@ -153,6 +160,12 @@ func handleValheim(home, action, payload string) (any, error) {
 	}
 	p := &req.Profile
 	p.Name = strings.TrimSpace(p.Name)
+	if action == "playerPack" {
+		return exportValheimClient(root, p.ModPack)
+	}
+	if !valheimOptionsOK(*p) {
+		return nil, errors.New("Check your Valheim preset, mods and save settings.")
+	}
 	fresh := p.ID == ""
 	if fresh {
 		if action != "save" {
@@ -175,19 +188,40 @@ func handleValheim(home, action, payload string) (any, error) {
 	} else if info, err := os.Lstat(dir); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return nil, errors.New("Reopen this Valheim profile.")
 	}
-	if action == "save" {
-		return p, writeValheim(filepath.Join(dir, "profile.json"), p)
+	if !directPath(dir) {
+		return nil, errInvalid
 	}
-	if action == "backup" {
+	if action == "backups" {
+		return valheimBackups(home, p.ID), nil
+	}
+	if action == "start" && p.ModPack != "" && !req.TrustMods {
+		return nil, errors.New("Review the selected Valheim mods before starting.")
+	}
+	if action == "save" || action == "backup" || action == "restore" {
 		lock, e := valheimLock(root)
 		if e != nil {
-			return nil, errors.New("Save and stop Valheim before backing up.")
+			return nil, errors.New("Save and stop Valheim before editing worlds or backups.")
 		}
 		defer lock.Close()
+		if action == "save" {
+			if !fresh {
+				old, err := valheimReadProfile(dir, p.ID)
+				if err != nil {
+					return nil, err
+				}
+				if old.ModPack != p.ModPack && valheimHasSaves(dir) {
+					return nil, errors.New("Choose New world to use a different modpack. Saved worlds keep their original mods.")
+				}
+			}
+			return p, writeValheim(filepath.Join(dir, "profile.json"), p)
+		}
+		if action == "restore" {
+			return valheimRestore(home, req)
+		}
 		for _, folder := range []string{"worlds_local", "worlds"} {
 			source := filepath.Join(dir, folder)
-			if directPath(source) && regularFile(filepath.Join(source, "Harbor.db")) && regularFile(filepath.Join(source, "Harbor.fwl")) {
-				return backupServerWorld(home, "valheim", p.ID, source)
+			if valheimWorldComplete(source) {
+				return valheimBackup(home, dir, p.ID, source)
 			}
 		}
 		return nil, errors.New("No saved Valheim world found. Start the server and save it first.")
@@ -231,6 +265,15 @@ func checkValheimPassword(req valheimRequest) error {
 
 func valheimArgs(dir string, req valheimRequest, port int) []string {
 	args := []string{"-nographics", "-batchmode", "-name", req.Profile.Name, "-port", strconv.Itoa(port), "-world", "Harbor", "-savedir", dir, "-public", "0", "-logFile", "-"}
+	if req.Profile.Preset != "" {
+		args = append(args, "-preset", req.Profile.Preset)
+	}
+	if req.Profile.SaveInterval != 0 {
+		args = append(args, "-saveinterval", strconv.Itoa(req.Profile.SaveInterval))
+	}
+	if req.Profile.AutoBackups != 0 {
+		args = append(args, "-backups", strconv.Itoa(req.Profile.AutoBackups))
+	}
 	if req.Password != "" {
 		args = append(args, "-password", req.Password)
 	}
@@ -275,13 +318,21 @@ func valheimWorker() bool {
 		return true
 	}
 	defer lock.Close()
+	vhCleanStages(root, lock)
 	sessionID := rand.Text()
 	var started int64
+	var lastJoin string
 	status := func(message, join string) {
+		if message == "Running" && join != "" {
+			if lastJoin != "" && lastJoin != join {
+				sessionID = rand.Text()
+			}
+			lastJoin = join
+		}
 		if message == "Running" && started == 0 {
 			started = time.Now().UnixMilli()
 		}
-		writeValheim(filepath.Join(root, "status.json"), valheimState{Name: req.Profile.Name, Status: message, Join: join, Session: sessionID, ID: req.Profile.ID, Started: started})
+		writeValheim(filepath.Join(root, "status.json"), valheimState{Name: req.Profile.Name, Status: message, Join: join, Session: sessionID, ID: req.Profile.ID, Started: started, ModPack: req.Profile.ModPack})
 	}
 	kernel := syscall.NewLazyDLL("kernel32.dll")
 	// A GUI subsystem executable may start without a console. Allocate one
@@ -317,6 +368,31 @@ func valheimWorker() bool {
 	dir := filepath.Join(root, req.Profile.ID)
 	stop := filepath.Join(root, "stop")
 	path := valheimExecutable()
+	saved, e := valheimReadProfile(dir, req.Profile.ID)
+	if e != nil || saved != req.Profile || path == "" {
+		status("Could not confirm the saved world. Refresh and try again.", "")
+		return true
+	}
+	if req.Profile.ModPack != "" {
+		if !req.TrustMods {
+			status("Could not verify mod approval.", "")
+			return true
+		}
+		stage, e := valheimStage(root, filepath.Dir(path), req.Profile.ModPack)
+		if e != nil {
+			status("Could not prepare the selected mods. "+e.Error(), "")
+			return true
+		}
+		path = filepath.Join(stage, "valheim_server.exe")
+		if preflight.ValidateNetwork(network.Network) != nil {
+			status("Could not verify the network after preparing mods. Check Network settings.", "")
+			return true
+		}
+		if _, e = os.Stat(stop); e == nil {
+			status("Stopped", "")
+			return true
+		}
+	}
 	cmd := exec.Command(path, valheimArgs(dir, req, port)...)
 	cmd.Dir = filepath.Dir(path)
 	cmd.Env = append(os.Environ(), "SteamAppId=892970")
@@ -378,6 +454,11 @@ func valheimWorker() bool {
 				}
 			}
 		case err := <-done:
+			// Remove the private engine while the status still says saving.
+			// Stopped enables backups and a new launch immediately in the UI.
+			if req.Profile.ModPack != "" {
+				vhCleanStages(root, lock)
+			}
 			if err != nil && !stopping {
 				status("Could not run Valheim. Check Steam and this world’s settings.", "")
 			} else {

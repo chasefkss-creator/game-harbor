@@ -26,6 +26,9 @@ type Request struct {
 	Active                                                     []string
 }
 type Room struct {
+	Workshop                              string `json:",omitempty"`
+	World                                 string `json:",omitempty"`
+	Requirements                          string `json:",omitempty"`
 	Loader                                string `json:",omitempty"`
 	LoaderVersion                         string `json:",omitempty"`
 	Game, Session, Version, Pack, Address string
@@ -596,7 +599,7 @@ func (h *Hub) change(d device, key string, q Request, v *View, now int64) error 
 		t.Unread[me] = 0
 	case "invite":
 		r := q.Room
-		if !validLoader(r.Loader, r.LoaderVersion) || r.Game != "Minecraft" && r.Loader != "" || !friends || !valid(r.Session, 64) || !valid(r.Address, 100) || len(r.Pack) > 120 || len(r.Version) > 24 || !slices.Contains([]string{"Minecraft", "Valheim", "Palworld", "Project Zomboid", "Terraria"}, r.Game) || r.Relay && r.Game != "Minecraft" && r.Game != "Terraria" && !udpGame(r.Game) {
+		if !validInviteDetails(r) || !validLoader(r.Loader, r.LoaderVersion) || r.Game != "Minecraft" && r.Loader != "" || !friends || !valid(r.Session, 64) || !valid(r.Address, 100) || len(r.Pack) > 120 || len(r.Version) > 24 || !slices.Contains([]string{"Minecraft", "Valheim", "Palworld", "Project Zomboid", "Terraria"}, r.Game) || r.Relay && r.Game != "Minecraft" && r.Game != "Terraria" && !udpGame(r.Game) {
 			return denied
 		}
 		for _, i := range h.db.Invites {

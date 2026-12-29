@@ -32,8 +32,10 @@ type Client struct {
 	beat      context.CancelFunc
 }
 type Screen struct {
-	PackJob  *PackProgress
-	Profiles []Installation
+	PackJob      *PackProgress
+	Profiles     []Installation
+	SteamStatus  string            `json:",omitempty"`
+	JoinProblems map[string]string `json:",omitempty"`
 	View
 	Rooms                                []Room
 	Hosted                               bool
@@ -242,7 +244,7 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 	}
 	result.LocalOnly = homeCode(l.Address)
 	local := q
-	if local.Op == "play" || local.Op == "matches" || localPackOp(local.Op) {
+	if steamOp(local.Op) || local.Op == "play" || local.Op == "matches" || localPackOp(local.Op) {
 		q = Request{Op: "poll"}
 	}
 	q.Active = nil
@@ -253,6 +255,12 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 		found := false
 		for _, r := range rooms {
 			if q.Room.Session == r.Session {
+				if !valid(r.Address, 100) {
+					return result, errors.New("Getting join details. Wait for the game server to be ready and try again.")
+				}
+				if r.Game == "Valheim" && q.Room.Relay {
+					return result, errors.New("Use a Crossplay join code for Valheim.")
+				}
 				r.Relay = q.Room.Relay && (r.Game == "Minecraft" || r.Game == "Terraria" || udpGame(r.Game))
 				q.Room = r
 				found = true
@@ -362,6 +370,12 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 	if local.Op == "play" || local.Op == "matches" {
 		return result, c.playLocal(local, &result)
 	}
+	if steamOp(local.Op) {
+		if c.Companion {
+			return result, denied
+		}
+		return result, steamGuest(local, &result)
+	}
 	return result, nil
 }
 func homeCode(address string) bool {
@@ -417,12 +431,13 @@ func (c *Client) syncBridges(l login, s *Screen) {
 			if udpGame(i.Room.Game) {
 				if e := b.openPorts(i.Room.Game, dest); e != nil {
 					b.close()
-					s.Invites[n].Room.Address = "Game port busy. Close the other game and retry."
+					s.bridgeProblem(n, "Game port busy. Close other games and retry.")
 					continue
 				}
 			} else if dest == "" {
 				ln, e := net.Listen("tcp4", "127.0.0.1:0")
 				if e != nil {
+					s.bridgeProblem(n, "Could not open the local game port. Close other games and retry.")
 					cancel()
 					continue
 				}

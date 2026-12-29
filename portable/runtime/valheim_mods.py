@@ -1,6 +1,8 @@
 """Prepare pinned, side-by-side Valheim profiles. Never launch or edit stable."""
 import argparse
 import hashlib
+import grp
+import pwd
 from http.client import HTTPSConnection
 import io
 import json
@@ -82,34 +84,53 @@ def _server_matches(manifest, plugins):
         return False
 
 
+def _build(label):
+    match=re.search(r' build ([0-9]{1,20})',label)
+    return match[1] if match else ''
+
+
+def _private_group():
+    """Allow a private primary group only, never a shared 'users' group."""
+    try:
+        user=pwd.getpwuid(os.getuid())
+        group=grp.getgrgid(user.pw_gid)
+        if (group.gr_name==user.pw_name and set(group.gr_mem)<={user.pw_name}
+                and not any(p.pw_gid==user.pw_gid and p.pw_uid!=user.pw_uid for p in pwd.getpwall())):
+            return user.pw_gid
+    except (KeyError,OSError):
+        pass
+    return None
+
+
 def catalog(root, profiles):
-    """Metadata for the reviewed packages Harbor offers to install."""
-    mod = dict(id='bedtime', name=BEDTIME[1], version=BEDTIME[2], author=BEDTIME[0],
-               scope='server', description='Shows who is in bed while keeping default sleep rules.',
-               profilePrefix='stable-bedtime', profileId='')
-    manifest = Path(root)/'valheim/profiles/stable-bedtime/mod-sources.json'
-    if _server_matches(manifest, (BEDTIME,)):
-        for profile in profiles:
-            label = profile['label']
-            if ((label.startswith('stable-bedtime build ') or label.startswith('stable-bedtime · '))
-                    and profile['mods'] == [BEDTIME[1]]):
-                mod['profileId'] = profile['id']
-                break
-    rows=[mod]
+    """Keep old builds identifiable while selecting the current Steam build."""
+    base=next((p for p in profiles if p.get('steam') and not p['mods']),None)
+    if not base:
+        base=next((p for p in profiles if p['label'].split(' ')[0]=='stable' and not p['mods']),None)
+    wanted=_build(base['label']) if base else ''
+    rows=[dict(id='bedtime', name=BEDTIME[1], version=BEDTIME[2], author=BEDTIME[0],
+               scope='server', description='Shows who is in bed while keeping default sleep rules.')]
     for key,(title,plugins) in PACKS.items():
-        prefix='stable-'+key
         client=', '.join(p[1]+' '+p[2] for p in plugins)
-        entry=dict(id=key,name=title,scope='both',profilePrefix=prefix,profileId='',
-                   description='Preview · Bedtime on server. Install on each PC: '+client+'.',
-                   clientPack=key, components=[p[1] for p in plugins])
-        path=manifest.parent.parent/prefix/'mod-sources.json'
-        if _server_matches(path, (BEDTIME,*plugins)):
-            for profile in profiles:
-                if (profile['label'].split(' ')[0]==prefix and
-                    sorted(profile['mods'])==sorted(['Bedtime',*entry['components']])):
-                    entry['profileId']=profile['id']
-                    break
-        rows.append(entry)
+        rows.append(dict(id=key,name=title,scope='both',clientPack=key,
+                         description='Bedtime on server. Install on each PC: '+client+'.',
+                         components=[p[1] for p in plugins]))
+    for row in rows:
+        prefix='stable-'+row['id']
+        plugins=(BEDTIME,*PACKS.get(row['id'],('',()))[1])
+        row.update(profilePrefix=prefix,profileId='',profileIds=[])
+        for profile in profiles:
+            folder=profile['label'].split(' ')[0]
+            if not re.fullmatch(re.escape(prefix)+r'(?:-v[0-9]{1,20})?',folder):
+                continue
+            if sorted(profile['mods'])!=sorted(pin[1] for pin in plugins):
+                continue
+            if not _server_matches(Path(root)/'valheim/profiles'/folder/'mod-sources.json',plugins):
+                continue
+            row['profileIds'].append(profile['id'])
+            if not wanted or _build(profile['label'])==wanted:
+                row['profileId']=profile['id']
+        row['needsUpdate']=bool(row['profileIds'] and wanted and not row['profileId'])
     return rows
 
 
@@ -180,19 +201,40 @@ def payload(pin, raw):
 
 def prepare(root, bedtime=False, pack=None):
     profiles = Path(root).absolute()/'valheim/profiles'
+    if profiles.resolve()!=profiles:
+        raise ValueError('Use a local Game Harbor profile folder without links.')
+    profiles.mkdir(mode=0o700, parents=True, exist_ok=True)
     source = profiles/'stable'
+    # A clean Steam install has no Game Harbor "stable" snapshot. Use its
+    # installed server as read-only input and stage a separate runnable copy.
+    steam = valheim.steam_server()
+    from_steam = (steam/valheim.EXE).is_file()
+    if from_steam:
+        source = steam
     label = 'stable-bedtime' if bedtime else 'stable-moddable'
     if pack:
         label='stable-'+pack
+    manifest=(source.parents[1] if from_steam else source/'steamapps')/'appmanifest_896660.acf'
+    def build_id():
+        if manifest.is_file() and manifest.resolve()==manifest and manifest.stat().st_size < 1048576:
+            match=re.search(r'"buildid"\s+"([0-9]{1,20})"',manifest.read_text(errors='replace'),re.I)
+            return match[1] if match else ''
+        return ''
+    build=build_id()
+    if build:
+        label+='-v'+build
     target = profiles/label
-    if source.resolve()!=source or not source.is_dir() or (source/'BepInEx').exists():
-        raise ValueError('Install the plain stable profile first.')
+    if (source.resolve()!=source or not source.is_dir() or profiles.is_relative_to(source)
+            or any((source/n).exists() for n in ('BepInEx','doorstop_libs','libdoorstop.so','doorstop_config.ini','winhttp.dll'))):
+        raise ValueError('Install the unmodified Valheim Dedicated Server in Steam before adding mods.')
     if target.exists() or target.is_symlink():
         raise ValueError(f'{label} already exists. Existing profiles are never replaced.')
+    private_gid=_private_group() if from_steam else None
     for p in [source,*source.rglob('*')]:
         info = p.lstat()
         if (not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode))
-              or info.st_uid!=os.getuid() or info.st_mode & 0o022):
+              or info.st_uid not in (0,os.getuid()) or info.st_mode & 0o002
+              or (info.st_mode & 0o020 and (info.st_gid!=private_gid or info.st_uid!=os.getuid()))):
             raise ValueError('Stable contains unsafe ownership, permissions or links.')
     original = valheim._profile(source,'stable')
     if not original:
@@ -203,9 +245,20 @@ def prepare(root, bedtime=False, pack=None):
     with tempfile.TemporaryDirectory(dir=profiles,prefix='.install-') as tmp:
         stage = Path(tmp)/label
         shutil.copytree(source,stage,symlinks=True)
-        stage.chmod(0o700)
-        if valheim._profile(stage,'stable')!= (original[0],stage,None):
+        for item in [stage,*stage.rglob('*')]:
+            info=item.lstat()
+            if stat.S_ISDIR(info.st_mode):
+                item.chmod(0o700)
+            elif stat.S_ISREG(info.st_mode):
+                item.chmod(0o700 if info.st_mode & 0o100 else 0o600)
+            else:
+                raise ValueError('Unexpected link in the copied server.')
+        if build_id()!=build or valheim._profile(stage,'stable')!= (original[0],stage,None):
             raise ValueError('Stable changed during preparation.')
+        if from_steam and build:
+            (stage/'steamapps').mkdir(mode=0o700, exist_ok=True)
+            with (stage/'steamapps'/manifest.name).open('x') as out:
+                out.write(f'"buildid" "{build}"')
         for files in packages:
             for rel,data in files.items():
                 dest=stage/rel
@@ -216,7 +269,8 @@ def prepare(root, bedtime=False, pack=None):
         with (stage/'mod-sources.json').open('x') as f:
             json.dump(_sources(pins),f)
         check=valheim._profile(stage,label)
-        if not check or not check[2] or sorted(check[0]['mods'])!=sorted(p[1] for p in pins[1:]):
+        if (not check or not check[2] or sorted(check[0]['mods'])!=sorted(p[1] for p in pins[1:])
+                or not _server_matches(stage/'mod-sources.json',pins[1:])):
             raise ValueError('Game Harbor did not recognize this profile.')
         if target.exists() or target.is_symlink():
             raise ValueError('Profile already exists.')

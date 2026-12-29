@@ -2,6 +2,7 @@
 import atexit
 from contextlib import closing
 import fcntl
+import secrets
 import json
 import os
 from pathlib import Path
@@ -99,6 +100,7 @@ class Community:
     def __init__(self, app, data):
         self.app, harbor = app, app.harbor
         self.harbor, self.data = harbor, data
+        self.valheim_sessions = {}
         self.known = {}  # The last worlds each game could report.
         self.lock = threading.Lock()
         self.proc = self.feeder = self.ending = None
@@ -168,28 +170,75 @@ class Community:
         address = getattr(self.app, "room_bind", self.harbor.bind)
         if not address:
             return dict(IP="", Rooms=[])
-        found = minecraft_rooms(self.harbor, address) + self.app.terraria.rooms(address)
+        found = []
+        # A broken server or whitelist must not make unrelated sessions disappear.
+        # Never offer a cached Minecraft allowlist or an old Terraria port.
+        for game, load in (("Minecraft", lambda: minecraft_rooms(self.harbor, address)),
+                           ("Terraria", lambda: self.app.terraria.rooms(address))):
+            try:
+                current = list(load())
+            except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
+                last, seen, cached = self.known.get(game, (None, 0, []))
+                if last == address and time.monotonic() - seen <= 300:
+                    # Retain the session and its pack pin only. No cached
+                    # target can be dialed and no cached player can be approved.
+                    found.extend(cached)
+                continue
+            self.known[game] = (address, time.monotonic(),
+                                [dict(room, Address="", Restricted=True, Players=[]) for room in current])
+            found.extend(current)
         for source in (self.app.valheim, self.app.dedicated):
             try:
                 rows = source.handle(OWNER, OWNER, True, address)["rooms"]
-            except (OSError, ValueError, KeyError, TypeError):
-                # A brief read failure shouldn't cancel invites. Match the companion's
-                # five-minute grace period and never replay another network's targets.
+                if not isinstance(rows, list):
+                    raise ValueError("Unreadable room list.")
+            except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
                 last, seen, cached = self.known.get(source, (None, 0, []))
                 if last == address and time.monotonic() - seen <= 300:
                     found += cached
                 continue
             current = []
+            codes = {}
             for r in rows:
-                if r["status"] != "running" or r.get("location", "local") != "local":
+                if not isinstance(r, dict) or r.get("status") != "running" or r.get("location", "local") != "local":
                     continue
-                if source is self.app.valheim:
-                    game, dest = "Valheim", r.get("code") or r.get("address")
-                else:
-                    game = {"zomboid":"Project Zomboid","palworld":"Palworld"}.get(r["game"])
+                try:
+                    session = r["id"]
+                    world = r.get("name") or ""
                     dest = r.get("address")
-                if game and dest:
-                    current.append(dict(Game=game, Session=r["id"], Address=dest, Version=r.get("gameVersion") or ""))
+                    hint = workshop = ""
+                    pack = "Vanilla"
+                    version = r.get("gameVersion") or ""
+                    if source is self.app.valheim:
+                        game = "Valheim"
+                        code = r.get("code")
+                        if code:
+                            if not re.fullmatch(r"[0-9]{6}", code):
+                                continue
+                            dest = "Join code " + code
+                            key = (address, session, code)
+                            codes[key] = self.valheim_sessions.get(key) or secrets.token_hex(12)
+                            session = codes[key]
+                        hint = r.get("guestHint", "")
+                        pack = {"vanilla":"Vanilla","builder":"Builder","repair":"Repair","bedtime":"Bedtime"}.get(
+                            r.get("clientPack"), "" if r.get("mods") else "Vanilla")
+                    else:
+                        game = {"zomboid":"Project Zomboid","palworld":"Palworld"}[r["game"]]
+                        if game == "Project Zomboid":
+                            version = version or "Build 42"
+                            ids = list(dict.fromkeys(mod["workshop"] for mod in r.get("mods", [])))
+                            if len(ids) > 100 or any(not re.fullmatch(r"[1-9][0-9]{0,18}", item) for item in ids):
+                                continue
+                            if ids:
+                                workshop, pack = ",".join(ids), "Steam Workshop"
+                    if not session or not dest or not all(isinstance(x, str) for x in (session, dest, world, hint, version)):
+                        continue
+                    current.append(dict(Game=game, Session=session, Address=dest, Version=version, World=world,
+                                        Pack=pack, Requirements=hint, Workshop=workshop))
+                except (KeyError, TypeError, ValueError):
+                    continue
+            if source is self.app.valheim:
+                self.valheim_sessions = codes
             self.known[source] = (address, time.monotonic(), current)
             found += current
         if getattr(self.app, "home_paused", False) or self.harbor.bind != address:

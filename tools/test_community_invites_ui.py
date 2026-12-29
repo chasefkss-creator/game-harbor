@@ -20,8 +20,14 @@ CHECK = r"""
  const forge={Loader:'forge',LoaderVersion:'47.2.17'};
  const state={Me:{Name:'guest',Avatar:'x'},Invites:[
   invite('manual',forge,false),invite('legacy',{}),invite('vanilla',{Pack:'Vanilla'}),
-  invite('published',{Session:pin},false),invite('pending',{Session:pin})
+  invite('published',{Session:pin},false),invite('pending',{Session:pin}),
+  invite('pz',{Game:'Project Zomboid',World:'Safe house',Pack:'Steam Workshop',Workshop:'123,456',Address:'127.0.0.1:16261'}),
+  invite('val',{Game:'Valheim',World:'Forest',Requirements:'Use Builder',Address:'Join code 123456'}),
+  invite('terr',{Game:'Terraria',World:'Moon',Address:'127.0.0.1:7777'}),
+  invite('pal',{Game:'Palworld',World:'Island',Address:'127.0.0.1:8211'}),
+  invite('busy',{Game:'Palworld',World:'Guest',Address:'',Relay:true})
  ]};
+ state.JoinProblems={busy:'Game port busy.'};
  const received={ID:'right',Version:room.Version,...forge,VerifiedRelease:true};
  const profiles=[received,{...received,ID:'manual',VerifiedRelease:false},
   {...received,ID:'fabric',Loader:'fabric'},{...received,ID:'wrong',LoaderVersion:'47.2.18'},
@@ -29,6 +35,7 @@ CHECK = r"""
  const actions=[];
  startCommunity(async request=>{
   actions.push(request.Op);
+  if(request.Op==='checkSteam')return {SteamStatus:'Found 1 of 2 Workshop folders.'};
   if(request.Op==='matches')return {Profiles:profiles};
   if(request.Op==='join')state.Invites.find(i=>i.ID===request.ID).Accepted=true;
   if(request.Op==='reviewPack')state.PackJob={ID:request.ID,State:'review',...forge,Total:4,Bytes:128,Title:'Release',Version:'1'};
@@ -41,6 +48,13 @@ CHECK = r"""
  const click=async(n,title)=>{assert(button(n,title),'Missing '+title);button(n,title).click();await flush()};
  const options=n=>[...card(n).querySelectorAll('option')].map(o=>o.value).join(',');
  assert(card(0).textContent.includes('Manual setup required')&&card(0).textContent.includes('Forge 47.2.17'),'manual warning before acceptance');
+ assert(button(5,'Copy IP')&&button(5,'Copy port')&&button(5,'Copy Workshop IDs')&&card(5).textContent.includes('Safe house'),'Workshop details');
+ await click(5,'Check this PC');
+ assert(card(5).textContent.includes('1 of 2 Workshop folders')&&!actions.includes('openSteamGame'),'local check only');
+ assert(button(6,'Copy join code')&&card(6).textContent.includes('Use Builder'),'Crossplay code');
+ assert(button(7,'Copy port')&&button(7,'Copy IP')&&button(7,'Open Terraria'),'Terraria');
+ assert(button(8,'Copy join details')&&button(8,'Open Palworld'),'Palworld');
+ assert(!button(9,'Copy join details')&&!button(9,'Open Palworld')&&card(9).textContent.includes('Game port busy.'),'busy error');
  await click(0,'Accept invite');
  assert(card(0).textContent.includes('No automatic pack')&&!actions.includes('reviewPack'),'manual warning after acceptance');
  await click(0,'Play in Prism');

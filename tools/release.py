@@ -18,13 +18,13 @@ from zipfile import ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 FOLDER = "Game-Harbor-Setup"
-ARCHIVE = "Game-Harbor-Lighthouse-Preview-15-linux-x64.zip"
+ARCHIVE = "Game-Harbor-Lighthouse-Preview-16-linux-x64.zip"
 LAUNCHER = "Install Game Harbor.sh"
 # Explicit approvals, independent of the generated integrity manifest.
 RUNTIME = """
 access.html access.py account_links.py account_portal.py accounts.py app.py catalog.py connection.html copies.py
 dedicated.py dedicated_games.py dedicated_hosts.py dedicated_status.py
-terraria.py terraria.html fabric.py friend_games.py friends.py game_night.py games.html harbor.py
+terraria.py terraria_install.py terraria.html fabric.py friend_games.py friends.py game_night.py games.html harbor.py
 harbor_lan.py harbor_vault.py home_network.py host.py minecraft.html
 managed_java.py minecraft_versions.py open.html platform_tools.py preview/art.js prism.py
 profile_session.py forge_server.py remote_games.py runtimes.py server_options.py share.py

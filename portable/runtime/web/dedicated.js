@@ -13,7 +13,28 @@ window.dedicatedPanel = (() => {
   const windowsSelected = () => data?.owner && !!chosenHost;
   const resumeHost = room => room.location === 'windows' && offeredHost(room.resumeHost);
   const presetName = name => String(name).replace(/[_-]/g, ' ').replace(/^./, letter => letter.toUpperCase());
-  const inputs = () => [...overrides.querySelectorAll('input')];
+  const inputs = () => [...overrides.querySelectorAll('input, select')];
+  let editing = '';
+  const profile = document.createElement('button'), cancelEdit = document.createElement('button');
+  profile.type = 'submit';
+  profile.textContent = 'Save profile';
+  cancelEdit.type = 'button';
+  cancelEdit.textContent = 'Cancel edit';
+  cancelEdit.hidden = true;
+  create.append(profile,cancelEdit);
+  const palNotes = document.createElement('details');
+  palNotes.innerHTML = '<summary>Palworld mods</summary><p>Palworld supports server mods on Windows only. This server runs without mods. For a modded game, use a separate Windows server with matching server-compatible packages. Check each author’s instructions for client dependencies.</p><a href="https://docs.palworldgame.com/settings-and-operation/mod/" target="_blank" rel="noopener noreferrer">Official mod setup</a>';
+  $('dsSettings').append(palNotes);
+  function resetProfile() {
+    editing = '';
+    create.reset();
+    for(const input of inputs()) input.value = '';
+    $('dsMods').value = '';
+    chosenHost = undefined;
+    clearSteam();
+    render();
+  }
+  cancelEdit.onclick = resetProfile;
 
   let actionProblem = false; // A background refresh must not hide why an action failed.
   function problem(message = '', retry = false) {
@@ -21,6 +42,37 @@ window.dedicatedPanel = (() => {
     $('dsProblem').textContent = message;
     $('dsProblem').hidden = !message;
     $('dsRetry').hidden = !retry;
+  }
+
+  const order = document.createElement('div');
+  $('dsWorkshop').append(order);
+  let orderValue;
+  function previewMods() {
+    const text = $('dsMods');
+    if (orderValue === text.value) return;
+    orderValue = text.value;
+    order.replaceChildren();
+    const rows = text.value.split('\n').filter(line => line.trim());
+    if (!rows.length || rows.length > 100) return;
+    steamText(order,'small','Load libraries first. Move map folders into the order given by the author.');
+    rows.forEach((line,index)=>{
+      const [,id,map] = line.split('|').map(value=>value.trim());
+      const row = document.createElement('div');
+      row.className = 'line';
+      steamText(row,'span',[id,map].filter(Boolean).join(' / ') || 'Check this entry');
+      for (const [label,offset] of [['Earlier',-1],['Later',1],['Remove',0]]) {
+        if (offset && !rows[index+offset]) continue;
+        const button = steamText(row,'button',label);
+        button.type = 'button';
+        button.onclick = () => {
+          const [entry] = rows.splice(index,1);
+          if (offset) rows.splice(index+offset,0,entry);
+          text.value = rows.join('\n');
+          preview();
+        };
+      }
+      order.append(row);
+    });
   }
 
   function preview() {
@@ -36,9 +88,15 @@ window.dedicatedPanel = (() => {
     const settings = inputs().flatMap(input => {
       const key = input.name, value = defaults[key] ?? current.settings[key][3];
       input.placeholder = value == null ? 'Preset value' : String(value);
+      if (input.tagName === 'SELECT') {
+        if (!input.value) return [];
+        return [current.settings[key][0] + (input.value === '1' ? ' on' : ' off')];
+      }
+      if (!input.value && !['players','day','xp','resources','capture','zombies'].includes(key)) return [];
       const chosen = input.value || (current.defaults ? value : null);
       return chosen == null ? [] : [current.settings[key][0] + ' ' + chosen];
     });
+    if (active === 'zomboid') previewMods();
     const mods = active === 'zomboid' ? $('dsMods').value.split('\n').filter(line => line.trim()).length : 0;
     $('dsPreview').textContent = [
       'Preview', presetName(preset), duration($('dsHours').value), online ? 'Online' : 'Home network',
@@ -55,9 +113,12 @@ window.dedicatedPanel = (() => {
     if (current.presets.includes(previous)) preset.value = previous;
     overrides.innerHTML = Object.entries(current.settings).map(([key, setting]) => {
       const [label, min, max] = setting;
+      if (min === 0 && max === 1) {
+        return '<label>' + esc(label) + '<select name="' + esc(key) + '"><option value="">Use game default</option><option value="1">On</option><option value="0">Off</option></select></label>';
+      }
       return '<label>' + esc(label) + ' <small>' + esc(min) + '–' + esc(max) +
         '</small><input type="number" name="' + esc(key) + '" min="' + esc(min) + '" max="' +
-        esc(max) + '" step="' + (['players','day'].includes(key) ? '1' : 'any') + '"></label>';
+        esc(max) + '" step="' + (['players','day','startMonth','saveMinutes','bases'].includes(key) ? '1' : 'any') + '"></label>';
     }).join('');
     for (const input of inputs()) input.value = values[input.name] ?? '';
     $('dsSettings').hidden = !inputs().length;
@@ -119,6 +180,8 @@ window.dedicatedPanel = (() => {
       (running || status === 'starting' ? control('stop', 'Stop server') : '') +
       (!windows && running && active === 'zomboid' ? control('save', 'Save now') : '') +
       (canResume ? control('resume', 'Resume world') : '') +
+      (!windows && canResume && room.editable !== false ? control('edit', 'Edit profile') : '') +
+      (!windows ? control('template','Use settings for new world') : '') +
       (!windows && status === 'stopped' ? control('backup', 'Create backup') : '');
     const saved = room.copies || (room.backups || []).map(id => ({id}));
     const restore = !windows && data.owner && saved.length ?
@@ -187,7 +250,13 @@ window.dedicatedPanel = (() => {
     const current = game();
     const unavailable = windowsSelected() ? !offeredHost(chosenHost.id) : !current?.installed;
     $('dsStart').disabled = sending || !current?.presets.length || (data.owner && unavailable);
-    hostSelect.disabled = sending;
+    hostSelect.disabled = sending || !!editing;
+    profile.hidden = !data.owner || windowsSelected();
+    profile.disabled = sending || !current?.presets.length;
+    profile.textContent = editing ? 'Save changes' : 'Save profile';
+    cancelEdit.hidden = !editing;
+    $('dsStart').hidden = !!editing;
+    if (editing) $('dsStart').disabled = true;
     $('dsInstall').disabled = sending || !!current?.installing;
     $('dsJoinButton').disabled = sending;
     rooms.querySelectorAll('button:not([data-copy])').forEach(button => {button.disabled = sending;});
@@ -228,7 +297,8 @@ window.dedicatedPanel = (() => {
     $('dsHeading').textContent = data.owner ? 'Host a world' : 'Request a world';
     $('dsStart').textContent = data.owner ? 'Start server' : 'Request server';
     // A host can review a Workshop list before committing to a server install.
-    create.hidden = data.owner && !windows && !current.installed && current.id !== 'zomboid';
+    create.hidden = false;
+    palNotes.hidden = current.id !== 'palworld';
     // Installing again updates the server, which needs its worlds stopped.
     $('dsInstall').hidden = !data.owner || windows || (current.installed && data.rooms.some(room =>
       room.game === active && ['starting','running','stopping'].includes(room.status)));
@@ -299,6 +369,9 @@ window.dedicatedPanel = (() => {
         } else {
           result.textContent = 'Copy restored. Find “' + body.name + '” in Your worlds and choose Resume world.';
         }
+      } else if (body.action === 'profile') {
+        resetProfile();
+        result.textContent = 'Saved ' + body.name + '. Choose Resume world under Your worlds to start it.';
       } else if (body.action === 'start') {
         $('dsName').value = '';
         result.textContent = data.owner ? 'Server request sent to the host.' : 'Request sent to the owner.';
@@ -527,7 +600,8 @@ window.dedicatedPanel = (() => {
   create.oninput = preview;
   create.onsubmit = event => {
     event.preventDefault();
-    if ($('dsStart').disabled) return;
+    const saving = event.submitter === profile || !!editing;
+    if (saving ? profile.hidden || profile.disabled : $('dsStart').disabled) return;
     const name = $('dsName').value.trim();
     if (!/^[a-zA-Z0-9_][a-zA-Z0-9 _-]{0,39}$/.test(name)) {
       return problem('Choose a name starting with a letter, number or underscore. Use spaces and dashes within the name.');
@@ -536,9 +610,10 @@ window.dedicatedPanel = (() => {
     try { mods = selectedMods(); }
     catch (error) { return problem(error.message); }
     const settings = Object.fromEntries(inputs().filter(input => input.value)
-      .map(input => [input.name, input.valueAsNumber]));
+      .map(input => [input.name, Number(input.value)]));
     const host = windowsSelected() ? chosenHost.id : '';
-    update({action:'start', game:active, name, settings, mods, preset:$('dsPreset').value,
+    if (!saving && mods.length && !window.confirm('Workshop mods can run third-party code. Start with these trusted mods?')) return;
+    update({action:saving?'profile':'start', ...(editing && {id:editing}), game:active, name, settings, mods, preset:$('dsPreset').value,
       hours:Number($('dsHours').value), network:host ? 'lan' : network.value, ...(host && {host})});
   };
   $('dsInstall').onclick = () => update({action:'install', game:active});
@@ -584,11 +659,30 @@ window.dedicatedPanel = (() => {
     }
     const withdraw = action === 'stop' && room.status === 'pending';
     if (!action || !(data.owner || withdraw)) return;
+    if (action === 'edit' || action === 'template') {
+      resetProfile();
+      editing = action === 'edit' ? room.id : '';
+      $('dsName').value = editing ? room.name : '';
+      $('dsPreset').value = room.preset;
+      $('dsHours').value = room.hours;
+      network.value = room.network;
+      for (const input of inputs()) input.value = room.settings?.[input.name] ?? '';
+      $('dsMods').value = (room.mods || []).map(m => [m.workshop,m.id,m.map].filter(Boolean).join(' | ')).join('\n');
+      $('dsSettings').open = true;
+      $('dsWorkshop').open = !!room.mods?.length;
+      render();
+      $('dsName').focus();
+      result.textContent = editing ? 'Editing ' + room.name + '. Changing mods may affect existing saves. Back up first.' : 'Choose a new name. The world starts from scratch.';
+      return;
+    }
     if (room.location === 'windows' && action === 'resume') {
       const host = resumeHost(room);
       if (host) return update({action,id,host:host.id});
       return problem('The Windows host offer expired. Offer the same PC again to resume.');
     }
+    if (['resume','approve'].includes(action) && room.mods?.length &&
+        !window.confirm('Start with these third-party Workshop mods? Only run mods you trust.\n' +
+          room.mods.map(m => m.id+' ('+m.workshop+')').join('\n'))) return;
     if (action !== 'stop' && action !== 'decline') return update({action,id});
     const dialog = $('confirm');
     delete dialog.dataset.stop;
@@ -613,6 +707,7 @@ window.dedicatedPanel = (() => {
     clearInterval(timer);
     if (!active) return;
     if (id !== formGame) {
+      editing = "";
       create.reset();
       chosenHost = undefined;
       overrides.replaceChildren();

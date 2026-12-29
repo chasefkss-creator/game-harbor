@@ -227,6 +227,7 @@ class Dedicated:
                 folder=self.root/row['game']/'rooms'/row['id']
                 item={k:v for k,v in row.items() if k not in ('admin','creator','members','password','invite','hostDevice','hostAddress','createdOn')}
                 remote = row.get('location') == 'windows'
+                item['editable'] = bool(owner and not remote and not row.get('createdOn'))
                 if direct and not remote and manager and row.get('createdOn') == native_device:
                     item['canManage'] = True
                 if managed_only:
@@ -288,7 +289,7 @@ class Dedicated:
                 raise PermissionError()
         elif not owner and action!='start':
             raise PermissionError()
-        if action in ('install','start'):
+        if action in ('install','start','profile'):
             game=b.get('game')
             if not isinstance(game,str) or game not in games.GAMES:
                 raise ValueError('Choose a game.')
@@ -310,6 +311,33 @@ class Dedicated:
                      preset=b.get('preset',spec['presets'][0]),settings=b.get('settings',{}),mods=b.get('mods',[]),
                      admin=secrets.token_hex(14),password='',members=[],invite='')
             games.validate(row)
+            if action == 'profile':
+                name = b.get('name')
+                if not isinstance(name, str) or not NAME.fullmatch(name.strip()):
+                    raise ValueError('Choose a valid name for this world.')
+                key = b.get('id', '')
+                if not isinstance(key, str) or any(r['game'] == game and r['id'] != key and
+                        r['name'].casefold() == name.strip().casefold() for r in rooms.values()):
+                    raise ValueError('Choose another name for this profile.')
+                target = self.root / game / 'rooms'
+                if key:
+                    current = rooms.get(key)
+                    if (not current or current['game'] != game or current.get('location') == 'windows'
+                            or current['status'] not in ('stopped', 'failed') or current.get('createdOn')):
+                        raise ValueError('Choose a stopped world on this PC.')
+                    folder = target / key
+                    original = read(folder / 'room.json')
+                    for field in ('settings','hours','mods','preset','network'):
+                        original[field] = row[field]
+                    row = original
+                else:
+                    key = secrets.token_hex(16)
+                    folder = target / key
+                    folder.mkdir(mode=0o700)
+                    write_status(folder, 'stopped', 'Profile saved. Start this world when ready.')
+                row.update(id=key, name=name.strip())
+                _write(folder / 'room.json', row)
+                return
             if direct:
                 if row['mods'] and (game != 'zomboid' or b.get('mods') != DIRECT_MODS):
                     raise ValueError('Choose the supported mod pack or no mods.')
@@ -411,7 +439,9 @@ class Dedicated:
             raise ValueError('Check the home network and stop the active world for this game first.')
         # A relay forwards to the default ports, so a world behind one cannot move.
         relayed=bool(os.getenv(f'HARBOR_{game.upper()}_RELAY'))
-        row['port']=free_port(spec['port'],2 if game=='zomboid' else 1,1 if relayed else 20)
+        # Reserve a gameplay pair for Zomboid, or gameplay and Steam query
+        # ports for PalServer. The latter must not conflict with other games.
+        row['port']=free_port(spec['port'],2,1 if relayed else 20)
         folder.mkdir(mode=0o700,exist_ok=True)
         for flag in ('stop','save'):
             (folder/flag).unlink(missing_ok=True)

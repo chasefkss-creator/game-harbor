@@ -32,6 +32,42 @@ function startCommunity(rpc, phone=null, getPrism=null){
   const label=({fabric:'Fabric',forge:'Forge',neoforge:'NeoForge',quilt:'Quilt'})[profile?.Loader];
   return typeof label==='string'&&profile.LoaderVersion?label+' '+profile.LoaderVersion:'';
  }
+ function guestGame(c,i){
+  const r=i.Room;
+  if(!['Valheim','Terraria','Palworld','Project Zomboid'].includes(r.Game))return;
+  if(!r.Pack)c.append(node('p','Ask your host which version and mods to use.'));
+  if(r.Requirements)c.append(node('p',r.Requirements));
+  if(r.Workshop){
+   const mods=node('details');mods.append(node('summary',r.Workshop.split(',').length+' Steam Workshop items'));
+   mods.append(node('p',r.Workshop.split(',').join(', ')),copy('Copy Workshop IDs',r.Workshop));c.append(mods);
+  }
+  const hints={
+    'Valheim':'Choose Join Game → Add server. Use the current Crossplay code when playing from another home. Ask for the server password.',
+    'Project Zomboid':'In Join, enter the IP and port separately. Use the host’s build. Your player login is separate from the server password. Review Workshop items when the game prompts you.',
+    'Terraria':'Choose Multiplayer → Join via IP. Select your character, then enter the IP and port. Use the same Terraria version as the host. This server uses the original game, without tModLoader.',
+    'Palworld':'On PC, choose Join Multiplayer Game and enter the full address. Check the password box if your host set one.'
+  };
+  c.append(node('p',hints[r.Game]));
+  if(phone)return;
+  const message=node('p');message.setAttribute('role','status');
+  const check=async(Op,b)=>{
+    b.disabled=true;message.textContent='Checking Steam…';
+    try{const result=await rpc({Op,ID:i.ID});message.textContent=result.SteamStatus||'Open the game from your Steam library.'}
+    catch(e){message.textContent=String(e)}
+    finally{b.disabled=false}
+  };
+  const controls=row(c);
+  controls.append(button('Check this PC',e=>check('checkSteam',e.currentTarget)));
+  if(i.Accepted&&r.Address&&(!r.Relay||i.Recipient))controls.append(button('Open '+r.Game,e=>check('openSteamGame',e.currentTarget)));
+  c.append(message);
+ }
+ function joinCopies(bar,r){
+  const parts=/^(\d{1,3}(?:\.\d{1,3}){3}):(\d{1,5})$/.exec(r.Address);
+  const code=/^(?:Join code )?(\d{6})$/.exec(r.Address);
+  if(r.Game==='Valheim'&&code)bar.append(copy('Copy join code',code[1]));
+  else if(parts&&['Terraria','Project Zomboid'].includes(r.Game))bar.append(copy('Copy IP',parts[1]),copy('Copy port',parts[2]));
+  else bar.append(copy('Copy join details',r.Address));
+ }
  function render(){
   const s=state,me=s.Me?.Name,alerts=s.Alerts||0;
   $('welcome').hidden=!!me;$('signedIn').hidden=!me;
@@ -75,12 +111,16 @@ function startCommunity(rpc, phone=null, getPrism=null){
      if(room.Game==='Minecraft'&&room.Pack){
       c.append(node('p',room.Pack+(pinnedPack(room)?' · Friends can check the matching pack from this invite.':room.Pack==='Vanilla'?'':' · No automatic pack. Share your client pack separately.')));
      }
+     if(room.Game!=='Minecraft')c.append(node('p',[room.World,room.Pack,room.Version].filter(Boolean).join(' · ')));
+     if(!room.Address){c.append(node('p','Getting join details…'));continue}
+     const lanValheim=room.Game==='Valheim'&&!/^(?:Join code )?\d{6}$/.test(room.Address);
+     if(lanValheim)c.append(node('p','This world is on your home network. Start it with Crossplay for friends elsewhere.'));
      const invite=Relay=>{
        const msg=room.Game==='Minecraft'?'Invite '+n+' to Minecraft '+room.Version+'? On a restricted world check access for '+(friend.Minecraft||'their Java name')+'. Windows adds this player to the approved list. Verify the name before continuing.':'Send '+n+' the join details for '+room.Game+'?';
        if(confirm(msg))run('invite',{Target:n,Room:{Session:room.Session,Relay},Minecraft:friend.Minecraft},'Invitation sent.');
      };
      const bar=row(c);
-     bar.append(button('Invite to '+room.Game,()=>invite(room.Game!=='Valheim'),true));
+     bar.append(button(lanValheim?'Invite to Valheim at home':'Invite to '+room.Game,()=>invite(room.Game!=='Valheim'&&!s.LocalOnly),true));
      if(room.Game!=='Valheim'&&!s.LocalOnly)bar.append(button('Same Wi-Fi or Ethernet',()=>invite(false)));
     }
   }
@@ -103,14 +143,16 @@ function startCommunity(rpc, phone=null, getPrism=null){
    log.scrollTop=log.scrollHeight;
   }
   // Keep the profile picker intact across unrelated chat and presence updates.
-  const inboxKey=JSON.stringify([me,s.PackJob,...(s.Invites||[]).map(i=>JSON.stringify(i)).sort()]);
+  const inboxKey=JSON.stringify([me,s.PackJob,s.JoinProblems,...(s.Invites||[]).map(i=>JSON.stringify(i)).sort()]);
   if(inboxKey!==priorInbox){
   priorInbox=inboxKey;
   const inbox=$('liveInvites');inbox.replaceChildren();
   if(!s.Invites?.length)inbox.append(node('p','No game invitations yet. Keep the host server running while you join.'));
   for(const i of s.Invites||[]){
-   const mine=i.From===me,r=i.Room,c=card(inbox,[r.Game,r.Version,r.Pack].filter(Boolean).join(' · '));
+   const mine=i.From===me,r=i.Room,c=card(inbox,[r.Game,r.World,r.Version,r.Pack].filter(Boolean).join(' · '));
    c.append(node('p',(mine?'To '+i.To:'From '+i.From)+(i.Accepted?' · Accepted':' · Expires '+new Date(i.Until*1000).toLocaleTimeString())+(r.Relay?' · Game relay':'')));
+   if(!mine)guestGame(c,i);
+   if(s.JoinProblems?.[i.ID])c.append(node('p',s.JoinProblems[i.ID]));
    const pinned=pinnedPack(r);
    const job=pinned&&s.PackJob?.ID===i.ID?s.PackJob:null;
    const vanilla=!pinned&&r.Pack==='Vanilla'&&(!r.Loader||r.Loader==='vanilla');
@@ -180,7 +222,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
      }
      details.append(node('p',(minecraft?'Minecraft Java → Multiplayer → Direct Connection · ':'Join details · ')+r.Address));
      const manual=details===c?bar:row(details);
-     manual.append(copy('Copy join details',r.Address));
+     joinCopies(manual,r);
      if(phone)manual.append(button('Save server',()=>phone.save(i.From,r)));
      if(local&&loader&&(!pinned||job.Loader!=='vanilla')){
       const required='Minecraft '+r.Version+' · '+loader;
@@ -212,7 +254,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
       },true);
       manual.append(choose);details.append(feedback)
      }
-    }else c.append(node('p','Use the device that accepted this invite and keep Game Harbor open.'));
+    }else if(!s.JoinProblems?.[i.ID])c.append(node('p','Use the device that accepted this invite and keep Game Harbor open.'));
    }
    bar.append(button('Chat',()=>run('chat',{Target:mine?i.To:i.From})),button(i.Accepted?'Close invitation':mine?'Cancel':'Decline',()=>run('close',{ID:i.ID})));
   }

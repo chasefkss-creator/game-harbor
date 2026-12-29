@@ -119,6 +119,9 @@ func (c *companion) account(q social.Request) (social.Screen, error) {
 	var rooms []social.Room
 	for _, w := range now.Rooms {
 		if q.Op == "invite" && q.Room.Session == w.Session {
+			if w.Address == "" {
+				return social.Screen{}, errors.New("Waiting for current join details. Try again shortly.")
+			}
 			if e := w.admits(q.Minecraft); e != nil {
 				return social.Screen{}, e
 			}

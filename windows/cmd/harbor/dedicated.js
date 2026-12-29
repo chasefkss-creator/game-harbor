@@ -78,11 +78,31 @@ function renderDedicated(container, id) {
       ["resources","Resources gathered",0.1,5,"any",1,2,0.75]
     ])
   ];
+  const extra = zombie ? [
+    ["startMonth","Start month (January = 1)",1,12,1], ["saveMinutes","Minutes between saves",1,60,1],
+    ["starterKit","Starter kit"], ["multiHit","Hit multiple zombies"], ["pauseEmpty","Pause when empty"], ["pvp","Player vs player"]
+  ] : [
+    ["daySpeed","Daytime speed",0.1,3], ["nightSpeed","Night speed",0.1,3],
+    ["spawn","Pal spawn multiplier",0.1,3], ["deterioration","Building deterioration",0,5],
+    ["bases","Bases per guild",1,10,1], ["raids","Enemy raids"]
+  ];
   container.innerHTML = `
     <form class="config">
       <div>
         <h2>Server profile</h2>
         <label>World<select name="profile"></select></label>
+        <button type="button" class="link" name="template" hidden>Use these settings for a new world</button>
+        <details data-copies hidden>
+          <summary>Restore a saved copy</summary>
+          <p>The current world stays intact. A new profile uses the saved world and this profile's current settings and mods.</p>
+          <button type="button" class="nightButton" name="listCopies">Show saved copies</button>
+          <p data-copy-note role="note"></p>
+          <div data-copy-form hidden>
+            <label>Saved world<select name="snapshot"></select></label>
+            <label>New profile name<input name="restoredName" maxlength="40"></label>
+            <button type="button" class="nightButton" name="restore">Restore as a new world</button>
+          </div>
+        </details>
         <label>Server name<input name="room" maxlength="40" required placeholder="Friday friends"></label>
         <label>Stop automatically<select name="hours">
           <option value="0">When I stop it</option><option value="1">After 1 hour</option>
@@ -100,8 +120,26 @@ function renderDedicated(container, id) {
         ${fields.map(([key,label,min,max,step]) =>
           `<label>${label} (${min}–${max})<input name="${key}" type="number" required min="${min}" max="${max}" step="${step}"></label>`
         ).join("")}
-        ${zombie ? `<label>Steam Workshop mods <button class="link" type="button" name="chooseMods">Find a mod or collection</button>
-          <textarea name="mods" rows="3" placeholder="Workshop number | Mod ID | Optional map" style="width:100%;margin-top:6px;padding:10px;color:inherit;background:#10172e;border:1px solid var(--stroke);border-radius:10px"></textarea></label>` : ""}
+        <details><summary>More game settings</summary>
+          <p>Leave blank to use the game defaults.</p>
+          ${extra.map(([key,label,min,max,step])=>min===undefined ?
+            `<label>${label}<select name="${key}"><option value="">Game default</option><option value="1">On</option><option value="0">Off</option></select></label>` :
+            `<label>${label} (${min}-${max})<input type="number" name="${key}" min="${min}" max="${max}" step="${step||'any'}"></label>`).join("")}
+        </details>
+        ${zombie ? `<details><summary>Steam Workshop mods</summary><p>Use Build 42 releases only. Add libraries before the mods that need them. Load map folders before the default map.</p><label>Steam Workshop mods <button class="link" type="button" name="chooseMods">Find a mod or collection</button>
+          </label>
+          <button class="nightButton" name="installedMods" type="button">Find installed Workshop mods</button>
+          <div data-workshop></div>
+          <label>Load order (Workshop number | Mod ID | map folder)
+          <textarea name="mods" rows="3" placeholder="Workshop number | Mod ID | Optional map" style="width:100%;margin-top:6px;padding:10px;color:inherit;background:#10172e;border:1px solid var(--stroke);border-radius:10px"></textarea></label>
+          <p data-mod-count></p>
+          <div data-mod-list></div>
+          </details>` : `<details><summary>Palworld mods - manual setup</summary>
+          <p>Game Harbor starts an unmodded server. For a modded world, use a separate Windows dedicated server installation.</p>
+          <ol><li>Subscribe in Steam Workshop and check each author's dependencies and client requirements.</li>
+          <li>Confirm Info.json has a server install rule. Copy each subscription folder from steamapps/workshop/content/1623730 into Mods/Workshop in that separate server.</li>
+          <li>Enable bGlobalEnableMod under [PalModSettings] in Mods/PalModSettings.ini and add an ActiveModList entry for each package name. Launch through PalServer.exe and verify each install manifest.</li></ol>
+          <p style="user-select:text">Official guide: https://docs.palworldgame.com/settings-and-operation/mod/</p></details>`}
       </div>
     </form>
     <p role="status"></p><p role="alert"></p>
@@ -116,14 +154,94 @@ function renderDedicated(container, id) {
   const profile = field("profile"), preset = field("preset");
   const status = container.querySelector('[role="status"]'), error = container.querySelector('[role="alert"]');
   const rpc = (action,data={}) => call("dedicated",{ID:action,Players:JSON.stringify({Game:id,...data})});
-  let state, working = false;
+  let state, working = false, stopRequested = false;
+  const modRows = () => field("mods").value.split(/\r?\n/).filter(v=>v.trim()).map(row=>
+    row.split("|").map((part,index)=>index===1 ? part.trim().replace(/^\\/,"") : part.trim()));
+  function writeMods(rows) {
+    field("mods").value = rows.map(row=>row.filter(Boolean).join(" | ")).join("\n");
+    displayMods();
+  }
+  function displayMods() {
+    const rows=modRows(), list=container.querySelector("[data-mod-list]");
+    list.replaceChildren();
+    container.querySelector("[data-mod-count]").textContent = rows.length ? rows.length+" selected. Save this profile to keep them." : "No mods selected.";
+    rows.forEach((row,i)=>{
+      const item=document.createElement("p");
+      item.textContent=[row[1],row[2]].filter(Boolean).join(" / ")+" ";
+      for(const [title,offset] of [["Earlier",-1],["Later",1],["Remove",0]]) {
+        if (offset && !rows[i+offset]) continue;
+        const b=document.createElement("button");
+        b.type="button"; b.className="link"; b.textContent=title; b.disabled=!!state?.busy;
+        b.onclick=()=>{
+          const [value]=rows.splice(i,1);
+          if(offset)rows.splice(i+offset,0,value);
+          writeMods(rows);
+        };
+        item.append(b);
+      }
+      list.append(item);
+    });
+  }
+  if(zombie) {
+    field("mods").oninput=displayMods;
+    field("mods").onfocus=displayMods;
+    field("installedMods").onclick=async()=>{
+      const panel=container.querySelector("[data-workshop]");
+      panel.textContent="Reading local Steam subscriptions...";
+      try {
+        const variants=await rpc("workshop");
+        // A Workshop ID + Mod ID is one choice. Zomboid selects the
+        // compatible variant itself. Do not offer identical choices for
+        // legacy subfolders which would omit current dependencies.
+        variants.sort((a,b)=>b.Build.localeCompare(a.Build,undefined,{numeric:true}));
+        const unique = new Map();
+        for(const variant of variants) {
+          const key=variant.Workshop+"|"+variant.ID;
+          if(!unique.has(key)) unique.set(key,variant);
+        }
+        const items=[...unique.values()];
+        panel.textContent=items.length ? "Zomboid picks the build variant. Game Harbor adds installed dependencies first. Check the ranges before starting." : "No Build 42 mods found in Steam. Find a mod or collection above.";
+        for(const entry of items) {
+          const row=document.createElement("p"), add=document.createElement("button");
+          const range=(entry.Minimum||entry.Build)+(entry.Maximum?" - "+entry.Maximum:"+");
+          row.textContent=entry.Name+" / "+entry.ID+" / Build "+range+(entry.Requires?.length?" / Needs "+entry.Requires.join(", "):"")+(entry.Maps?.length?" / Maps: "+entry.Maps.join(", "):"")+" ";
+          add.textContent="Add"; add.type="button"; add.className="nightButton"; add.disabled=!!state?.busy;
+          add.onclick=()=>{
+            error.textContent="";
+            try{
+              const rows=modRows(), adding=new Set();
+              function include(item) {
+                if(rows.some(r=>r[1]===item.ID && r[0]!==item.Workshop)) throw Error("Remove the other Workshop version of "+item.ID+" first.");
+                if(adding.has(item.ID)) throw Error("Review circular dependency for "+item.ID+".");
+                adding.add(item.ID);
+                for(const dep of item.Requires||[]) {
+                  if(rows.some(r=>r[1]===dep)) continue;
+                  const choices=items.filter(x=>x.ID===dep);
+                  if(choices.length!==1) throw Error("Find and add "+dep+" first, then try again.");
+                  include(choices[0]);
+                }
+                adding.delete(item.ID);
+                for(const map of item.Maps?.length?item.Maps:[""]) {
+                  if(!rows.some(r=>r[1]===item.ID&&(r[2]||"")===map))rows.push([item.Workshop,item.ID,map]);
+                }
+              }
+              include(entry);
+              if(rows.length>100) throw Error("Select up to 100 entries.");
+              writeMods(rows);
+            }catch(e){error.textContent=String(e);}
+          };
+          row.append(add); panel.append(row);
+        }
+      }catch(e){panel.textContent=String(e);}
+    };
+  }
   const draw = mountServerControls(container,zombie?"Project Zomboid":"Palworld",field("start"),field("stop"),ID=>rpc("backup",{ID}));
   field("start").disabled=true;
   function showControls() {
     if (!state) return;
     const room=state.profiles.find(x=>x.ID===(state.busy ? state.active : profile.value));
     const port=Number(state.endpoint?.split(":").pop());
-    const ports=port ? "UDP "+port+(zombie?" and "+(port+1):"") : "Game Harbor chooses free UDP ports automatically";
+    const ports=port ? "UDP "+port+(zombie?" and "+(port+1):" for players, "+(port+1)+" for Steam queries") : "Game Harbor chooses free UDP ports automatically";
     container.querySelector("[data-gameports]").textContent=ports+". Allow the game on private networks if Windows asks.";
     draw({profile:room,busy:state.busy,stopping:state.status.startsWith("Stopping"),endpoint:state.endpoint,started:state.started,installed:state.installed});
   }
@@ -135,7 +253,9 @@ function renderDedicated(container, id) {
     field("start").disabled = state.busy || !state.installed;
     field("stop").disabled = !state.busy;
     showControls();
-    for (const input of form.querySelectorAll("input,select,textarea")) input.disabled = state.busy;
+    field("template").hidden = !profile.value || state.busy;
+    container.querySelector("[data-copies]").hidden = !profile.value || state.busy;
+    for (const input of form.querySelectorAll("input,select,textarea,button:not([name=install]):not([name=stop])")) input.disabled = state.busy;
   }
   function choose(key) {
     profile.replaceChildren(new Option("New world",""));
@@ -180,15 +300,49 @@ function renderDedicated(container, id) {
     showControls();
     if(!state.busy && state.installed && profile.value!==state.active) status.textContent="";
     const room = state.profiles.find(x => x.ID === profile.value);
+    field("template").hidden = !room || state.busy;
+    container.querySelector("[data-copies]").hidden = !room || state.busy;
+    container.querySelector("[data-copy-form]").hidden = true;
+    container.querySelector("[data-copy-note]").textContent = "";
     field("room").value = room?.Name || "";
     field("hours").value = room?.Hours || 0;
     preset.value = room?.Preset || "standard";
     preset.onchange();
+    for(const [key] of extra) field(key).value = room?.Settings[key] ?? "";
     if (room) for (const [key] of fields) field(key).value = room.Settings[key];
     if (zombie) field("mods").value = (room?.Mods || []).map(m => [m.Workshop,m.ID,m.Map].filter(Boolean).join(" | ")).join("\n");
+    if(zombie) displayMods();
+  };
+  field("template").onclick = () => {
+    if (working || state.busy) return;
+    profile.value = "";
+    recovery.hidden = true;
+    field("template").hidden = true;
+    container.querySelector("[data-copies]").hidden = true;
+    field("room").value = "";
+    field("room").focus();
+    showControls();
+    status.textContent = "Name the new world. Its settings are copied, but it starts from scratch.";
+  };
+  field("listCopies").onclick = async () => {
+    const ID = profile.value, note=container.querySelector("[data-copy-note]");
+    const area=container.querySelector("[data-copy-form]");
+    area.hidden=true;
+    note.textContent="Checking saved copies...";
+    try {
+      const copies=await rpc("copies",{ID});
+      if (ID!==profile.value) return;
+      field("snapshot").replaceChildren(...copies.map(item=>new Option(item.Label,item.Key)));
+      area.hidden = !copies.length;
+      note.textContent = copies.length ? "" : "No complete saves yet. Start this world and save and stop it first.";
+    } catch(e) { note.textContent=String(e); }
   };
   async function run(action, recoveryID = "") {
-    if (working) return;
+    if (working) {
+      // A status refresh may be in flight when the user clicks Stop.
+      if (action === "stop" && state?.busy) stopRequested = true;
+      return;
+    }
     working = true;
     try {
       if (action === "status") {
@@ -200,14 +354,25 @@ function renderDedicated(container, id) {
       error.textContent = "";
       if (action === "install") return await call("install",{ID:id});
       if (action === "stop") return update(await rpc("stop"));
+      if (action === "restore") {
+        const Name=field("restoredName").value.trim();
+        if (!Name) throw new Error("Name the restored copy first.");
+        status.textContent="Restoring a separate copy...";
+        update(await rpc("restore",{ID:profile.value,Backup:field("snapshot").value,Name}));
+        choose(state.id);
+        status.textContent="Restored "+Name+". Check the settings and mods before starting.";
+        return;
+      }
       if (!form.reportValidity()) return;
       const Mods = zombie ? field("mods").value.split(/\r?\n/).filter(x=>x.trim()).map(line => {
-        const [Workshop,ID,Map="",extra] = line.split("|").map(x=>x.trim());
-        if (!Workshop || !ID || extra !== undefined) throw new Error("Enter one mod per line with a | between the Workshop number and Mod ID.");
+        const [Workshop,rawID,Map="",extra] = line.split("|").map(x=>x.trim());
+        const ID=rawID?.replace(/^\\/,"");
+        if (!/^[1-9][0-9]{0,18}$/.test(Workshop) || !ID || extra !== undefined) throw new Error("Enter one mod per line with a | between the Workshop number and Mod ID.");
         return {Workshop,ID,Map};
       }) : [];
       if (action === "start" && Mods.length && !confirm("Workshop mods can run third-party code. Start with these trusted mods?")) return;
       const Settings = Object.fromEntries(fields.map(([key])=>[key,field(key).valueAsNumber]));
+      for(const [key] of extra) if(field(key).value!=="") Settings[key]=Number(field(key).value);
       update(await rpc("save",{ID:profile.value,Name:field("room").value.trim(),Hours:Number(field("hours").value),Preset:preset.value,Settings,Mods}));
       choose(state.id);
       if (action === "start") {
@@ -216,9 +381,15 @@ function renderDedicated(container, id) {
         else update(result);
       } else status.textContent = "Profile saved.";
     } catch (e) { error.textContent = String(e); }
-    finally { working = false; }
+    finally {
+      working = false;
+      if (stopRequested) {
+        stopRequested = false;
+        if (state?.busy && !state.status.startsWith("Stopping")) void run("stop");
+      }
+    }
   }
-  for (const key of ["save","start","stop","install"]) field(key).onclick = () => run(key);
+  for (const key of ["save","start","stop","install","restore"]) field(key).onclick = () => run(key);
   form.onsubmit = e => { e.preventDefault(); run("save"); };
   async function refreshDedicated() {
     if (!container.isConnected) return;

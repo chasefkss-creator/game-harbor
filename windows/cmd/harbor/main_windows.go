@@ -147,11 +147,11 @@ func main() {
 }
 
 type request struct {
-	Action, ID, Name, Version, Players string
-	Pack                               int
-	Accepted, Anyone                   bool
-	Options                            minecraft.Options
-	Profile                            string
+	Action, ID, Name, Version, Players, Value string
+	Pack                                      int
+	Accepted, Anyone                          bool
+	Options                                   minecraft.Options
+	Profile                                   string
 }
 
 var steamIDs = map[string]string{"valheim": "896660", "zomboid": "380870", "palworld": "2394010", "terraria": "105600"}
@@ -163,6 +163,19 @@ func (a *app) handle(r request) (any, error) {
 	s := a.host.Status()
 	idle := s.State == "stopped" || s.State == "failed"
 	switch r.Action {
+	case "terrariaRuntime":
+		if r.Value == "xna" {
+			return nil, a.open("https://www.microsoft.com/en-us/download/details.aspx?id=27598")
+		}
+		if r.Value == "2010" {
+			return nil, a.open("https://www.microsoft.com/en-us/download/details.aspx?id=26999")
+		}
+		if r.Value == "2015" {
+			return nil, a.open("https://aka.ms/vs/17/release/vc_redist.x86.exe")
+		}
+		return nil, errors.New("Unknown runtime.")
+	case "installTerraria", "installTerrariaStatus":
+		return runTerrariaSetup(a.home, r.Action == "installTerraria"), nil
 	case "controls":
 		return a.controls(r.ID, r.Name)
 	case "terraria":

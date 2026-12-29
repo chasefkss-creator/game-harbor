@@ -152,15 +152,26 @@ class Rooms:
                            code=r['code'] if live else '',password=r['password'] if live else '',
                            address=f"{address}:{r.get('port',valheim.PORT)}" if live and r['network']=='lan' and address else '')
                 if live and r['location']=='local':
+                    selected=next((p for p in self.inventory if p['id']==r['profile']),{})
+                    row['gameVersion']=selected.get('gameVersion','')
+                    row['guestHint']='Confirm the matching mods with the host.' if r.get('mods') else 'No player mods required.'
                     for entry in catalog:
-                        if entry['profileId'] and entry['profileId']==r['profile']:
+                        if r['profile'] in entry['profileIds']:
                             row['clientPack']=entry.get('clientPack','vanilla')
+                            plugins=valheim_mods.PACKS.get(row['clientPack'],('',()))[1]
+                            row['guestHint']=('Use BepInExPack_Valheim '+valheim_mods.LOADER[2]+' with '+
+                                ', '.join(pin[1]+' '+pin[2] for pin in plugins)+' on each PC.' if plugins else 'No player mods required.')
                     if any(p['id']==r['profile'] and not p['mods'] for p in self.inventory):
                         row['clientPack']='vanilla'
                 if owner and r['location']=='windows' and r['status'] in ('stopped','failed'):
                     row['resumeHost']=next((k for k in self.offers if self._can_resume(r,k,now)),'')
                 if owner and r['location']=='local':
                     base=self.runtime.base/'rooms'/r['id']/'backups'
+                    if r['status'] in ('stopped','failed'):
+                        match=next((m for m in catalog if r['profile'] in m['profileIds']),None)
+                        if match and match['profileId']!=r['profile']:
+                            row['updatePack']=match['id']
+                            row['updateReady']=bool(match['profileId'])
                     row['copies']=[dict(c,unproven=(base/(c['id']+'.unproven')).exists())
                                    for c in copies.describe(base,self._stamps(base))]
                 visible.append(row)
@@ -200,6 +211,31 @@ class Rooms:
                             r['members'].append(identity)
                         return r['id']
             raise ValueError('No active world matches this invite.')
+        if op in ('edit','save'):
+            if not owner:
+                raise PermissionError()
+            editing=op=='edit'
+            key=b.get('id')
+            if editing and (not isinstance(key,str) or key not in rooms or rooms[key]['location']!='local'
+                            or rooms[key]['status'] not in ('stopped','failed')):
+                raise ValueError('Stop this world before editing its settings.')
+            if not editing and len(rooms)>=200:
+                raise ValueError('Room directory full.')
+            name=b.get('name')
+            if not isinstance(name,str) or not re.fullmatch('[A-Za-z0-9_][A-Za-z0-9 _-]{0,39}',name.strip()):
+                raise ValueError('Choose a short server name with letters, numbers, spaces, underscores or hyphens.')
+            profile=next((p for p in self.inventory if p['id']==b.get('profile')),None)
+            if not profile or (editing and profile['id']!=rooms[key]['profile']):
+                raise ValueError('Keep this world on its original profile or create a new world.')
+            if not editing:
+                key=secrets.token_hex(16)
+            room=dict(rooms[key]) if editing else dict(id=key,creator=identity,actor=actor,location='local')
+            room.update(name=name.strip(),profile=profile['id'],mods=profile['mods'],network=b.get('network'),
+                        hours=b.get('hours'),status='stopped',expires=0,password='',members=[],invite='',code='',
+                        message='Profile saved. Resume to start this world.',**valheim.settings(b))
+            valheim._validate(dict(room,password='' if room['network']=='lan' else secrets.token_hex(8)))
+            rooms[key]=room
+            return
         if op in ('start','share'):
             if len(rooms)>=200:
                 raise ValueError('Room directory full.')
@@ -240,6 +276,9 @@ class Rooms:
                 h['room']=r['id']
                 rooms[r['id']]=r
                 return
+            if owner:
+                r.update(valheim.settings(b))
+                b={k:v for k,v in b.items() if k not in ('preset','saveInterval','autoBackups')}
             if set(b)!={'action','profile','hours','name','network'}:
                 raise ValueError('Check your hosting options.')
             if b['profile'] not in [p['id'] for p in self.inventory]:
@@ -279,6 +318,14 @@ class Rooms:
                 return
             if not owner:
                 raise PermissionError()
+            if op=='backup':
+                if r['location']!='local' or r['status'] not in ('stopped','failed'):
+                    raise ValueError('Stop the server before backing up.')
+                folder=self.runtime.base/'rooms'/key
+                if folder.resolve()!=folder or not (folder/'saves').is_dir() or not any((folder/'saves').iterdir()):
+                    raise ValueError('Start and save this world first.')
+                valheim._backup(folder/'saves',folder/'backups',proven=False)
+                return
             if op in ('pin','unpin','restore'):
                 if r['location']!='local':
                     raise ValueError('This world is not stored on Linux.')
@@ -295,6 +342,26 @@ class Rooms:
                          status='starting',expires=now+3600*r['hours'] if r['hours'] else 0,
                          message='Waiting for local confirmation on '+h['actor'])
                 h.update(room=key,resuming=True)
+                return
+            if op=='update_pack':
+                if (b.get('trustMods') is not True or r['location']!='local' or r['status'] not in ('stopped','failed')
+                        or state.get('status') in valheim.ACTIVE):
+                    raise ValueError('Stop the server and confirm the selected modpack before updating.')
+                catalog=valheim_mods.catalog(self.runtime.base.parent,self.runtime.profiles())
+                pack=next((m for m in catalog if m['id']==b.get('mod') and r['profile'] in m['profileIds']),None)
+                if not pack or not pack['profileId'] or pack['profileId']==r['profile']:
+                    raise ValueError('Prepare the updated version of the same modpack first.')
+                folder=self.runtime.base/'rooms'/r['id']
+                base=folder/'backups'
+                if folder.resolve()!=folder or not (folder/'saves').is_dir():
+                    raise ValueError('Start and save this world before making an updated copy.')
+                valheim._backup(folder/'saves',base,proven=False)
+                stamps=self._stamps(base)
+                if not stamps or not valheim._same(folder/'saves',base/stamps[0]):
+                    raise ValueError('Could not verify the backup. The original world is unchanged.')
+                copies.pin(base,stamps[0],True)
+                new=self._restore(r,base,dict(name=r['name'][:30]+' updated',backup=stamps[0]),rooms)
+                rooms[new].update(profile=pack['profileId'],message='Updated copy ready. The original world and pinned backup are unchanged.')
                 return
             if op=='upgrade':
                 return self._upgrade(r,rooms,address,state)
@@ -367,7 +434,7 @@ class Rooms:
         except OSError:
             shutil.rmtree(folder,ignore_errors=True)
             raise ValueError('Could not copy that backup. Check free space on the host.') from None
-        rooms[key]=dict({k:source[k] for k in ('actor','creator','location','network','profile','hours','mods') if k in source},
+        rooms[key]=dict({k:source[k] for k in ('actor','creator','location','network','profile','hours','mods','preset','saveInterval','autoBackups') if k in source},
                         id=key,name=name.strip(),status='stopped',expires=0,password='',members=[],invite='',
                         code='',message='Restored copy ready.')
         return key
@@ -376,7 +443,9 @@ class Rooms:
         mod_id = request.get('mod')
         catalog = valheim_mods.catalog(self.runtime.base.parent, self.inventory)
         mod = next((item for item in catalog if item['id'] == mod_id), None)
-        if set(request) != {'action', 'mod'} or mod is None:
+        if request.get('trustMods') is not True:
+            raise ValueError('Confirm that you trust the selected Valheim mods.')
+        if set(request) != {'action', 'mod', 'trustMods'} or mod is None:
             raise ValueError('Choose a mod from the Valheim catalog.')
         if self.mod_install and self.mod_install['status'] == 'installing':
             return
