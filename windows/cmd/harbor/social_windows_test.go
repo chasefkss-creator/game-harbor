@@ -1,7 +1,10 @@
 package main
 
 import (
+	"crypto/rand"
+	"errors"
 	"gameharbor/windows/internal/preflight"
+	"gameharbor/windows/internal/social"
 	"net/netip"
 	"strings"
 	"testing"
@@ -26,5 +29,52 @@ func TestHomeFriendsLink(t *testing.T) {
 	}
 	if _, e := friendsTarget(link, n, false); e == nil {
 		t.Fatal("reused token")
+	}
+}
+
+func TestWindowsHomeLink(t *testing.T) {
+	n := preflight.Network{Subnet: netip.MustParsePrefix("192.168.1.0/24")}
+	key := rand.Text()
+	for _, base := range []string{"http://192.168.1.22:18880/", "http://192.168.1.22:18889/"} {
+		for _, fragment := range []string{"#" + key, "#move=" + key} {
+			if v, e := friendsTarget(base+fragment, n, true); e != nil || v != base+fragment {
+				t.Fatal("rejected home invitation", e)
+			}
+			if _, e := friendsTarget(base+fragment, n, false); e == nil {
+				t.Fatal("reopened secret")
+			}
+		}
+		if v, e := friendsTarget(base, n, false); e != nil || v != base {
+			t.Fatal("lost home host")
+		}
+	}
+	for _, bad := range []string{"http://192.168.1.22:18890/#" + key, "http://192.168.1.22:18880/#short", "http://192.168.2.22:18880/#" + key, "http://192.168.1.22:18880/#" + key + "?junk", "http://192.168.1.22:18880/evil#" + key} {
+		if _, err := friendsTarget(bad, n, true); err == nil {
+			t.Fatal("accepted wrong link")
+		}
+	}
+}
+
+func TestInvitationBeforeWhitelist(t *testing.T) {
+	q := social.Request{Op: "invite", Target: "alex", Room: social.Room{Session: "room"}}
+	called, closed := false, false
+	fail := errors.New("denied")
+	approve := func() error { called = true; return fail }
+	_, err := sendCommunityRequest(q, approve, func(q social.Request) (social.Screen, error) { return social.Screen{}, fail })
+	if err == nil || called {
+		t.Fatal("allowlist changed on failed invite")
+	}
+	_, err = sendCommunityRequest(q, approve, func(q social.Request) (social.Screen, error) {
+		if q.Op == "close" {
+			closed = q.ID == "new"
+			return social.Screen{}, nil
+		}
+		var s social.Screen
+		s.Me.Name = "owner"
+		s.Invites = []social.Invite{{From: "owner", To: "alex", Source: "device", ID: "new", Room: social.Room{Game: "Minecraft", Session: "room"}}}
+		return s, nil
+	})
+	if !called || err != fail || !closed {
+		t.Fatal("failed approval did not close invite")
 	}
 }

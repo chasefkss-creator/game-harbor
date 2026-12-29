@@ -176,7 +176,7 @@ func modTransfer(ctx context.Context, service, method, link string, form url.Val
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", "chasefkss-creator/game-harbor/0.1.0-preview.8 (github.com/chasefkss-creator/game-harbor)")
+	req.Header.Set("User-Agent", "chasefkss-creator/game-harbor/0.1.0-preview.9 (github.com/chasefkss-creator/game-harbor)")
 	if form != nil {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}

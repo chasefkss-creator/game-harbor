@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Friends · Game Harbor</title>
+<style>
+:root { color-scheme:dark; font:100%/1.5 system-ui,sans-serif; background:#0d1020; color:#f6f5ff }
+* { box-sizing:border-box }
+body { margin:0; min-height:100vh; background:radial-gradient(ellipse at 35% 0,#29224f70,transparent 60%) }
+header { border-bottom:1px solid #282943; background:#101326; padding:1rem 4%; font-size:1.3rem; font-weight:740 }
+main { margin:2rem auto; width:min(92%,36rem); overflow-wrap:anywhere }
+section { border:1px solid #4e4b7c; border-radius:1.25rem; padding:clamp(1.2rem,4vw,2rem); background:linear-gradient(105deg,#29234d,#222242) }
+h1 { margin:0; font-size:1.8rem; line-height:1.2 }
+h1:focus { outline:none }
+p { color:#d4d5ef; margin:.6rem 0 0 }
+dl { margin:1rem 0 0; display:grid; grid-template-columns:auto 1fr; gap:.4rem 1rem }
+dt { color:#b7bdd9 }
+dd { margin:0; font-weight:650 }
+label { display:block; margin-top:1rem; font-weight:600 }
+button,input,.btn { border:1px solid #444b6d; border-radius:.75rem; min-height:2.75rem; padding:.6rem .9rem; color:inherit; font:inherit; max-width:100% }
+button,.btn { cursor:pointer; background:#272b4a; font-weight:600; text-decoration:none; display:inline-block }
+button:disabled { cursor:wait; opacity:.7 }
+input { background:#0b0f21; width:100%; margin-top:.5rem; font-size:1.3rem; letter-spacing:.2em }
+.primary { background:#c8afff; color:#19102d; border-color:transparent }
+.actions { display:flex; flex-wrap:wrap; gap:.65rem; margin-top:1.2rem }
+.code { display:block; margin-top:1rem; font-size:2rem; font-weight:700; letter-spacing:.2em; color:#8deed6 }
+:focus-visible { outline:3px solid #8deed6; outline-offset:3px }
+#error,#status { padding:.75rem 1rem; border-radius:.75rem; margin-top:1rem }
+#error { color:#ffb3bd; background:#3b243a }
+#status { color:#8deed6; background:#183744 }
+#error:empty,#status:empty { display:none }
+</style>
+</head>
+<body>
+<header>Game Harbor</header>
+<main>
+  <section aria-labelledby="heading">
+    <h1 id="heading" tabindex="-1">Friends</h1>
+    <div id="content"><p>Checking your access…</p></div>
+    <noscript><p>Turn on JavaScript to use Friends.</p></noscript>
+  </section>
+  <p id="status" role="status"></p>
+  <p id="error" role="alert"></p>
+</main>
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  let ticket = '', busy = false, expiry;
+
+  // The home link carries a one-use ticket. Remove it from the address bar and history.
+  function takeTicket() {
+    const found = /^#connect=([A-Za-z0-9_-]{16,256})$/.exec(location.hash);
+    if (location.hash) history.replaceState(null, '', location.pathname);
+    if (found) ticket = found[1];
+    return !!found;
+  }
+
+  // Names and server text only ever go through textContent.
+  function el(tag, text, cls) {
+    const node = document.createElement(tag);
+    if (text !== undefined) node.textContent = text;
+    if (cls) node.className = cls;
+    return node;
+  }
+  function button(label, action, cls) {
+    const b = el('button', label, cls);
+    b.type = 'button';
+    b.onclick = action;
+    return b;
+  }
+  function actions(...nodes) {
+    const box = el('div', undefined, 'actions');
+    box.append(...nodes);
+    return box;
+  }
+  function names(...rows) {
+    const list = el('dl');
+    for (const [label, value] of rows) {
+      const cell = el('dd');
+      cell.append(el('bdi', value));
+      list.append(el('dt', label), cell);
+    }
+    return list;
+  }
+  function show(title, ...nodes) {
+    clearTimeout(expiry);
+    $('heading').textContent = title;
+    $('content').replaceChildren(...nodes);
+    $('heading').focus();
+  }
+
+  async function request(body) {
+    let response;
+    try {
+      response = await fetch('/api/people', body ?
+        {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} :
+        {cache:'no-store'});
+    } catch {
+      throw Error('Can’t reach Game Harbor. Check that the host PC is on and try again.');
+    }
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data || data.error) throw Error(data?.error || 'Couldn’t finish this step. Please try again.');
+    return data;
+  }
+  async function run(work) {
+    if (busy) return;
+    busy = true;
+    $('error').textContent = $('status').textContent = '';
+    const held = [...document.querySelectorAll('button')];
+    for (const b of held) b.disabled = true;
+    try {
+      await work();
+    } catch (e) {
+      $('error').textContent = e.message;
+    } finally {
+      for (const b of held) b.disabled = false;
+      busy = false;
+    }
+  }
+  const load = async () => render(await request());
+  const refresh = () => run(load);
+  const send = (body, message) => run(async () => {
+    try {
+      await request(body);
+    } catch (e) {
+      // A failed confirmation is used up. Show the current state with the reason.
+      if (body.action === 'confirm') await load().catch(() => {});
+      throw e;
+    }
+    if (body.action === 'bridge') ticket = '';
+    await load();
+    $('status').textContent = message;
+  });
+
+  const discord = () => run(async () => {
+    const {url} = await request({action:'discord'});
+    if (typeof url !== 'string' || !url.startsWith('https://discord.com/oauth2/authorize?'))
+      throw Error('Couldn’t verify the Discord link.');
+    location.assign(url);
+  });
+  const signOut = () => button('Sign out', () => send({action:'logout'}, 'You’re signed out.'));
+
+  const home = () => run(async () => {
+    const result = await request({action:'home'});
+    if (!/^http:\/\/[\d.]+:\d+\/[^\s]*$/.test(result.url) || !/^\d{6}$/.test(result.code))
+      throw Error('Couldn’t verify the home link. Please refresh.');
+    const link = el('a', 'Continue at home', 'btn primary');
+    link.href = result.url;
+    link.rel = 'noreferrer';
+    show('Continue at home', names(['Harbor profile', result.name]),
+      el('p', 'Join the host’s home network first. Open the link and enter this code there within two minutes. Never share it.'),
+      el('strong', result.code, 'code'),
+      el('p', 'This replaces your previous home session.'),
+      actions(link, button('Back', refresh)));
+    expiry = setTimeout(() => show('Code expired', el('p', 'Get a new code to continue at home.'),
+      actions(button('Back', refresh))), 120000);
+  });
+
+  function enterCode(me) {
+    const input = el('input');
+    input.id = 'code';
+    input.inputMode = 'numeric';
+    input.pattern = '[0-9]{6}';
+    input.maxLength = 6;
+    input.autocomplete = 'off';
+    input.required = true;
+    const label = el('label', 'Six-digit code');
+    label.htmlFor = 'code';
+    const go = el('button', 'Continue', 'primary');
+    const row = actions(go, button('Cancel', () => { ticket = ''; refresh(); }));
+    if (me) row.append(signOut());
+    const form = el('form');
+    form.append(label, input, row);
+    form.onsubmit = event => {
+      event.preventDefault();
+      const code = input.value;
+      input.value = '';
+      send({action:'bridge', token:ticket, code}, 'Account confirmed.');
+    };
+    show('Enter your code',
+      el('p', 'Use the six digits shown on the home page. Only continue if you started this yourself.'),
+      ...(me ? [names(['Signed in as', me.name]), el('p', 'Sign out first if you’re switching accounts.')] : []), form);
+    input.focus();
+  }
+
+  function confirmDiscord(me, pending) {
+    const cancel = button('Cancel', () => send({action:'cancel'}, 'Cancelled.'));
+    const harbor = pending.link ? me?.name : pending.harbor;
+    if (!harbor) {
+      show(pending.link ? 'Your session ended' : 'No matching profile', names(['Discord', pending.name]),
+        el('p', pending.link ? 'Cancel, then start again from your profile on the home network.' :
+          'Link Discord from your invited profile on the home network first.'), actions(cancel));
+      return;
+    }
+    show(pending.link ? 'Link these accounts?' : 'Confirm sign-in',
+      names(['Discord', pending.name], ['Harbor profile', harbor]),
+      el('p', 'Wrong Discord account? Cancel and switch accounts in Discord.'),
+      actions(button(pending.link ? 'Link accounts' : 'Sign in', () =>
+        send({action:'confirm', confirmation:pending.confirmation}, pending.link ? 'Discord linked.' : 'Signed in.'), 'primary'), cancel));
+  }
+
+  function render({me, confirmation}) {
+    if (ticket) return enterCode(me);
+    if (confirmation) return confirmDiscord(me, confirmation);
+    if (!me) {
+      show('Welcome back', el('p', 'Use Discord if you’ve already linked it to this host. For a first visit, ask your host for a private invite.'),
+        actions(button('Sign in with Discord', discord, 'primary')));
+    } else if (!me.discord) {
+      show('Link Discord', names(['Harbor profile', me.name]),
+        el('p', 'Continue to Discord to verify your username. You’ll confirm before linking.'),
+        actions(button('Link Discord', discord, 'primary'), signOut()));
+    } else {
+      show('You’re signed in', names(['Harbor profile', me.name], ['Discord', me.discord]),
+        el('p', 'Join the host’s home network to play and manage your profile.'),
+        actions(button('Continue at home', home, 'primary'), signOut()));
+    }
+  }
+
+  // Opening a home link in this same tab only changes the fragment.
+  addEventListener('hashchange', () => { if (takeTicket()) refresh(); });
+  addEventListener('pageshow', event => { if (event.persisted) refresh(); });
+  takeTicket();
+  run(async () => {
+    try {
+      await load();
+    } catch (e) {
+      show('Friends', actions(button('Try again', refresh)));
+      throw e;
+    }
+  });
+})();
+</script>
+</body>
+</html>

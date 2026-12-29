@@ -1,30 +1,121 @@
 <!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Game Harbor</title>
-<style>body{background:#10142f;color:#eee;font:16px system-ui;max-width:680px;margin:6vh auto;padding:16px;overflow-wrap:anywhere}button,input,select,textarea{background:#343764;color:white;font:inherit;padding:12px;margin:4px;border:0;border-radius:12px;max-width:95%}img{max-width:100%}summary{cursor:pointer}h1{color:#b6a6ff}</style>
-<h1>Game Harbor</h1><p id="notice"></p><main hidden><h2></h2><p id="status"></p><div id="choices"></div><div id="messages"></div><input placeholder="Group message" maxlength=500><button id="post">Send</button><button id="exit">Forget session</button><hr><div id="photos"></div></main>
+<style>body{background:#10142f;color:#eee;font:16px system-ui;max-width:680px;margin:6vh auto;padding:16px;overflow-wrap:anywhere}button,input,select,textarea{background:#343764;color:white;font:inherit;padding:12px;margin:4px;border:0;border-radius:12px;max-width:95%}img{max-width:100%}summary{cursor:pointer}h1,a{color:#b6a6ff}[hidden]{display:none!important}#moveCode{font-size:1.6em;letter-spacing:.2em}</style>
+<h1>Game Harbor</h1><p id="notice" role="status"></p><main hidden><div id="switcher" hidden><label>Your worlds <select id="plans"></select></label><button id="star">Favorite</button><button id="labelWorld">Rename for me</button></div><h2></h2><p id="status"></p><div id="choices"></div><div id="messages"></div><input placeholder="Group message" maxlength=500><button id="post">Send</button><button id="exit">Sign out</button>
+<details id="account"><summary>Your account</summary>
+<p id="accountInfo"></p><p id="accountNote" role="status"></p>
+<button id="save">Save account</button>
+<div id="saved"><label><input type="checkbox" id="visible"> Show my online status to other saved profiles on this plan</label>
+<p id="people"></p>
+<button id="move">Switch devices</button><button id="connect">Connect Discord</button><button id="unlink">Disconnect Discord</button><button id="remove">Delete account</button>
+<div id="transfer" hidden><p id="moveHelp"></p><p><a id="moveLink" rel="noreferrer"></a></p><p>Code: <b id="moveCode"></b></p></div></div>
+</details><hr><div id="photos"></div></main>
+<form id="bridge" hidden><h2>Continue on this device</h2><p>Enter the six digits shown on the page you came from. The code lasts two minutes.</p><input id="pin" inputmode="numeric" autocomplete="off" pattern="[0-9]{6}" maxlength=6 required aria-label="Six digit code"><button>Continue</button></form>
+<p id="signin" hidden><a rel="noreferrer">Sign in with Discord</a></p>
 <script>
 addEventListener("DOMContentLoaded",async()=>{
 const get=s=>document.querySelector(s),incoming=location.hash.slice(1)
 history.replaceState(null,"","/")
-let key=localStorage.last||"",timer
+let key=localStorage.last||"",expiry,plan=localStorage.plan||""
+const remember=token=>{key=token;localStorage.last=token}
 async function rpc(Op,fields={}){
-const res=await fetch("/",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({Op,Token:key,...fields})})
-const data=await res.json();if(data?.error)throw Error(data.error);return data
+const res=await fetch("/",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({Op,Token:key,ID:plan,...fields})})
+const data=await res.json();if(data?.error)throw Object.assign(Error(data.error),{denied:true});return data
+}
+function hideTransfer(){clearTimeout(expiry);get("#transfer").hidden=true;get("#moveLink").removeAttribute("href");get("#moveLink").textContent=get("#moveCode").textContent=""}
+async function signedOut(){
+get("main").hidden=true;hideTransfer()
+try{const {signin}=await rpc("info");get("#signin").hidden=!signin;if(signin)get("#signin a").href=signin}catch{}
+}
+function showAccount(me){
+get("#accountInfo").textContent=me.saved?"Your profile is saved on this host. Open another invitation for the same player to add a world."+(me.discord?" Discord: "+me.discord:""):"You're playing as a guest. Save an account to share your online status or switch devices. No email or password is needed."
+get("#save").hidden=me.saved;get("#saved").hidden=!me.saved
+get("#visible").checked=me.visible
+get("#connect").hidden=!me.signin||!!me.discord;get("#unlink").hidden=!me.discord
+get("#people").textContent=me.people.length?"Friends: "+me.people.map(p=>p.name+" ("+(p.online?"online":"away")+")").join(", "):"No other saved profiles are sharing their status."
 }
 async function refresh(action="get",Text=""){
+const used=key
 try{
-const d=await rpc(action,{Text});get("main").hidden=false;get("#notice").textContent=d.name;get("h2").textContent=d.title+" · "+(d.when?new Date(d.when*1000).toLocaleString():"Open Door")
+const d=await rpc(action,{Text});if(used!==key)return
+plan=d.plan;localStorage.plan=plan
+const worlds=(d.plans||[]).sort((a,b)=>Number(b.favorite)-Number(a.favorite))
+get("#switcher").hidden=!worlds.length
+const chosen=worlds.find(item=>item.id===plan)
+get("#plans").replaceChildren(...worlds.map(w=>new Option((w.favorite?"★ ":"")+(w.label||w.title)+" · "+(w.when?new Date(w.when*1000).toLocaleString():"Open Door"),w.id)))
+get("#plans").value=plan
+get("#plans").onchange=()=>{localStorage.plan=get("#plans").value;location.reload()}
+get("#star").textContent=chosen?.favorite?"Remove favorite":"Favorite"
+const preference=async(Text,Accept)=>{try{await rpc("preference",{Text,Accept});await refresh()}catch(e){get("#notice").textContent=String(e)}}
+get("#star").onclick=()=>preference(chosen.label,!chosen.favorite)
+get("#labelWorld").onclick=()=>{const value=prompt("Name just for you (leave blank to reset)",chosen.label);if(value!==null)preference(value,chosen.favorite)}
+get("main").hidden=false;get("#signin").hidden=true;get("#notice").textContent=d.name;get("h2").textContent=d.title+" · "+(d.when?new Date(d.when*1000).toLocaleString():"Open Door")
 get("#status").textContent=d.status+" "+d.reply;get("#choices").replaceChildren()
 for(const name of d.when?["Going","Maybe","Can't go"]:d.trusted?["Start world"]:[]){
 const b=document.createElement("button");b.textContent=name;b.onclick=()=>refresh(d.when?"reply":"start",name);get("#choices").append(b)}
 get("#messages").replaceChildren(...(d.chat||[]).map(msg=>{const p=document.createElement("p");p.textContent=msg;return p}))
-}catch(e){get("#notice").textContent=String(e)}
+showAccount(d.account)
+}catch(e){
+if(used!==key)return
+get("#notice").textContent=e.message||String(e)
+if(action==="get"&&e.denied){if(plan){plan="";localStorage.removeItem("plan");return refresh()}await signedOut()}
 }
-try{
-if(incoming){key=incoming;key=(await rpc("accept")).token;localStorage.last=key}
-get("#exit").onclick=()=>{localStorage.removeItem("last");location.reload()}
-get("#post").onclick=()=>{refresh("chat",get("input").value);get("input").value=""}
-await refresh();timer=setInterval(()=>refresh(),10000)
+}
+// Account buttons run one at a time so a session is never replaced twice.
+let busy=false
+const act=(id,run)=>get(id).onclick=async()=>{
+if(busy)return
+busy=true;get("#accountNote").textContent=""
+try{await run()}catch(e){get("#accountNote").textContent=e.message||String(e)}finally{busy=false}
+}
+async function transfer(op,help,label){
+hideTransfer()
+const d=await rpc(op);get("#moveHelp").textContent=help;get("#moveLink").href=d.url;get("#moveLink").textContent=label||d.url
+get("#moveCode").textContent=d.code;get("#transfer").hidden=false;expiry=setTimeout(hideTransfer,120000)
+}
+act("#save",async()=>{remember((await rpc("save")).token);await refresh();get("#accountNote").textContent="Account saved."})
+act("#move",()=>transfer("move","Open this link on your other device on the same home network, then enter the code there. Keep the code separate from the link. This browser signs out when you finish."))
+act("#connect",async()=>{await transfer("connect","Open Discord sign-in, then enter this code there. Keep this page open.","Open Discord sign-in");get("#moveLink").target="_blank"})
+act("#unlink",async()=>{await rpc("unlink");hideTransfer();await refresh()})
+act("#remove",async()=>{
+if(!confirm("Delete your account here? This removes your profile, Discord link and permission to start any linked worlds. You stay a guest. Worlds and shared memories stay on the host."))return
+remember((await rpc("delete")).token);hideTransfer();await refresh();get("#accountNote").textContent="Account deleted. You're a guest again."
+})
+get("#visible").onchange=async e=>{
+const box=e.target
+try{await rpc("visibility",{Accept:box.checked});await refresh()}catch(x){box.checked=!box.checked;get("#accountNote").textContent=x.message||String(x)}
+}
+get("#exit").onclick=async()=>{
+if(!confirm("Sign out of this browser? You'll need a new invitation or a connected Discord account to return."))return
+let ended=true
+try{await rpc("logout")}catch(e){ended=!!e.denied}
+key="";plan="";localStorage.removeItem("plan");localStorage.removeItem("last");await signedOut()
+get("#notice").textContent=ended?"Signed out.":"This browser forgot your session, but the host couldn't be reached. Ask the host to revoke access if you shared this device."
+}
+get("#post").onclick=()=>{refresh("chat",get("#messages + input").value);get("#messages + input").value=""}
 initGuestStory(get("#photos"),(Story,Data)=>rpc("story",{Story,Data}))
-}catch(e){get("#notice").textContent=String(e)}
+setInterval(()=>{if(key)refresh()},10000)
+try{
+if(incoming.startsWith("move=")){
+get("#bridge").hidden=false
+get("#bridge").onsubmit=async e=>{
+e.preventDefault()
+try{
+plan="";remember((await rpc("bridge",{Ticket:incoming.slice(5),Code:get("#pin").value})).token)
+get("#bridge").hidden=true;await refresh()
+}catch(x){get("#notice").textContent=x.message||String(x)}
+get("#pin").value=""
+}
+}else if(incoming){
+const old=key;let current
+if(old)try{current=await rpc("get",{ID:""})}catch(e){if(!e.denied)throw e}
+const link=current?.account?.saved
+if(!current||confirm(link?"Add this invitation to "+current.name+"’s saved account?":"Accept this invitation and sign out of the previous guest session?")){
+const accepted=await rpc("accept",{Token:incoming,Ticket:link?old:"",Previous:current&&!link?old:""})
+plan=accepted.plan;remember(accepted.token)
+
+}
+}
+if(key)await refresh();else await signedOut()
+}catch(e){get("#notice").textContent=e.message||String(e);if(!key)await signedOut()}
 })
 </script>

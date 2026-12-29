@@ -79,7 +79,7 @@ initializeDashboard();
  el("socialTabs").lastChild.click();el("mcName").value="HarborTest";el('savePerson').click();
  await wait(()=>el("socialStatus").textContent==="Profile saved.");
  el("getDevice").click();await wait(()=>el("socialSecret").textContent.includes("GH7/"));
- await wait(()=>["nightPanel","modsPanel","trialsPanel","storyPanel"].every(id=>el(id).children.length));for(const game of ["zomboid","palworld","valheim","terraria","minecraft"])selectGame(game);
+ await wait(()=>["nightPanel","modsPanel","trialsPanel","storyPanel","prismTools","exportPanel","sourcesPanel"].every(id=>el(id).children.length));for(const game of ["zomboid","palworld","valheim","terraria","minecraft"])selectGame(game);
 await wait(()=>el("terraWorld")&&el("mcPanel").textContent.includes("Make it rain"));
 qaResult("ok");
 })().catch(e=>qaResult(String(e)));

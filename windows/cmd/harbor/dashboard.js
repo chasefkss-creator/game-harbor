@@ -236,15 +236,16 @@ for(const id of ["openFriend","returnFriend"]) on(id,async()=>{
   const value=el("friendLink").value.trim();
   el("friendLink").value="";
   try {
-    if (id==="openFriend" && !value) throw Error("Paste your private Friends link first.");
+    if (id==="openFriend" && !value) throw Error("Paste your private home invitation first.");
     await call("openFriends",{Name:id==="openFriend"?value:""});
     el("pairNotice").textContent="Continue in your browser. Only the host address is saved here.";
   } catch(e) {el("pairNotice").textContent=String(e);}
 });
 function initializeDashboard(){
+ el('openPackHelper').onclick=async()=>{try{await call("packHelper");el("helperMsg").textContent="Check your browser. Paste the host’s code there and review the pack before importing."}catch(e){el("helperMsg").textContent=String(e)}}
   startCommunity(payload=>call("community",{Players:JSON.stringify(payload)}));
   renderFriends(el("access"));
-  load().then(()=>{for(const init of [initNights,initStory,initTrials,initMods,initTerraria])Promise.resolve().then(init).catch(report)}).then(refresh).catch(report);
+  load().then(()=>{for(const init of [initNights,initStory,initTrials,initMods,initTerraria,initPrismTools,initSources,initExport])Promise.resolve().then(init).catch(report)}).then(refresh).catch(report);
   setInterval(() => refresh().catch(report),1500);
 }
 

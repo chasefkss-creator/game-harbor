@@ -24,6 +24,7 @@ func (a *app) socialAction(raw string) (any, error) {
 		}
 	}
 	var rooms []social.Room
+	var approve func() error
 	if room, ok := a.terrariaRoom(); ok {
 		rooms = append(rooms, room)
 	}
@@ -32,8 +33,11 @@ func (a *app) socialAction(raw string) (any, error) {
 		room.Address = state.Address
 		rooms = append(rooms, room)
 		if q.Op == "invite" && q.Room.Session == room.Session {
-			if err := a.host.Approve(a.home, a.world, q.Minecraft); err != nil {
-				return nil, err
+			if !a.world.Anyone {
+				if q.Minecraft == "" {
+					return nil, errors.New("Ask your friend to set their Minecraft Java name first.")
+				}
+				approve = func() error { return a.host.Approve(a.home, a.world, q.Minecraft) }
 			}
 		}
 	}
@@ -51,7 +55,7 @@ func (a *app) socialAction(raw string) (any, error) {
 		}
 	}
 	dedicatedMu.Unlock()
-	v, err := a.community.Handle(q, rooms)
+	v, err := sendCommunityRequest(q, approve, func(req social.Request) (social.Screen, error) { return a.community.Handle(req, rooms) })
 	if err == nil && v.Code == "" {
 		if v.Alerts > a.alerts && a.window != nil {
 			user := syscall.NewLazyDLL("user32.dll")
@@ -63,4 +67,25 @@ func (a *app) socialAction(raw string) (any, error) {
 		a.alerts = v.Alerts
 	}
 	return v, err
+}
+
+// The community validates friendship, the current Java name and duplicate
+// invitations before a private world's allowlist changes.
+func sendCommunityRequest(q social.Request, approve func() error, send func(social.Request) (social.Screen, error)) (social.Screen, error) {
+	screen, err := send(q)
+	if err != nil || approve == nil {
+		return screen, err
+	}
+	for _, i := range screen.Invites {
+		if i.Source == "" || i.ID == "" || i.From != screen.Me.Name || !strings.EqualFold(i.To, strings.TrimSpace(q.Target)) || i.Room.Game != "Minecraft" || i.Room.Session != q.Room.Session {
+			continue
+		}
+		if err = approve(); err != nil {
+			if _, closeErr := send(social.Request{Op: "close", ID: i.ID}); closeErr != nil {
+				return screen, errors.New("Minecraft could not approve this player. Close the invitation in Friends & chat.")
+			}
+		}
+		return screen, err
+	}
+	return screen, errors.New("The community did not confirm your invitation. Check Friends & chat.")
 }

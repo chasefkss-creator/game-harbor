@@ -1,6 +1,6 @@
 function startCommunity(rpc){
  const $=id=>document.getElementById(id);
- let state={},page='friends',thread='',busy=false,prior,first=true,dirty=false;
+ let priorInbox, state={},page='friends',thread='',busy=false,prior,first=true,dirty=false;
  const node=(tag,text='',cls='')=>{const e=document.createElement(tag);e.textContent=text;e.className=cls;return e};
  const button=(text,fn,primary)=>{const b=node('button',text,primary?'go':'');b.type='button';b.onclick=fn;return b};
  const card=(parent,label)=>{const c=node('div','','card');c.append(node('strong',label));parent.append(c);return c};
@@ -27,7 +27,7 @@ function startCommunity(rpc){
   $('welcome').hidden=!!me;$('signedIn').hidden=!me;
   $('communityTitle').textContent=me?name(s.Me):'Friends & chat';
   $('people').textContent='Friends & chat'+(alerts?' ('+alerts+')':'');
-  if(!me)return;
+  if(!me){priorInbox=undefined;$('liveInvites').replaceChildren();return;}
   const invites=(s.Invites||[]).filter(i=>i.To===me&&!i.Accepted).length;
   $('socialTabs').replaceChildren(...[['friends','Friends',s.Incoming?.length],['messages','Chat',s.Unread],['invites','Invitations',invites],['profile','Profile']].map(([id,label,n])=>{
    const b=button(label+(n?' · '+n:''),()=>navigate(id));b.setAttribute('aria-pressed',page===id);
@@ -71,6 +71,10 @@ function startCommunity(rpc){
    for(const m of current?.Messages||[]){const p=node('p');p.append(node('b',m.From+'  ·  '+new Date(m.At*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})+'   '),m.Text);log.append(p)}
    log.scrollTop=log.scrollHeight;
   }
+  // Keep the profile picker intact across unrelated chat and presence updates.
+  const inboxKey=JSON.stringify([me,...(s.Invites||[]).map(i=>JSON.stringify(i)).sort()]);
+  if(inboxKey!==priorInbox){
+  priorInbox=inboxKey;
   const inbox=$('liveInvites');inbox.replaceChildren();
   if(!s.Invites?.length)inbox.append(node('p','No game invitations yet. Invitations expire after 15 minutes or when the session ends.'));
   for(const i of s.Invites||[]){
@@ -82,9 +86,25 @@ function startCommunity(rpc){
     if(r.Address){
      c.append(node('p',(r.Game==='Minecraft'?'Minecraft Java → Multiplayer → Direct Connection · ':'Join details · ')+r.Address));
      bar.append(copy('Copy join details',r.Address));
+     if(r.Game==='Minecraft'&&r.Relay&&r.Address.startsWith('127.0.0.1:')){
+      const choose=button('Play in Prism',async()=>{
+       choose.disabled=true;
+       try{
+        const result=await rpc({Op:'matches',ID:i.ID});
+        if(!result.Profiles?.length){note('Install a Minecraft '+r.Version+' profile in Prism first.');return}
+        const picker=node('select');picker.setAttribute('aria-label','Matching Prism profile');
+        for(const p of result.Profiles)picker.add(new Option([p.ID,p.Pack].filter(Boolean).join(' · '),p.ID));
+        choose.remove();bar.append(picker,button('Launch and join',()=>{
+         if(confirm('Launch '+picker.value+' and join '+i.From+'? Check that your mods match and keep Game Harbor open.'))run('play',{ID:i.ID,Name:picker.value},'Opening Prism Launcher…')
+        },true));
+       }catch(e){note(String(e))}finally{choose.disabled=false}
+      },true);
+      bar.append(choose)
+     }
     }else c.append(node('p','Use the device that accepted this invite and keep Game Harbor open.'));
    }
    bar.append(button('Chat',()=>run('chat',{Target:mine?i.To:i.From})),button(i.Accepted?'Close invitation':mine?'Cancel':'Decline',()=>run('close',{ID:i.ID})));
+  }
   }
   if(!dirty){$('avatar').value=s.Me.Avatar;$('mcName').value=s.Me.Minecraft;$('visible').checked=s.Visible}
   const devices=$('deviceList');devices.replaceChildren();

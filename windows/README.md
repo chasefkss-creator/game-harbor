@@ -1,6 +1,6 @@
-# Game Harbor for Windows · Lighthouse Preview 8
+# Game Harbor for Windows · Lighthouse Preview 9
 
-## [Download Game Harbor for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.8/Game-Harbor-Lighthouse-Setup-x64.exe)
+## [Download Game Harbor for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.9/Game-Harbor-Lighthouse-Setup-x64.exe)
 
 Run **Game-Harbor-Lighthouse-Setup-x64.exe** on Windows 10 or 11. Choose your trusted home network and click **Install Game Harbor**. The installer opens the lighthouse dashboard and adds Game Harbor to Start. Setup installs Microsoft WebView2 if needed.
 
@@ -10,7 +10,7 @@ Run **Game-Harbor-Lighthouse-Setup-x64.exe** on Windows 10 or 11. Choose your tr
 
 **Play together** · Open Friends & chat, register different usernames with the same private community code, and accept each other's friend requests. Start a server and choose Invite. To play across homes use a community reachable by both players. Valheim uses Crossplay. Keep both apps open. Use matching game versions and client mods. Only use a trusted community as its operator can read messages and relay traffic.
 
-This unsigned preview supports home network play. Minecraft requires Java. Live multiplayer testing is pending. The Pack Helper bundled with Linux releases is an optional player tool.
+Minecraft Java 26.3 players joined in both directions through an internet relay in testing. Both PCs used the same home internet connection. Other games and separate households still need live tests. This unsigned Windows preview includes Pack Helper. Minecraft requires Java.
 
 ## Create a Minecraft server
 
@@ -27,7 +27,21 @@ This unsigned preview supports home network play. Minecraft requires Java. Live 
 - **Fabric performance** selects 26.3, Fabric Loader 0.20.1, [Lithium](https://modrinth.com/mod/lithium/version/W9og9eYF) and [FerriteCore](https://modrinth.com/mod/ferrite-core/version/d5ddUdiB). The server downloads these when you start it.
 - **Import .mrpack** reads a trusted Fabric pack and matches Minecraft and Fabric automatically. Only required server JARs with direct Modrinth CDN links and SHA-512 checksums are supported. Client-only and optional mods are skipped. Shared or server overrides, bundled files, Forge, NeoForge, Quilt and manual downloads are unsupported. Mods run with your Windows account’s permissions. Review the source before starting a modded server. Players install their matching client packs separately.
 
-Game Harbor includes no game or mod binaries. Files are downloaded on demand from Mojang, Fabric and Modrinth. This Windows preview focuses on Minecraft Java. Game Night, Open Door and photo sharing are home-network features. No router changes are made. The Linux and Windows mod tools differ.
+Game Harbor includes no game or mod binaries. Files are downloaded on demand from Mojang, Fabric and Modrinth. This Windows preview focuses on Minecraft Java. Game Night, Open Door and photo sharing are home-network features. No router changes are made. Steam Workshop support depends on the game. The Prism tools are for Minecraft Java.
+
+## My mods & friend packs
+
+Install Prism Launcher separately and select an existing Fabric profile. Close Prism and Minecraft before editing mods or memory. Review files from Modrinth, an approved CurseForge key or your Downloads folder. Add mods to a new copy. Only install code from authors you trust. Windows protects the optional key for your Windows account.
+
+Use **Share your Prism mods** to review the player and server files. Share the published GH1 code, or send a custom GH2 code with its matching .mrpack file. A code identifies the pack and grants no server access. Only mods and loader versions are covered. Extra configuration, worlds, accounts and mod binaries stay on the host. On Windows choose **Use a friend’s pack** and follow Pack Helper. Close the helper when done. Some files require a manual download from the author.
+
+After accepting a Minecraft relay invite under **Friends & chat → Invitations**, use **Play in Prism** and choose an installed profile. Game Harbor checks the Minecraft version. Check your mods with your friend before you launch. Keep both dashboards and the invitation open.
+
+## Accounts and invitations
+
+Use separate **Friends & chat** accounts for internet invites, chat and recovery codes. For **Game Night** on a trusted home network, a guest can save a profile in their browser, choose whether others see them online, mark favorite worlds or move to a different device. Give the new browser the transfer link and the six digits separately within two minutes. A successful move signs out the original browser. Invitations and transfers on the local network use HTTP. Keep those links private. The host can re-invite a player or revoke access.
+
+Discord sign-in for saved home profiles is optional. For experienced hosts, configure a Discord public client, an HTTPS origin and its `/discord/callback` redirect. Put `{"origin":"https://harbor.example.org","client_id":"YOUR_NUMERIC_ID"}` in `%LOCALAPPDATA%\Game Harbor Host\discord.json` with your own values. On the same machine proxy that origin to `127.0.0.1:8799`, preserve Host and set X-Forwarded-Proto to https. Keep the dashboard private. Restart home sharing. No client secret is needed.
 
 ## Files and removal
 
@@ -37,4 +51,4 @@ This preview has no automatic uninstaller. To remove the program while keeping w
 
 ## Build and test
 
-See the build script in this folder. Run go test ./... and go vet ./... with the setup payload prepared. Set GH_UI_TEST=1 for the WebView2 dashboard smoke test.
+The build script in this folder also builds the Windows helper from ../client. Use a signed WebView2 bootstrapper. Run go test ./... and go vet ./... with the setup payload prepared. Set GH_UI_TEST=1 for the WebView2 dashboard smoke test.

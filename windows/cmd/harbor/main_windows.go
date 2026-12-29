@@ -40,7 +40,7 @@ var modsJS string
 
 //go:embed terraria.js
 var terrariaJS string
-var extras = terrariaJS + "\n;" + nightsJS + "\n;" + modsJS + "\n;" + trialsJS + "\n;" + storyJS + "\n;"
+var extras = prismJS + "\n;" + sourcesJS + "\n;" + exportJS + "\n;" + terrariaJS + "\n;" + nightsJS + "\n;" + modsJS + "\n;" + trialsJS + "\n;" + storyJS + "\n;"
 
 type app struct {
 	gate      sync.Mutex
@@ -158,6 +158,14 @@ func (a *app) handle(r request) (any, error) {
 		return a.terraria(r.ID, r.Players)
 	case "nights":
 		return a.nights(r.ID, r.Players)
+	case "packHelper":
+		return nil, a.openHelper()
+	case "prismTools":
+		return a.prismTools(r.ID, r.Players)
+	case "exportPack":
+		return a.exportPack(r.ID, r.Players)
+	case "sources":
+		return a.sources(r.ID, r.Players)
 	case "mods":
 		return a.mods(r.ID, r.Players)
 	case "story":

@@ -109,10 +109,15 @@ class Community:
             if not self.available():
                 raise ValueError(self.MISSING)
             try:
-                # Provider keys and desktop settings stay out of the companion.
+                # Prism uses the desktop session to launch an installed local profile.
+                # Never forward host credentials or mod provider keys.
+                session = {k: os.environ[k] for k in (
+                    "HOME", "USER", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR",
+                    "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS"
+                ) if k in os.environ}
                 self.proc = subprocess.Popen([self.BINARY, "--data", self.data], stdin=subprocess.PIPE,
                                              stdout=subprocess.PIPE, cwd=ROOT, start_new_session=True,
-                                             env={"PATH":"/usr/bin", "LANG":"C.UTF-8"})
+                                             env={"PATH":"/usr/bin", "LANG":"C.UTF-8", **session})
             except OSError:
                 raise ValueError("Friends & chat could not start. Check that its program matches this PC.") from None
             atexit.unregister(self.stop)

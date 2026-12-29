@@ -64,7 +64,7 @@ func (p Pack) validate() error {
 	seen := map[string]bool{}
 	for _, m := range p.Mods {
 		total += m.Size
-		if !validURL(m.URL) || !shaPattern.MatchString(m.SHA512) || seen[m.SHA512] || m.Size <= 0 || m.Size > 256<<20 || total > 1536<<20 {
+		if (!validURL(m.URL) && m.URL != "harbor-local:"+m.SHA512) || !shaPattern.MatchString(m.SHA512) || seen[m.SHA512] || m.Size <= 0 || m.Size > 256<<20 || total > 1536<<20 {
 			return errors.New("A server mod is missing a supported Modrinth link or checksum, is duplicated, or exceeds the download limit.")
 		}
 		seen[m.SHA512] = true
@@ -228,7 +228,15 @@ func verifyMod(raw []byte, m Mod) bool {
 		if f.Name == "fabric.mod.json" {
 			b, err := readMember(f, 1<<20)
 			var desc struct{ ID, Environment string }
-			return err == nil && json.Unmarshal(b, &desc) == nil && desc.ID != "" && desc.Environment != "client"
+			// Use the same Fabric metadata tolerance as the profile reviewer and Pack Helper.
+			// The size and digest above always cover the original JAR.
+			b = bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))
+			for i, c := range b {
+				if c < 0x20 {
+					b[i] = ' '
+				}
+			}
+			return err == nil && json.Unmarshal(b, &desc) == nil && strings.TrimSpace(desc.ID) != "" && (desc.Environment == "" || desc.Environment == "*" || desc.Environment == "server")
 		}
 	}
 	return false
@@ -252,6 +260,50 @@ func ensureArtifact(ctx context.Context, dir, name, link string, max int64, veri
 		return errors.New("A Fabric download did not pass verification. Check the loader, version and dedicated server compatibility.")
 	}
 	return writeText(dir, name, string(raw))
+}
+
+// Local JARs come only from a reviewed export. Never use a file path supplied
+// by a pack or a URL. Recheck the pinned bytes even on subsequent launches.
+func stageLocalMod(dir, mods string, m Mod) error {
+	bad := errors.New("A local server mod is missing or changed. Prepare the server pack again from the original Prism profile.")
+	if !shaPattern.MatchString(m.SHA512) || m.Size <= 0 || m.Size > 256<<20 {
+		return bad
+	}
+	name := m.SHA512[:32] + ".jar"
+	if b, ok := verifiedLocal(mods, name, m); ok && len(b) > 0 {
+		return nil
+	}
+	base := filepath.Dir(dir)
+	if filepath.Base(base) == "trials" {
+		base = filepath.Dir(base)
+	}
+	b, ok := verifiedLocal(filepath.Join(base, "mod-cache"), m.SHA512+".jar", m)
+	if !ok {
+		return bad
+	}
+	return writeText(mods, name, string(b))
+}
+func verifiedLocal(dir, name string, m Mod) ([]byte, bool) {
+	st, err := os.Lstat(dir)
+	if err != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
+		return nil, false
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, false
+	}
+	defer root.Close()
+	info, err := root.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != m.Size {
+		return nil, false
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, m.Size+1))
+	return b, err == nil && verifyMod(b, m)
 }
 
 func preparePack(ctx context.Context, dir string, p Pack) error {
@@ -295,6 +347,12 @@ func preparePack(ctx context.Context, dir string, p Pack) error {
 	for _, m := range p.Mods {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if m.URL == "harbor-local:"+m.SHA512 {
+			if err := stageLocalMod(dir, mods, m); err != nil {
+				return err
+			}
+			continue
 		}
 		if err := ensureArtifact(ctx, mods, m.SHA512[:32]+".jar", m.URL, m.Size, func(raw []byte) bool { return verifyMod(raw, m) }); err != nil {
 			return err

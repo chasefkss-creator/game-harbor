@@ -22,6 +22,7 @@ type Client struct {
 	beat    context.CancelFunc
 }
 type Screen struct {
+	Profiles []Installation
 	View
 	Rooms  []Room
 	Hosted bool
@@ -154,6 +155,10 @@ func (c *Client) Handle(q Request, rooms []Room) (Screen, error) {
 		}
 		return result, expired
 	}
+	local := q
+	if local.Op == "play" || local.Op == "matches" {
+		q = Request{Op: "poll"}
+	}
 	q.Active = nil
 	for _, r := range rooms {
 		q.Active = append(q.Active, r.Session)
@@ -217,6 +222,9 @@ func (c *Client) Handle(q Request, rooms []Room) (Screen, error) {
 	result.View = v
 	result.Rooms = rooms
 	c.syncBridges(l, &result)
+	if local.Op == "play" || local.Op == "matches" {
+		return result, c.playLocal(local, &result)
+	}
 	return result, nil
 }
 func exists(file string) bool { _, e := os.Stat(file); return e == nil }

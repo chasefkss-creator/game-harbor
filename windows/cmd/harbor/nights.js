@@ -2,6 +2,7 @@ function initNights(){
 const panel=el("nightPanel")
 panel.innerHTML=`<details class="panel"><summary>Game Night &amp; Open Door</summary>
 <p>Keep Game Harbor open on a trusted home network. Private links use unencrypted local HTTP. Only invite players you know. Links expire after one use or 24 hours. Access lasts 30 days.</p>
+<p>Friends can play as guests or save a profile and add more worlds with new invitations. Online status appears only if they share it. A new private link signs out their old browser, resets trust and disconnects Discord. Revoke removes their profile and access. Worlds and saves stay on this PC.</p>
 <div class="row"><button class="nightButton" id="lanSwitch"></button><button class="nightButton" id="lanReload">Refresh</button></div>
 <label>Saved Minecraft world<select id="planWorld"></select></label>
 <label>Game Night date &amp; time · leave blank for Open Door<input type="datetime-local" id="planWhen"></label>
@@ -23,14 +24,20 @@ async function run(op,q={}){
  node(box,"p",p.Status)
  const row=()=>{const x=node(box,"div");x.className="row";return x}
  const button=(parent,label,action)=>{const b=node(parent,"button",label);b.className="nightButton";b.onclick=action}
+ const invite=Name=>{
+ if(!Name){note.textContent="Save at least one player on this world first.";return}
+ if(p.Guests?.some(g=>g.Name===Name)&&!confirm("Replace the private link for "+Name+"? Their old link and access to this plan will stop working. They will need to reconnect and be trusted again."))return
+ run("invite",{ID:p.ID,Name})
+ }
  for(const g of p.Guests||[]){
- const line=row();node(line,"span",g.Name+" · "+(g.Reply||(g.Session?"Connected":"Invited")))
- if(!p.When&&g.Session)button(line,g.Trusted?"Disable starts":"Trust to start",()=>run("trust",{ID:p.ID,Name:g.Name}))
- button(line,"Revoke",()=>run("revoke",{ID:p.ID,Name:g.Name}))
+ const line=row();node(line,"span",[g.Name,g.Access,g.Saved?"Saved profile":"Guest",g.Online?"Online":"",g.Reply].filter(Boolean).join(" · "))
+ if(!p.When&&(g.Access==="Connected"||g.Trusted))button(line,g.Trusted?"Disable starts":"Trust to start",()=>run("trust",{ID:p.ID,Name:g.Name}))
+ button(line,"Invite again",()=>invite(g.Name))
+ button(line,"Revoke",()=>confirm("Remove "+g.Name+" from this plan? Their access will end. Your world will stay on this PC.")&&run("revoke",{ID:p.ID,Name:g.Name}))
  }
  const line=row(),player=node(line,"select");player.setAttribute("aria-label","Invite player")
  for(const name of library.worlds.find(w=>w.ID===p.World)?.Players||[])player.add(new Option(name,name))
- button(line,"Make private link",()=>run("invite",{ID:p.ID,Name:player.value}))
+ button(line,"Make private link",()=>invite(player.value))
  for(const msg of p.Chat||[])node(box,"p",msg)
  const chat=row(),input=node(chat,"input");input.placeholder="Message your group"
  button(chat,"Send",()=>run("chat",{ID:p.ID,Text:input.value}))

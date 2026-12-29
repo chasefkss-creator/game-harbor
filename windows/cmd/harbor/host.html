@@ -573,16 +573,19 @@ Game Harbor</div>
 </div></section>
 <section id="paired" class="panel gameTools" hidden>
 <!--COMMUNITY-->
-<details><summary>Open an older Harbor in your browser</summary>
+<details><summary>Open a home invitation</summary>
 <p>Open a friend’s Game Harbor in your usual browser to see invitations and chat. Stay on the same home network and use the browser where you saved your profile.</p>
 <div class="row"><button class="nightButton primary" id="returnFriend">Open last Harbor</button></div>
-<p>First visit? Ask the host for a private link from Friends. Accept it in your browser and choose Save profile.</p>
-<label>Private Friends link<input type="password" id="friendLink" maxlength="180" autocomplete="off" placeholder="Paste the link here"></label>
+<p>First visit? Ask the host for a private Friends or Game Night link. Open it here to join or save your profile.</p>
+<label>Private home link<input type="password" id="friendLink" maxlength="180" autocomplete="off" placeholder="Paste the link here"></label>
 <button class="nightButton" id="openFriend">Open invitation</button>
 <p id="pairNotice" role="status"></p></details>
 </section>
 <style>.extras{display:grid;gap:10px;margin:16px 0}.extras summary{cursor:pointer;font-weight:700;padding:6px}.extras .row{display:flex;flex-wrap:wrap;align-items:center;gap:9px}.extras input[type=checkbox]{width:auto}.extras select,.extras input{max-width:100%}.extras p{overflow-wrap:anywhere}.extras button{cursor:pointer}</style>
-<div class="extras"><div id="nightPanel"></div><div id="storyPanel"></div><div id="trialsPanel"></div><div id="modsPanel"></div></div>
+<div class="extras"><div id="nightPanel"></div><div id="storyPanel"></div><div id="trialsPanel"></div><details class="panel" id="modCentre"><summary>My mods &amp; friend packs</summary>
+<p>Choose the same game version as your friends. Keep your original profile and test changes in a copy.</p>
+<div class="row"><button class="nightButton primary" id="openPackHelper">Use a friend’s pack</button><span id="helperMsg" role="status">Have a GH1 or GH2 code? Open Pack Helper.</span></div>
+<div id="modsPanel"></div><div id="prismTools"></div><div id="sourcesPanel"></div><div id="exportPanel"></div></details></div>
 <h1>Start a server</h1>
 <div class="games" role="group" aria-label="Game"></div>
 <div id="notice" role="alert"></div>

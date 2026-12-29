@@ -22,9 +22,12 @@ import (
 var guestHTML string
 
 type nightGuest struct {
+	Label                        string
+	Favorite                     bool
 	Name, Invite, Session, Reply string
 	Until                        int64
 	Trusted                      bool
+	Profile                      *nightProfile `json:",omitempty"`
 }
 type nightPlan struct {
 	ID, World, Title, Signature, Status string
@@ -39,9 +42,12 @@ type nightManager struct {
 	server               *http.Server
 	since                time.Time
 	Notice               string
+	accounts             accountManager
+	discord              discordProvider
 }
 type nightInput struct {
 	ID, Name, World, Text, Token, Op, Story string
+	Ticket, Code, Previous                  string
 	Data                                    json.RawMessage
 	When                                    int64
 	Accept                                  bool
@@ -61,6 +67,20 @@ func (a *app) readNights() error {
 		}
 	} else if !os.IsNotExist(e) {
 		return e
+	}
+	profiles := map[string]*nightProfile{}
+	for i := range n.Plans {
+		for j := range n.Plans[i].Guests {
+			g := &n.Plans[i].Guests[j]
+			if g.Profile == nil {
+				continue
+			}
+			if prior := profiles[g.Profile.ID]; prior != nil {
+				g.Profile = prior
+			} else {
+				profiles[g.Profile.ID] = g.Profile
+			}
+		}
 	}
 	n.loaded = true
 	return nil
@@ -139,6 +159,9 @@ func (a *app) nights(op, payload string) (any, error) {
 		}
 		switch op {
 		case "remove":
+			for _, g := range p.Guests {
+				a.endAccount(g.Profile)
+			}
 			n.Plans = append(n.Plans[:i], n.Plans[i+1:]...)
 		case "chat":
 			if !p.chat("Host", q.Text) {
@@ -167,14 +190,18 @@ func (a *app) nights(op, payload string) (any, error) {
 			if j == len(p.Guests) {
 				p.Guests = append(p.Guests, nightGuest{})
 			}
-			p.Guests[j] = nightGuest{Name: q.Name, Invite: nightHash(key), Until: time.Now().Add(24 * time.Hour).Unix()}
+			// A new invitation keeps the reserved profile and drops trust, sessions and Discord.
+			old := p.Guests[j].Profile
+			a.endAccount(old)
+			p.Guests[j] = nightGuest{Name: q.Name, Invite: nightHash(key), Until: time.Now().Add(24 * time.Hour).Unix(), Profile: a.reserveAgain(old)}
 		case "trust", "revoke":
 			if j == len(p.Guests) {
 				return nil, errors.New("Unknown player")
 			}
 			if op == "revoke" {
+				a.endAccount(p.Guests[j].Profile)
 				p.Guests = append(p.Guests[:j], p.Guests[j+1:]...)
-			} else if p.When == 0 && p.Guests[j].Session != "" {
+			} else if p.When == 0 && (p.Guests[j].Session != "" || p.Guests[j].Trusted) {
 				p.Guests[j].Trusted = !p.Guests[j].Trusted
 			} else {
 				return nil, errors.New("Wait until your friend opens the invitation.")
@@ -188,7 +215,7 @@ func (a *app) nights(op, payload string) (any, error) {
 			return nil, e
 		}
 	}
-	return map[string]any{"plans": n.Plans, "url": n.url, "link": link, "notice": n.Notice}, nil
+	return map[string]any{"plans": a.hostPlans(), "url": n.url, "link": link, "notice": n.Notice}, nil
 }
 func (p *nightPlan) chat(name, text string) bool {
 	text = strings.TrimSpace(text)
@@ -202,6 +229,7 @@ func (p *nightPlan) chat(name, text string) bool {
 	return true
 }
 func (a *app) pauseLAN() {
+	a.stopAccounts()
 	if s := a.night.server; s != nil {
 		a.night.server = nil
 		a.night.url = ""
@@ -215,9 +243,13 @@ func (a *app) enableLAN() error {
 	}
 	a.pauseLAN()
 	addr := c.Network.Address.String()
-	l, e := net.Listen("tcp4", addr+":18880")
-	if e != nil {
-		l, e = net.Listen("tcp4", addr+":0")
+	var l net.Listener
+	// Keep alternate home ports within the invitation reader’s allowed range.
+	for port := 18880; port <= 18889; port++ {
+		l, e = net.Listen("tcp4", fmt.Sprintf("%s:%d", addr, port))
+		if e == nil {
+			break
+		}
 	}
 	if e != nil {
 		return e
@@ -259,9 +291,13 @@ func (a *app) enableLAN() error {
 	a.night.server = s
 	a.night.url = origin
 	go s.Serve(l)
+	a.startAccounts()
 	return nil
 }
 func (a *app) guest(q nightInput) (any, error) {
+	if q.Op == "info" || q.Op == "bridge" {
+		return a.accountEntry(q)
+	}
 	hash := nightHash(q.Token)
 	for i := range a.night.Plans {
 		p := &a.night.Plans[i]
@@ -271,16 +307,16 @@ func (a *app) guest(q nightInput) (any, error) {
 				continue
 			}
 			if q.Op == "accept" && hash == g.Invite {
-				key := rand.Text()
-				g.Invite = ""
-				g.Session = nightHash(key)
-				g.Until = time.Now().Add(30 * 24 * time.Hour).Unix()
-				return map[string]string{"token": key}, a.saveNights()
+				return a.acceptPlan(p, g, q)
 			}
-			if g.Session != hash {
+			if g.Session != hash || q.ID != "" && q.ID != p.ID {
 				continue
 			}
 			switch q.Op {
+			case "preference":
+				return a.renamePlan(g, q)
+			case "logout", "save", "delete", "visibility", "unlink", "move", "connect":
+				return a.accountAction(g, q)
 			case "story":
 				return a.guestStory(p.World, g.Name, q.Story, string(q.Data))
 			case "start":
@@ -313,7 +349,7 @@ func (a *app) guest(q nightInput) (any, error) {
 				st := a.host.Status()
 				state = st.State + " " + st.Address
 			}
-			return map[string]any{"title": p.Title, "when": p.When, "status": state, "chat": p.Chat, "reply": g.Reply, "trusted": g.Trusted, "name": g.Name}, nil
+			return map[string]any{"plan": p.ID, "plans": a.worldChoices(g), "title": p.Title, "when": p.When, "status": state, "chat": p.Chat, "reply": g.Reply, "trusted": g.Trusted, "name": g.Name, "account": a.accountView(p, g)}, nil
 		}
 	}
 	return nil, errors.New("Ask the host for a new private invitation.")

@@ -86,6 +86,9 @@ func (a *app) trialPacks(worlds []minecraft.World) ([]minecraft.Pack, error) {
 }
 
 func trialModName(m minecraft.Mod) string {
+	if len(m.SHA512) >= 12 && m.URL == "harbor-local:"+m.SHA512 {
+		return "Local mod " + m.SHA512[:12]
+	}
 	name := path.Base(m.URL)
 	if decoded, err := url.PathUnescape(name); err == nil {
 		return decoded
