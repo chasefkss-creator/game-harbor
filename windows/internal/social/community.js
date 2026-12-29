@@ -130,6 +130,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
        c.append(node('p','Minecraft '+r.Version+' · '+({forge:'Forge',neoforge:'NeoForge',fabric:'Fabric'}[job.Loader]||'Fabric')+' '+(job.LoaderVersion||job.Fabric)+' · '+job.Total+' files · up to '+mb+' MB'));
        c.append(node('p','Game Harbor checks for a matching copy or creates a separate Prism profile. Your other profiles stay untouched. Mods run on your PC. Only install packs you trust.'));
        if(job.Loader==='forge'||job.Loader==='neoforge')c.append(node('p','New profiles go straight to the server. You can adjust narration in Minecraft’s Accessibility Settings.'));
+       c.append(node('p','Allow up to '+Math.max(1,Math.ceil(2*job.Bytes/1048576))+' MB for the pack and temporary copies, plus space for Minecraft. If interrupted, choose Install & join again. Game Harbor rechecks saved files and skips extra copies when space is low.'));
        if(job.Previous)c.append(node('p','You have played this release before. Install & join checks your profile first. If mods or launch settings changed, it makes a separate copy. To keep your changes, choose your existing profile below.'));
        if(job.Note)c.append(node('p',job.Note));
        const action=row(c);

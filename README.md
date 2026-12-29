@@ -6,7 +6,7 @@ Host and join game servers with friends. Game Harbor is a standalone tool for ho
 
 Choose a game under the lighthouse or open a saved server. For Minecraft, use **Find a modpack** and search by name. Game Harbor sets the Minecraft version from the pack. Search covers all versions and loaders by default. Some results are available only as files for a separate launcher.
 
-### [Download Game Harbor for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.13/Game-Harbor-Lighthouse-Setup-x64.exe)
+### [Download Game Harbor for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.14/Game-Harbor-Lighthouse-Setup-x64.exe)
 
 Run **Game-Harbor-Lighthouse-Setup-x64.exe** on Windows 10 or 11. Choose your trusted home network and click **Install Game Harbor**. The installer opens the lighthouse dashboard and adds Game Harbor to Start. Setup installs Microsoft WebView2 if needed. This preview is unsigned. If Windows displays a SmartScreen warning, check the download source and compare the SHA-256 checksum with the release before deciding whether to install.
 
@@ -14,19 +14,21 @@ Run **Game-Harbor-Lighthouse-Setup-x64.exe** on Windows 10 or 11. Choose your tr
 - **Valheim, Project Zomboid and Palworld** — install and launch dedicated server tools through Steam.
 - **Terraria** — use a dedicated server or open the game through Steam and select **Host & Play**.
 
+**First start** · Windows and Linux x64 can prepare the Java runtime for supported Minecraft servers. You need internet access on first setup. For interrupted client downloads, choose **Install & join** again to recheck completed files and resume. Allow up to 2 GiB of extra space during installation.
+
 **Play across homes** · In **Friends & chat**, choose **Create online account**. If you see **Home network only**, choose **Play across homes** first. Enter your Minecraft Java name for restricted worlds. Keep your recovery code private. Choose **Create a one-use friend code** and send it privately to your friend. They enter it during signup and you appear in each other’s friends list. Each code expires in 24 hours or when replaced. If you both already have accounts, add each other by username.
 
 Start your server and use **Invite** next to your friend. On Linux, approve their Minecraft name in advance for a restricted world. Keep both apps open. The relay connects your PCs without router changes. A copied home address works only on the host’s network. Valheim uses Crossplay.
 
 The limited public preview uses the Toronto service, separate from any private community. The operator can read messages and relayed game traffic. Signup is limited to 5 accounts per source address and 40 total per rolling day, with 250 accounts overall. The service supports 8 active relay pairs overall and up to 4 per account. Each account can receive 20 GiB of game traffic per UTC month. Of the shared 200 GiB monthly outbound allowance, the last 10 GiB is reserved for non-game traffic. The service may refuse new connections when full. Use a private community code instead if you already have one.
 
-Windows joined Iron’s Magic hosted on Linux, and Linux joined Magic and rituals hosted on Windows, using the Toronto relay. Both PCs shared a home internet connection. An additional process on the Toronto relay VPS read the Windows server’s Minecraft status. Full gameplay from two households remains untested. This unsigned Windows preview includes Pack Helper. Minecraft requires Java.
+Windows joined Iron’s Magic hosted on Linux, and Linux joined Magic and rituals hosted on Windows, using the Toronto relay. Both PCs shared a home internet connection. An additional process on the Toronto relay VPS read the Windows server’s Minecraft status. Full gameplay from two households remains untested. This unsigned Windows preview includes Pack Helper. The host can prepare Java automatically. The guest must sign in to Prism Launcher with a Minecraft account.
 
 [Windows setup and supported packs](windows/README.md) · [Connection help](docs/windows-host.md)
 
-### [Download Game Harbor for Linux (.zip)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.13/Game-Harbor-Lighthouse-Preview-13-linux-x64.zip)
+### [Download Game Harbor for Linux (.zip)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.14/Game-Harbor-Lighthouse-Preview-14-linux-x64.zip)
 
-Extract the ZIP and run `Install Game Harbor.sh`. [Pack Helper for Linux](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.13/Game-Harbor-Pack-Helper-linux-amd64) is optional. Windows includes Pack Helper.
+Extract the ZIP and run `Install Game Harbor.sh`. [Pack Helper for Linux](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.14/Game-Harbor-Pack-Helper-linux-amd64) is optional. Windows includes Pack Helper.
 
 ### [Game Harbor for Android · Companion Preview 3](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.13/Game-Harbor-Android-Preview-3.apk)
 
@@ -43,7 +45,7 @@ Supported packs include published Fabric releases in the catalog and Fabulously 
 
 For first-time Forge setup on Linux x64, close Prism, including its tray icon, before selecting **Install & join**. On systems with zlib-ng, Game Harbor uses a verified compression library for the installer. If Prism was open, quit it and retry **Play in Prism**.
 
-Other Forge and NeoForge releases remain file downloads. The server uses default settings and omits client-only files. The player profile includes verified supported client settings. Both players should use Preview 13. Custom packs, old saves that lack a release reference, local file imports, manually added mods and packs requiring unsupported files still need manual setup. You can use **Play in Prism** to choose an existing matching profile. A Minecraft version alone cannot guarantee that mods match.
+Other Forge and NeoForge releases remain file downloads. The server uses default settings and omits client-only files. The player profile includes verified supported client settings. Both players should use Preview 14. Custom packs, old saves that lack a release reference, local file imports, manually added mods and packs requiring unsupported files still need manual setup. You can use **Play in Prism** to choose an existing matching profile. A Minecraft version alone cannot guarantee that mods match.
 
 Older Fabric versions can generate files that Game Harbor cannot verify for reuse. In that case another installation may create a full second profile. Settings, screenshots and saves remain in the original.
 

@@ -32,6 +32,7 @@ from app import GameHarbor, HOME, PAGES, GUEST_PAGES, UnknownRoute
 import harbor
 import home_network
 import minecraft_versions
+import managed_java
 import remote_games
 from web import Page
 
@@ -96,7 +97,8 @@ class Owner:
 
 def prepare_minecraft(body):
     if body is None:
-        return dict(java=os.access(harbor.JAVA, os.X_OK), version=harbor.VERSION,
+        return dict(java=os.access(harbor.JAVA, os.X_OK), automatic=managed_java.available(),
+                    version=harbor.VERSION,
                     eula=harbor.eula_accepted(),
                     ready=not harbor._requirements(os.environ.get("GAME_HARBOR_BIND", "")))
     if set(body) == {"accept", "profilesOnly"} and body["accept"] is True and body["profilesOnly"] is True:
@@ -106,9 +108,9 @@ def prepare_minecraft(body):
             return prepare_minecraft(None)
     if set(body) != {"accept"} or body["accept"] is not True:
         raise ValueError("Read and accept the Minecraft EULA before setting up the server.")
-    if not os.access(harbor.JAVA, os.X_OK):
-        raise ValueError("Install OpenJDK 21 first, then reopen Game Harbor.")
     with PREPARE:
+        if not os.access(harbor.JAVA, os.X_OK):
+            managed_java.prepare(HOME / "harbor", 21)
         path = minecraft_versions.install(HOME / "harbor", harbor.VERSION)
         with path.open("rb") as source:
             if hashlib.file_digest(source, "sha256").hexdigest() != harbor.JAR_SHA256:

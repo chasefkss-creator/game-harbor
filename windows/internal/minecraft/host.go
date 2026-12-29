@@ -33,6 +33,8 @@ type Launch struct {
 	DataDirectory, Java, Address, Name string
 	Players                            []string
 	Port                               int
+	// Trials isolate their worlds but share the app's verified Java cache.
+	javaHome string
 }
 
 type session struct {
@@ -45,19 +47,21 @@ type session struct {
 }
 
 type Host struct {
-	mu        sync.Mutex
-	current   *session
-	status    Status
-	prepare   func(context.Context, string, Pack) error
-	command   func(string, ...string) *exec.Cmd
-	checkPort func(netip.Addr, int) error
+	mu          sync.Mutex
+	current     *session
+	status      Status
+	prepare     func(context.Context, string, Pack) error
+	resolveJava func(context.Context, string, Release, func(string)) (string, error)
+	command     func(string, ...string) *exec.Cmd
+	checkPort   func(netip.Addr, int) error
 }
 
 func New() *Host {
 	return &Host{
-		status:  Status{Version: Version, State: "stopped", Message: "Ready to play."},
-		prepare: preparePack,
-		command: exec.Command, checkPort: preflight.CheckPort,
+		status:      Status{Version: Version, State: "stopped", Message: "Ready to play."},
+		prepare:     preparePack,
+		resolveJava: serverJava,
+		command:     exec.Command, checkPort: preflight.CheckPort,
 	}
 }
 
@@ -91,8 +95,8 @@ func (h *Host) Start(options Launch) error {
 	if strings.ContainsAny(options.Name, "\r\n\\") {
 		return errors.New("Save a valid PC name first.")
 	}
-	if !filepath.IsAbs(options.DataDirectory) || (options.Java == "" && options.World.Pack.loaderRelease() == nil) {
-		return errors.New("Check your Java installation and settings first.")
+	if !filepath.IsAbs(options.DataDirectory) || options.Java != "" && !filepath.IsAbs(options.Java) {
+		return errors.New("Check your local server folder and Java path.")
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -196,7 +200,7 @@ func (h *Host) stopLocked(run *session) error {
 		return nil
 	}
 	run.stopping = true
-	h.status = Status{Version: h.status.Version, State: "stopping", Message: "Saving and stopping Minecraft…"}
+	h.status = Status{Version: h.status.Version, State: "stopping", Message: "Saving and stopping Minecraft… Keep Game Harbor open. Mods can take a minute to close."}
 	run.cancel()
 	if run.stdin == nil {
 		return nil
@@ -267,17 +271,27 @@ func (h *Host) runServer(ctx context.Context, run *session, opts Launch) error {
 			h.status.Message = text
 		}
 	}
-	if spec != nil {
-		if opts.Java == "" {
-			rel, _ := FindRelease(spec.game)
-			phase(fmt.Sprintf("Setting up Java %d for %s…", rel.Java, spec.title))
-			path, cleanup, e := managedJava(ctx, opts.DataDirectory, rel.Java)
-			if e != nil {
-				return e
-			}
-			defer cleanup()
-			opts.Java = path
+	if opts.Java == "" {
+		rel, ok := FindRelease(opts.World.Pack.Game)
+		if !ok {
+			return errors.New("This Minecraft version isn’t in this build.")
 		}
+		phase(fmt.Sprintf("Checking this PC for Java %d…", rel.Java))
+		home := opts.javaHome
+		if home == "" {
+			home = opts.DataDirectory
+		}
+		java, e := h.resolveJava(ctx, home, rel, phase)
+		if e != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return e
+		}
+		opts.Java = java
+		phase(fmt.Sprintf("Checking the Minecraft %s server files…", rel.Version))
+	}
+	if spec != nil {
 		phase(fmt.Sprintf("Installing %s %s for %s. First setup can take a few minutes…", spec.family, spec.version, spec.title))
 		installCtx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 		defer cancel()

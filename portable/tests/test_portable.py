@@ -165,6 +165,25 @@ class Household(unittest.TestCase):
             self.assertEqual((root/'eula.txt').read_text(),'eula=true\n')
             self.assertEqual(jar.stat().st_nlink, 1)
 
+    def test_setup_fetches_private_java_only_after_explicit_consent(self):
+        jar = self.home/"source.jar"
+        jar.write_bytes(b"simulated server")
+        root = self.home/"minecraft"
+        with patch.object(host, "HOME", self.home), patch.object(host.minecraft_versions, "install", return_value=jar), \
+                patch.object(host.managed_java, "available",return_value=True), \
+                patch.object(host.managed_java,"prepare") as prepare, patch.multiple(
+                host.harbor, JAVA=self.home/"absent", JAR=root/"cache/server.jar", EULA=root/"eula.txt",
+                JAR_SHA256=hashlib.sha256(jar.read_bytes()).hexdigest(),SYSTEMD_RUN=sys.executable):
+            view = host.prepare_minecraft(None)
+            self.assertTrue(view["automatic"])
+            self.assertFalse(view["java"])
+            with self.assertRaises(ValueError):
+                host.prepare_minecraft({"accept":False})
+            host.prepare_minecraft({"accept":True, "profilesOnly":True})
+            prepare.assert_not_called()
+            self.assertTrue(host.prepare_minecraft({"accept":True})["ready"])
+            prepare.assert_called_once_with(self.home/"harbor",21)
+
     def test_common_java_locations_and_shared_version_check(self):
         for version, folder in [('21','java-21-openjdk-amd64'), ('27','java-27-openjdk-27.0.1.x86_64')]:
             binary = self.home / folder / "bin/java"
@@ -175,7 +194,7 @@ class Household(unittest.TestCase):
             profile_session.java('1.21.4')
             find.assert_called_with(21)
             profile_session.java('26.3')
-            find.assert_called_with(27)
+            find.assert_called_with(25)
 
     def test_temporary_disconnect_pauses_guest_and_restores_same_network(self):
         self.detect.side_effect = [[NET], [], [], [NET]]

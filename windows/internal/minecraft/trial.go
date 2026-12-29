@@ -316,8 +316,8 @@ func (h *Host) StartTrial(root string, w World, java string, port int) error {
 			return errors.New("Enter the exact Minecraft Java player names.")
 		}
 	}
-	if !filepath.IsAbs(root) || (java == "" && w.Pack.loaderRelease() == nil) || port < 1024 || port > 65535 {
-		return errors.New("Check your Java installation and settings first.")
+	if !filepath.IsAbs(root) || java != "" && !filepath.IsAbs(java) || port < 1024 || port > 65535 {
+		return errors.New("Check your local trial folder, Java path and port.")
 	}
 	trials := TrialRoot(root)
 	dir := w.directory(trials)
@@ -339,7 +339,7 @@ func (h *Host) StartTrial(root string, w World, java string, port int) error {
 	h.current = run
 	h.status = Status{Version: w.Pack.Game, State: "preparing", Message: "Checking the trial copy and server download…"}
 	go h.watchTrial(run, dir, record)
-	go h.run(ctx, run, Launch{World: w, DataDirectory: trials, Java: java, Address: trialAddress, Port: port, Name: w.Name, Players: w.Players})
+	go h.run(ctx, run, Launch{World: w, DataDirectory: trials, javaHome: root, Java: java, Address: trialAddress, Port: port, Name: w.Name, Players: w.Players})
 	return nil
 }
 

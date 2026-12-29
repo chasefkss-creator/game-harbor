@@ -2,15 +2,17 @@
 
 Host a game on your Linux PC. Use the dashboard in a browser on a trusted home network. For friends elsewhere, use Friends & chat in Game Harbor and a compatible copy of the game.
 
-## Lighthouse Preview 13 · Linux x64
+## Lighthouse Preview 14 · Linux x64
 
 Choose **Minecraft → Find a modpack** and search by name across Minecraft versions and loaders. Select a supported pack and choose **Download and add to Game settings**. The pack chooses its Minecraft version. For unsupported releases, **Download file only** saves the verified archive to Downloads/Game Harbor. For previously saved Game Harbor archives, use **Review download** to check a supported release and add it to Game settings.
+
+**First start** · Windows and Linux x64 can prepare the Java runtime for supported Minecraft servers. You need internet access on first setup. For interrupted client downloads, choose **Install & join** again to recheck completed files and resume. Allow up to 2 GiB of extra space during installation.
 
 **Play across homes** · In **Friends & chat**, choose **Create online account**. If you see **Home network only**, choose **Play across homes** first. Enter your Minecraft Java name for restricted worlds. Keep your recovery code private. Choose **Create a one-use friend code** and send it privately to your friend. They enter it during signup and you appear in each other’s friends list. Each code expires in 24 hours or when replaced. If you both already have accounts, add each other by username.
 
 Start your server and use **Invite** next to your friend. On Linux, approve their Minecraft name in advance for a restricted world. Keep both apps open. The relay connects your PCs without router changes. A copied home address works only on the host’s network. Valheim uses Crossplay.
 
-The limited public preview uses the Toronto service, separate from any private community. The operator can read messages and relayed game traffic. Signup is limited to 5 accounts per source address and 40 total per rolling day, with 250 accounts overall. Up to 8 simultaneous relay pairs share 200 GiB of outbound service traffic per UTC month. The service may refuse new connections when full. Use a private community code instead if you already have one.
+The limited public preview uses the Toronto service, separate from any private community. The operator can read messages and relayed game traffic. Signup is limited to 5 accounts per source address and 40 total per rolling day, with 250 accounts overall. The service allows eight active relay pairs with up to four per account. Each account can receive up to 20 GiB of relay game data monthly, subject to a shared 200 GiB UTC monthly outbound allowance. The last 10 GiB is reserved for non-game traffic. The service may refuse new connections when full. Use a private community code instead if you already have one.
 
 For a supported Minecraft pack, open **Friends & chat → Invitations** on your gaming PC. Choose **Accept & check pack** to check the exact Modrinth release. Review the publisher’s pack, version, size and any skipped extras. Choose **Install & join** only if you trust it. The mods run with your permissions. Sign in to [Prism Launcher](https://prismlauncher.org/download/) first and leave Game Harbor open. A matching Game Harbor profile can be reused. Otherwise, the app creates a separate profile and checks each file. Your existing profiles remain intact.
 
@@ -21,7 +23,7 @@ Supported packs include published Fabric releases in the catalog and Fabulously 
 
 For first-time Forge setup on Linux x64, close Prism, including its tray icon, before selecting **Install & join**. On systems with zlib-ng, Game Harbor uses a verified compression library for the installer. If Prism was open, quit it and retry **Play in Prism**.
 
-Other Forge and NeoForge releases remain file downloads. The server uses default settings and omits client-only files. The player profile includes verified supported client settings. Both players should use Preview 13. Custom packs, old saves that lack a release reference, local file imports, manually added mods and packs requiring unsupported files still need manual setup. You can use **Play in Prism** to choose an existing matching profile. A Minecraft version alone cannot guarantee that mods match.
+Other Forge and NeoForge releases remain file downloads. The server uses default settings and omits client-only files. The player profile includes verified supported client settings. Both players should use Preview 14. Custom packs, old saves that lack a release reference, local file imports, manually added mods and packs requiring unsupported files still need manual setup. You can use **Play in Prism** to choose an existing matching profile. A Minecraft version alone cannot guarantee that mods match.
 
 This preview includes Terraria dedicated hosting, Minecraft server controls, and alternate game ports when the usual ones are busy. An explicitly configured external forward still needs its original port. Home invitations, Game Night, Open Door and shared photos remain separate from the online community. No router changes are made. Keep compatible game versions and mods on both devices.
 
@@ -81,7 +83,7 @@ Trials use the same Minecraft server slot as normal sessions. Keep the slot free
 
 ## Pick a game
 
-- **Minecraft Java** — Use OpenJDK 21 or Temurin 21 for setup. Install Java 27 as well for 26.x. In **Set up Minecraft**, read the official EULA and continue only if you accept. Harbor checks the server download before saving it. **Java versions** lists supported stable releases. **Play now** needs a relay and approved player names. Scheduled games require a paired friend to confirm ten minutes ahead. A scheduled plain world may replace an empty plain world after a fresh player check and backup. Modded sessions and Play now need a free server.
+- **Minecraft Java** — On Linux x64, Game Harbor can prepare its own verified copy of Java 17, 21 or 25 if a compatible runtime is missing. Keep the PC online for the first setup. In **Set up Minecraft**, read the official EULA and continue only if you accept. Harbor checks the server download before saving it. **Java versions** lists supported stable releases. **Play now** needs a relay and approved player names. Scheduled games require a paired friend to confirm ten minutes ahead. A scheduled plain world may replace an empty plain world after a fresh player check and backup. Modded sessions and Play now need a free server.
 - **Minecraft Bedrock** — Open **Bedrock** for setup help and a copyable invitation to an existing Bedrock Dedicated Server. Start that server separately. Java mods, the Java player list and Pack Helper apply only to Java Edition.
 - **Valheim** — Install the Linux Valheim Dedicated Server tool using Steam. For friends away, select **Crossplay** to get a join code. Send the password separately.
 - **Project Zomboid and Palworld** — Install SteamCMD from your distribution or put a complete executable SteamCMD installation at `~/Steam/steamcmd.sh`. Choose the game and use its install button to fetch that game’s server. Use a password for online play.

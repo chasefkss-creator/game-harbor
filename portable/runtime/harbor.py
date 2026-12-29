@@ -19,7 +19,7 @@ import time
 
 if __package__:
     from .access import OWNER
-    from . import story_sessions
+    from . import story_sessions, managed_java
     from . import friend_games, game_night, open_door, copies, fabric, harbor_vault, runtimes, profile_session, server_options
 else:
     if __name__ == "__main__" and sys.flags.isolated:
@@ -30,6 +30,7 @@ else:
     import game_night
     import open_door
     import story_sessions
+    import managed_java
     import fabric
     import harbor_vault
     import runtimes
@@ -181,8 +182,9 @@ def _startup_error(err):
         return "The mod loader could not be installed. Check the host connection and installer.log."
     if "compression library" in reason:
         return "Could not verify the Forge compression library. Check the host connection."
-    if "Java 17" in reason or "OpenJDK 17" in reason:
-        return "Java 17 is unavailable. Install OpenJDK 17 on the host and retry."
+    major = re.search(r"(?:Java|OpenJDK|Temurin) (17|21|25)\b", reason)
+    if major:
+        return f"Could not prepare Java {major[1]}. Check the host connection and free space or install Temurin {major[1]}."
     if "port" in reason.lower() and "unavailable" in reason:
         return "The Minecraft port is unavailable. Stop the other server and retry."
     if "connection" in reason or "download" in reason:
@@ -198,8 +200,11 @@ def _requirements(bind, pack="vanilla"):
     if pack == "fabric26":
         if not fabric.available():
             return "The cached Minecraft 26.3 Fabric server is incomplete."
-    elif pack not in ("catalog","release") and (not os.access(JAVA, os.X_OK) or not JAR.is_file() or JAR.is_symlink()):
-        return f"Ask the host to open Set up Minecraft and install Java 21 and the server files."
+    elif pack not in ("catalog","release"):
+        if not os.access(JAVA, os.X_OK) and not managed_java.available():
+            return "Install OpenJDK 21 on the host PC."
+        if not JAR.is_file() or JAR.is_symlink():
+            return "Ask the host to open Set up Minecraft and download the default server."
     if not eula_accepted():
         return "Read and accept the Minecraft EULA in Set up Minecraft."
     return ""
@@ -793,7 +798,7 @@ class Harbor:
             if row["status"] == "pending":
                 db.execute("UPDATE requests SET status='cancelled',message='Request cancelled.' WHERE id=?", (id,))
             elif row["status"] in ("starting", "running"):
-                db.execute("UPDATE requests SET status='stopping',message='Saving the world.' WHERE id=?", (id,))
+                db.execute("UPDATE requests SET status='stopping',message='Saving and stopping the world. Mods can take a minute to close.' WHERE id=?", (id,))
             elif row["status"] != "stopping":
                 raise ValueError("This request is already closed.")
             return _public(self._get(db, id))
@@ -804,7 +809,7 @@ class Harbor:
             db.execute("""UPDATE requests SET status='stopping',message='the host PC is ending the session.'
                           WHERE status IN ('starting','running')""")
 
-    def _prepare(self, row):
+    def _prepare(self, row, runtime=None):
         directory = self.root / row["id"]
         directory.mkdir(mode=0o700)
         selected = row["modpack"] == "vanilla" and row["mod_revision"]
@@ -827,7 +832,7 @@ class Harbor:
             # Only decide() reaches starting: the host's approval, or a direct start of a pack Host prepared.
             if row["status"] != "starting":
                 raise ValueError("The Modrinth pack must be approved before staging.")
-            runtimes.stage(self.root, row["mod_revision"], directory)
+            runtimes.stage(self.root, row["mod_revision"], directory, runtime=runtime)
         else:
             jar = directory / "server.jar"
             shutil.copyfile(JAR, jar)
@@ -897,7 +902,41 @@ class Harbor:
                 time.sleep(POLL)
 
     def _serve(self, row, quitting, story=None):
-        directory = self._prepare(row)
+        # Only this approved worker can stage a missing runtime. Inspecting a
+        # pack, sending a request and polling a server never reach this point.
+        if row["status"] != "starting":
+            raise ValueError("Approve the world before preparing Java.")
+        selected = row["modpack"] == "vanilla" and row["mod_revision"]
+        reason = _requirements(row["_bind"], "release" if selected else row["modpack"])
+        if reason:
+            raise ValueError(reason)
+        version = _public(row)["version"]
+        if row["modpack"] == "vanilla" and not selected:
+            local = JAVA if os.access(JAVA, os.X_OK) else None
+        else:
+            local = profile_session.installed(version)
+
+        def cancelled():
+            if quitting() or (row["hours"] and row["expires"] <= time.time()):
+                return True
+            with self._db() as db:
+                return self._get(db, row["id"])["status"] != "starting"
+
+        if not local:
+            open_door.verify(self, row)
+        try:
+            with managed_java.runtime(self.root, profile_session.major_for(version), local,
+                                      cancelled=cancelled) as runtime:
+                if not local:
+                    if cancelled():
+                        return "stopped", "Launch cancelled.", False
+                    open_door.verify(self, row)
+                return self._serve_java(row, quitting, story, runtime)
+        except managed_java.Cancelled:
+            return "stopped", "Launch cancelled.", False
+
+    def _serve_java(self, row, quitting, story, runtime):
+        directory = self._prepare(row, runtime=runtime)
         started = time.monotonic()
         remaining = min(row["hours"] * 3600, row["expires"] - time.time()) if row["hours"] else float("inf")
         settings = _settings(row)
@@ -911,16 +950,16 @@ class Harbor:
         log = directory / "console.log"
         env = {"HOME": str(directory), "PATH": "/usr/bin", "LANG": "C.UTF-8"}
         modded = row["modpack"] == "fabric26"
-        args = [fabric.JAVA if modded else JAVA, "-Xms512M", limits, "-XX:ActiveProcessorCount=3",
+        args = [runtime, "-Xms512M", limits, "-XX:ActiveProcessorCount=3",
                 "-Djava.net.preferIPv4Stack=true", "-Duser.home=" + str(directory)]
         if row["modpack"]=="vanilla" and row["mod_revision"]:
-            args = profile_session.command(directory,row["mod_revision"],limits)
+            args = profile_session.command(directory,row["mod_revision"],limits,runtime)
         elif row["modpack"] == "catalog":
             profile = json.loads(row["_profile"])
             if profile["loader"].startswith("Fabric "):
-                args = profile_session.command(directory, profile["version"], limits)
+                args = profile_session.command(directory, profile["version"], limits, runtime)
             else:
-                args = runtimes.forge_server.command(directory, (profile["version"], profile["loader"]), limits)
+                args = runtimes.forge_server.command(directory, (profile["version"], profile["loader"]), limits, runtime)
         elif modded:
             args += ["-Dfabric.gameJarPath=" + fabric.BUNDLE, "-jar", fabric.LAUNCHER]
         else:
@@ -1023,7 +1062,7 @@ class Harbor:
                 if not saving:
                     try:
                         with self._db() as db:
-                            db.execute("UPDATE requests SET status='stopping',message='Saving the world.' WHERE id=?",
+                            db.execute("UPDATE requests SET status='stopping',message='Saving and stopping the world. Mods can take a minute to close.' WHERE id=?",
                                        (row["id"],))
                     except sqlite3.OperationalError:
                         pass  # Saving matters more than the label.

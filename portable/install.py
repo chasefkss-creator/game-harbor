@@ -54,18 +54,22 @@ def inspect():
     from platform_tools import java21, java_runtime, steamcmd
     support = os.access("/usr/bin/systemd-run", os.X_OK) and bool(os.getenv("XDG_RUNTIME_DIR"))
     java = bool(java21())
-    java27 = bool(java_runtime(27))
+    automatic = os.uname().machine == "x86_64"
+    recent_java = bool(java_runtime(25) or java_runtime(27))
     return dict(name=current.get("name", "Game PC"), networks=options, installed=bool(current),
                 location=str(BASE), checks=[
                     dict(label="Hosting on Linux", ok=support,
                          detail="Systemd tools found." if support else "Hosting games requires a desktop session with systemd."),
-                    dict(label="Minecraft Java", ok=java, detail="Java 21 found." if java else
-                         "Install OpenJDK 21 or Eclipse Temurin 21 to host Minecraft. This can wait."),
+                    dict(label="Minecraft Java", ok=java or automatic, detail="Java 21 found." if java else
+                         "Game Harbor prepares Java when you set up Minecraft." if automatic else
+                         "Install OpenJDK 21 or Eclipse Temurin 21 to host Minecraft."),
                     dict(label="Other Minecraft releases", ok=os.access("/usr/bin/bwrap", os.X_OK),
                          detail="Bubblewrap found." if os.access("/usr/bin/bwrap", os.X_OK) else
                          "Install bubblewrap to run a version you select separately."),
-                    dict(label="Minecraft 26.x", ok=java27,
-                         detail="Java 27 found." if java27 else "Use OpenJDK 27 or Temurin 27 for 26.x."),
+                    dict(label="Minecraft 26.x", ok=recent_java or automatic,
+                         detail="Compatible Java found." if recent_java else
+                         "Game Harbor prepares Java 25 if you host a 26.x world." if automatic else
+                         "Use OpenJDK 25 or Temurin 25 for 26.x."),
                     dict(label="Project Zomboid and Palworld", ok=bool(steamcmd()),
                          detail="SteamCMD found." if steamcmd() else "Install SteamCMD before setting up these games.")])
 

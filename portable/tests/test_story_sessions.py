@@ -30,6 +30,8 @@ NORMAL = (READY + info("Alex joined the game") + info("Sam_2 joined the game")
 class StorySessions(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        # Simulated server runs must never download Java, even on a bare PC.
+        self.enterContext(patch.object(harbor, "JAVA", Path(harbor.sys.executable)))
         self.h = harbor.Harbor(self.root)
         self.h.bind = "10.1.2.3"
         self.enterContext(patch.object(self.h, "_launch"))

@@ -340,7 +340,7 @@ def _copy(source, dest, name, expected, size):
             os.unlink(temporary, dir_fd=dest)
 
 
-def stage(root, revision, directory):
+def stage(root, revision, directory, runtime=None):
     """Populate a fresh session directory with only verified bytes. Never launch."""
     source, meta = _load(root, revision)
     if meta.get("clientOnly"):
@@ -360,7 +360,7 @@ def stage(root, revision, directory):
                 raise ValueError("The server launcher changed.")
             _copy(src, dest, "server.jar", meta["launcher"], size)
             if forge:
-                forge_server.install(directory, key)
+                forge_server.install(directory, key, runtime=runtime)
             os.mkdir("mods", mode=0o700, dir_fd=dest)
             with prism._directory(source/"mods") as mods, prism._directory(directory/"mods") as out:
                 for digest, size in meta["files"].items():

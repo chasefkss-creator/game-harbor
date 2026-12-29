@@ -134,7 +134,7 @@ func TestTrialRequiresConsentPlayersAndCopy(t *testing.T) {
 		t.Fatal(trials, err)
 	}
 	w.Players = []string{"Alex"}
-	if err := a.host.StartTrial(a.home, w, "java.exe", 25565); err == nil {
+	if err := a.host.StartTrial(a.home, w, "", 25565); err == nil {
 		t.Fatal("started a trial on the original world")
 	}
 	if _, err := a.trials("stop", ""); err == nil {

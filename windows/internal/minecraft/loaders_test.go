@@ -69,16 +69,14 @@ func TestWindowsLoaderSetup(t *testing.T) {
 			}
 			dir := world.directory(home)
 			rel, _ := FindRelease(p.Game)
-			java, clean, e := managedJava(ctx, home, rel.Java)
+			java, e := prepareJava(ctx, home, rel.Java, func(string) {})
 			if e != nil {
 				t.Fatal(e)
 			}
-			defer clean()
-			same, done, e := managedJava(ctx, home, rel.Java)
+			same, e := prepareJava(ctx, home, rel.Java, func(string) {})
 			if e != nil || same != java {
 				t.Fatal("JRE reuse", e)
 			}
-			defer done()
 			if e = r.install(ctx, dir, java); e != nil {
 				t.Fatal(e)
 			}

@@ -5,7 +5,7 @@ a{color:#d4c7ff}h1{font-size:2rem;letter-spacing:-.7px}p{color:#c5cbe3}section{b
 button{display:block;font:inherit;font-weight:650;border:0;border-radius:12px;margin-top:1rem;padding:.7rem 1.1rem;background:#cab3ff;color:#19112b;cursor:pointer}
 button:disabled{opacity:.55;cursor:auto}[hidden]{display:none}input{width:18px;height:18px;vertical-align:middle}#message{color:#8debd9}</style>
 <a id="back" href="/harbor">← Game Harbor</a><h1>Set up Minecraft Java</h1>
-<p>Accept the Minecraft EULA on __PC_NAME__ before hosting. Game Harbor checks the Java version for your pack when you start it.</p>
+<p>Accept the Minecraft EULA on __PC_NAME__ before hosting. Game Harbor uses the matching Java version already installed on this PC. On Linux x64, setup or an approved server start downloads a verified private copy of Eclipse Temurin if needed (up to 62 MB per version). Your system settings stay the same.</p>
 <section><p id="message" role="status">Checking this PC…</p>
 <p id="javaHelp" hidden>Can’t find Java 21 in your software manager? Follow the
 <a href="https://adoptium.net/installation/linux/" target="_blank" rel="noopener noreferrer">Eclipse Temurin Linux guide</a>
@@ -28,16 +28,17 @@ let working=false;
 async function check(install,profilesOnly=false){
  if(working || (install && !terms.checked))return;
  working=true;profiles.disabled=true;button.disabled=true;terms.disabled=true;
- if(install)message.textContent=profilesOnly?'Saving your acceptance…':'Downloading and checking the server…';
+ if(install)message.textContent=profilesOnly?'Saving your acceptance…':'Checking Java and downloading the server files…';
  try{
  const req=await fetch('/api/prepare-minecraft',install?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(profilesOnly?{accept:true,profilesOnly:true}:{accept:true})}:{});
  const data=await req.json();if(!req.ok)throw Error(data.error);
- message.textContent=data.ready?'Minecraft Java '+data.version+' is ready.':!data.java?'The default server needs OpenJDK 21. Modpacks may use a different version of Java.':'Java 21 is installed. You can download Minecraft Java '+data.version+'.';
- if(data.eula&&!data.ready)message.textContent='EULA accepted. Return to Game Harbor to select a pack or another release. '+(data.java?'The default server download is optional.':'The default server needs Java 21.');
+ const canPrepare=data.java||data.automatic;
+ message.textContent=data.ready?'Minecraft Java '+data.version+' is ready.':!canPrepare?'The default server needs OpenJDK 21.':'You can prepare Minecraft Java '+data.version+' and its matching Java runtime.';
+ if(data.eula&&!data.ready)message.textContent='EULA accepted. Return to Game Harbor to select a pack or another release. '+(canPrepare?'The default server download is optional.':'The default server needs Java 21.');
  if(pack)message.textContent=data.eula?'EULA accepted. Return to your selected pack to start the server.':'Read the terms and save your acceptance for this PC. Your pack will use its own Minecraft version.';
- document.getElementById('javaHelp').hidden=pack||data.ready||data.java;
- button.hidden=pack||!data.java;profiles.hidden=data.eula;
- prepare.hidden=data.ready||((pack||!data.java)&&data.eula);
+ document.getElementById('javaHelp').hidden=pack||data.ready||canPrepare;
+ button.hidden=pack||!canPrepare;profiles.hidden=data.eula;
+ prepare.hidden=data.ready||((pack||!canPrepare)&&data.eula);
  }catch(e){message.textContent=e.message||'Check the connection and try again.'}
  finally{working=false;terms.disabled=false;profiles.disabled=button.disabled=!terms.checked}
 }

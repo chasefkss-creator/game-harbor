@@ -81,7 +81,7 @@ func TestMinecraftFixture(t *testing.T) {
 }
 
 func launchOptions(dir string) Launch {
-	return Launch{World: World{ID: oldID, Name: "Test", Pack: Vanilla(Version)}, DataDirectory: dir, Java: "fixture.exe", Address: "192.168.50.12", Name: "Harbor", Port: 25565, Players: []string{"Alex"}}
+	return Launch{World: World{ID: oldID, Name: "Test", Pack: Vanilla(Version)}, DataDirectory: dir, Java: filepath.Join(dir, "fixture.exe"), Address: "192.168.50.12", Name: "Harbor", Port: 25565, Players: []string{"Alex"}}
 }
 
 func eventually(t *testing.T, condition func() bool) {
@@ -230,5 +230,81 @@ func TestCancelDuringPreparation(t *testing.T) {
 	}
 	if h.Status().State != "stopped" {
 		t.Fatal(h.Status())
+	}
+}
+
+func TestCatalogJavaCoverage(t *testing.T) {
+	for _, r := range Releases {
+		a, ok := javaArchives[r.Java]
+		if !ok || !strings.HasPrefix(a.url, fmt.Sprintf("https://github.com/adoptium/temurin%d-binaries/releases/download/", r.Java)) || len(a.sha) != 64 || a.size <= 0 {
+			t.Fatal("no pinned Java for", r.Version, r.Java)
+		}
+	}
+	opts := launchOptions(t.TempDir())
+	opts.Java = "java.exe"
+	if New().Start(opts) == nil {
+		t.Fatal("relative executable path accepted")
+	}
+}
+
+// Both paths must reach the worker before attempting any Java/network I/O.
+// Stop before the pack stage so the test does not download or run game code.
+func TestAutomaticJavaHostAndTrial(t *testing.T) {
+	for _, p := range []Pack{Vanilla("1.20.1"), Vanilla("1.21.4"), Vanilla("26.4.1"), Presets()[0], Presets()[1]} {
+		t.Run(p.Game+"-"+p.Name, func(t *testing.T) {
+			root := t.TempDir()
+			w, e := Create(root, "Fixture", p)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if e = os.Mkdir(filepath.Join(w.directory(root), "world"), 0700); e != nil {
+				t.Fatal(e)
+			}
+			if e = writeText(filepath.Join(w.directory(root), "world"), "level.dat", "fixture"); e != nil {
+				t.Fatal(e)
+			}
+			worlds, e := Library(root)
+			if e != nil || len(worlds) != 1 {
+				t.Fatal("saved world not found", e)
+			}
+			trial, e := CreateTrial(root, worlds[0], p)
+			if e != nil {
+				t.Fatal(e)
+			}
+			trial.Players = []string{"Alex"}
+			for _, testTrial := range []bool{false, true} {
+				h := New()
+				want, _ := FindRelease(p.Game)
+				h.resolveJava = func(ctx context.Context, home string, r Release, phase func(string)) (string, error) {
+					if home != root || r != want {
+						t.Errorf("unexpected runtime selection %s %v", home, r)
+					}
+					phase("Testing automatic setup")
+					<-ctx.Done()
+					return "", ctx.Err()
+				}
+				if testTrial {
+					e = h.StartTrial(root, trial, "", 25565)
+				} else {
+					opts := launchOptions(root)
+					opts.Java = ""
+					opts.World = worlds[0]
+					e = h.Start(opts)
+				}
+				if e != nil {
+					t.Fatal(e)
+				}
+				eventually(t, func() bool { return h.Status().Message == "Testing automatic setup" })
+				if e = h.Stop(); e != nil {
+					t.Fatal(e)
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				e = h.Wait(ctx)
+				cancel()
+				if e != nil || h.Status().State != "stopped" {
+					t.Fatal("Java cancellation failed", e, h.Status())
+				}
+			}
+		})
 	}
 }

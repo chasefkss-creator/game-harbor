@@ -6,11 +6,15 @@ from pathlib import Path
 import shutil
 import stat
 from platform_tools import java_runtime
+if __package__:
+    from . import managed_java
+else:
+    import managed_java
 
 ROOT = Path.home() / ".local/share/game-harbor/data/minecraft"
 VERSION = "26.3"
 LOADER = "0.20.1"
-JAVA = java_runtime(27) or Path("/nonexistent/java27")
+JAVA = java_runtime(25) or java_runtime(27) or Path("/nonexistent/java25")
 BUNDLE = f".fabric/server/{VERSION}-server.jar"
 LAUNCHER = f".fabric/server/fabric-loader-server-{LOADER}-minecraft-{VERSION}.jar"
 # The cached launcher manifest resolves exactly these seven libraries relative
@@ -66,7 +70,7 @@ def fingerprint(items):
 
 
 def available():
-    return os.access(JAVA, os.X_OK) and all((ROOT / path).is_file() for path in CORE)
+    return (os.access(JAVA, os.X_OK) or managed_java.available()) and all((ROOT / path).is_file() for path in CORE)
 
 
 def stage(directory, revision):

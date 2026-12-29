@@ -3,15 +3,15 @@ import hashlib
 import io
 from typing import NamedTuple
 import os
-import secrets
 import subprocess
 import tarfile
 import zipfile
 
 if __package__:
-    from . import catalog, prism, profile_session
+    from . import catalog, prism, profile_session, managed_java
 else:
     import catalog
+    import managed_java
     import prism
     import profile_session
 
@@ -25,8 +25,6 @@ PINS = {
         "3e481801591ba03a23b5c84aaa51d913ae0f3b81f4b33e1d891caccfcbab0966"),
 }
 MAX = 16 * 1024**2
-JRE = "zulu17.70.201-ca-jre17.0.21.1-linux_x64"
-JRE_SHA = "1e4637d81dabcca728cf8a2dd94bd081eb232fe941b4773ddddea2893fbd163a"
 
 
 class Release(NamedTuple):
@@ -92,43 +90,8 @@ def installer(key):
 
 
 def _pinned_download(directory, host, path, limit, digest, timeout):
-    """Reuse verified bytes across worlds, outside the directory shared with Java."""
-    name = digest + ".bin"
-    with prism._directory(directory.parent / "runtime-cache", create=True) as folder:
-        try:
-            data = prism._read(folder, name, limit)[0]
-            if hashlib.sha256(data).hexdigest() == digest:
-                return data
-        except (OSError, ValueError):
-            pass
-        data = catalog._read(host, path, limit, timeout=timeout)
-        if hashlib.sha256(data).hexdigest() != digest:
-            raise ValueError("The runtime download did not match the expected file.")
-        temp = secrets.token_hex(16) + ".part"
-        fd = os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=folder)
-        try:
-            with os.fdopen(fd, "wb") as stream:
-                stream.write(data)
-            os.replace(temp, name, src_dir_fd=folder, dst_dir_fd=folder)
-        except BaseException:
-            os.unlink(temp, dir_fd=folder)
-            raise
-        return data
-
-
-def _java17(directory):
-    # The vendor SHA256 pins this exact archive, independently of the pack.
-    if os.uname().machine != "x86_64":
-        raise ValueError("Install OpenJDK 17 on the host for this Forge release.")
-    try:
-        raw = _pinned_download(directory, "cdn.azul.com", f"/zulu/bin/{JRE}.tar.gz",
-                               80*1024**2, JRE_SHA, 120)
-        target = directory / ".jdk"
-        target.mkdir(mode=0o700)
-        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as archive:
-            archive.extractall(target, filter="data")
-    except (ValueError, tarfile.TarError, OSError):
-        raise ValueError("Could not verify Java 17. Install OpenJDK 17 on the host and retry.") from None
+    return managed_java.cached(directory.parent, digest, limit,
+                               lambda: catalog._read(host, path, limit, timeout=timeout))
 
 
 def _compression(directory):
@@ -148,18 +111,11 @@ def _compression(directory):
         (target / "libz.so.1").write_bytes(data)
 
 
-def java_args(directory, key, *, setup=False):
-    args = profile_session.sandbox(directory)
+def java_args(directory, key, *, setup=False, runtime=None):
+    args, java = profile_session.sandbox_java(directory, key[0], runtime)
     if setup and key[0] == "1.20.1" and os.uname().machine == "x86_64":
         _compression(directory)
         args[-1:-1] = ["--setenv", "LD_LIBRARY_PATH", "/game/.compression"]
-    if key[0] == "1.20.1" and profile_session.java_runtime(17) is None:
-        if setup:
-            _java17(directory)
-        args[-1:-1] = ["--ro-bind", str(directory / ".jdk"), "/game/.jdk"]
-        java = "/game/.jdk/" + JRE + "/bin/java"
-    else:
-        java = profile_session.java(key[0])
     return args + [java, "-Djava.awt.headless=true", "-Duser.home=/game", "-Djava.net.preferIPv4Stack=true",
                    "-XX:ActiveProcessorCount=3"]
 
@@ -168,7 +124,7 @@ def argfile(key):
     return "libraries/" + PINS[key][2] + "/unix_args.txt"
 
 
-def install(directory, key):
+def install(directory, key, runtime=None):
     """Run only the pinned installer, before mods or world files are exposed."""
     with prism._directory(directory) as folder:
         raw = prism._read(folder, "server.jar", MAX)[0]
@@ -176,7 +132,7 @@ def install(directory, key):
         raise ValueError("The staged server installer changed.")
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         expected = archive.read("data/unix_args.txt")
-    args = java_args(directory, key, setup=True) + ["-Duser.timezone=UTC", "-Xmx1536M", "-jar", "server.jar", "--installServer"]
+    args = java_args(directory, key, setup=True, runtime=runtime) + ["-Duser.timezone=UTC", "-Xmx1536M", "-jar", "server.jar", "--installServer"]
     try:
         with (directory / "installer.log").open("xb") as log:
             subprocess.run(args, cwd=directory, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
@@ -189,7 +145,7 @@ def install(directory, key):
         raise ValueError("Could not install " + key[1] + ". Check the connection and installer.log, then retry.") from None
 
 
-def command(directory, key, limits):
+def command(directory, key, limits, runtime=None):
     if key not in PINS:
         raise ValueError("Unsupported Forge server loader.")
-    return java_args(directory, key) + ["-Xms512M", limits, "@" + argfile(key)]
+    return java_args(directory, key, runtime=runtime) + ["-Xms512M", limits, "@" + argfile(key)]

@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"gameharbor/windows/internal/preflight"
 	"io"
 	"io/fs"
 	"net/http"
@@ -24,25 +25,61 @@ var javaArchives = map[int]struct {
 }{
 	17: {"https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jre_x64_windows_hotspot_17.0.21.1_2.zip", "739d8f2fd286dc2736d55cc8c9260980baefd275ad48cda242335bb0f08e0795", 43874958},
 	21: {"https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_x64_windows_hotspot_21.0.13.1_2.zip", "e15ee1e54a5a3b38027a09cedfa87bc3348d7dd3ce50866dd3d9671d7fffc6c1", 49108427},
+	25: {"https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jre_x64_windows_hotspot_25.0.5.1_2.zip", "3260a1b9899f30ac80d737daafc053042c525249f52d066101fbf81d78d73f25", 58599439},
 }
 
-func managedJava(ctx context.Context, home string, major int) (string, func(), error) {
+// Resolve only the runtime for the built-in Minecraft release. The UI,
+// downloaded packs and saved worlds cannot select an executable or URL.
+// Run this on the host worker so a slow probe or download can be cancelled.
+func serverJava(ctx context.Context, home string, release Release, phase func(string)) (string, error) {
+	probe, cancel := context.WithTimeout(ctx, 5*time.Second)
+	path, major := preflight.JavaVersion(probe, release.Java)
+	cancel()
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if major == release.Java && filepath.IsAbs(path) {
+		return path, nil
+	}
+	phase(fmt.Sprintf("Setting up Java %d for Minecraft %s. Keep this PC online for first setup…", release.Java, release.Version))
+	return prepareJava(ctx, home, release.Java, phase)
+}
+
+// prepareJava returns the persistent per-user JVM shared by all worlds and
+// trials. No caller owns a cleanup function. Only incomplete staging folders
+// are temporary, and this function removes them before returning an error.
+func prepareJava(ctx context.Context, home string, major int, phase func(string)) (string, error) {
 	a, ok := javaArchives[major]
-	bad := fmt.Errorf("Could not prepare Java %d. Check your connection and disk space or install Temurin Java %d.", major, major)
-	if !ok {
-		return "", nil, bad
+	bad := fmt.Errorf("Could not set up Java %d. Check your internet connection and free space, then start again.", major)
+	if !ok || !filepath.IsAbs(home) {
+		return "", bad
 	}
 	name := fmt.Sprintf("temurin-%d-%s.zip", major, a.sha[:12])
 	valid := func(b []byte) bool { return int64(len(b)) == a.size && fmt.Sprintf("%x", sha256.Sum256(b)) == a.sha }
 	var raw []byte
 	path := filepath.Join(home, name)
+	// Recover both truncated and oversized archives without reading an
+	// unbounded file. Never follow or replace a link or unrelated directory.
 	if st, err := os.Lstat(path); err == nil {
-		if !st.Mode().IsRegular() || st.Size() > a.size {
-			return "", nil, bad
+		if !st.Mode().IsRegular() {
+			return "", bad
 		}
-		raw, _ = os.ReadFile(path)
+		if st.Size() == a.size {
+			f, e := os.Open(path)
+			if e != nil {
+				return "", bad
+			}
+			raw, e = io.ReadAll(io.LimitReader(f, a.size+1))
+			f.Close()
+			if e != nil {
+				return "", bad
+			}
+		}
+	} else if !os.IsNotExist(err) {
+		return "", bad
 	}
 	if !valid(raw) {
+		phase(fmt.Sprintf("Downloading Java %d for Game Harbor (%d MB). Keep this PC online…", major, (a.size+999999)/1000000))
 		client := http.Client{Timeout: 10 * time.Minute, CheckRedirect: func(r *http.Request, via []*http.Request) error {
 			if len(via) > 4 || r.URL.Scheme != "https" || r.URL.User != nil || (r.URL.Host != "release-assets.githubusercontent.com" && r.URL.Host != "github.com" && r.URL.Host != "objects.githubusercontent.com") {
 				return errors.New("Unexpected Java download location.")
@@ -51,27 +88,34 @@ func managedJava(ctx context.Context, home string, major int) (string, func(), e
 		}}
 		req, e := http.NewRequestWithContext(ctx, "GET", a.url, nil)
 		if e != nil {
-			return "", nil, bad
+			return "", bad
 		}
 		resp, e := client.Do(req)
 		if e != nil {
-			return "", nil, bad
+			return "", bad
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
-			return "", nil, bad
+			return "", bad
 		}
 		raw, e = io.ReadAll(io.LimitReader(resp.Body, a.size+1))
-		if e != nil || !valid(raw) {
-			return "", nil, bad
+		if e != nil {
+			return "", bad
+		}
+		if !valid(raw) {
+			return "", fmt.Errorf("Java %d did not match the verified download. Check your connection and start again.", major)
 		}
 		if e = writeText(home, name, string(raw)); e != nil {
-			return "", nil, bad
+			return "", bad
 		}
 	}
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	phase(fmt.Sprintf("Verifying Java %d for Game Harbor…", major))
 	z, e := zip.NewReader(bytes.NewReader(raw), a.size)
 	if e != nil {
-		return "", nil, bad
+		return "", bad
 	}
 	// A stable per-version location lets Windows remember the user's network
 	// choice. Recheck every byte, including DLLs, before reusing this path.
@@ -79,45 +123,50 @@ func managedJava(ctx context.Context, home string, major int) (string, func(), e
 	executable := filepath.Join(target, "bin", "java.exe")
 	if _, e := os.Lstat(target); !os.IsNotExist(e) {
 		if !matchesJRE(target, z) || !regular(executable) {
-			return "", nil, fmt.Errorf("The Game Harbor Java %d folder changed. Move %s aside and start again.", major, filepath.Base(target))
+			return "", fmt.Errorf("The Game Harbor Java %d folder changed. Move %s aside and start again.", major, filepath.Base(target))
 		}
-		return executable, func() {}, nil
+		return executable, nil
 	}
+	phase(fmt.Sprintf("Installing Java %d for Game Harbor only…", major))
 	dir, e := os.MkdirTemp(home, ".java-")
 	if e != nil {
-		return "", nil, bad
+		return "", bad
 	}
-	clean := func() { _ = os.RemoveAll(dir) }
+	published := false
+	defer func() {
+		if !published {
+			_ = os.RemoveAll(dir)
+		}
+	}()
 	for _, f := range z.File {
 		if f.FileInfo().IsDir() {
 			continue
 		}
 		_, rel, found := strings.Cut(f.Name, "/")
 		if !found || !safePackPath(rel) || !filepath.IsLocal(rel) || !f.Mode().IsRegular() || f.UncompressedSize64 > 160<<20 {
-			clean()
-			return "", nil, bad
+			return "", bad
 		}
 		if ctx.Err() != nil {
-			clean()
-			return "", nil, ctx.Err()
+			return "", ctx.Err()
 		}
 		out := filepath.Join(dir, rel)
 		b, e := readMember(f, 160<<20)
 		if e != nil || os.MkdirAll(filepath.Dir(out), 0700) != nil || os.WriteFile(out, b, 0700) != nil {
-			clean()
-			return "", nil, bad
+			return "", bad
 		}
 	}
 	java := filepath.Join(dir, "bin", "java.exe")
-	if !regular(java) {
-		clean()
-		return "", nil, bad
+	if !regular(java) || !matchesJRE(dir, z) {
+		return "", bad
+	}
+	if ctx.Err() != nil {
+		return "", ctx.Err()
 	}
 	if e = os.Rename(dir, target); e != nil {
-		clean()
-		return "", nil, bad
+		return "", bad
 	}
-	return executable, func() {}, nil
+	published = true
+	return executable, nil
 }
 
 func matchesJRE(dir string, z *zip.Reader) bool {

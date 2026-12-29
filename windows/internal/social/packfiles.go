@@ -694,7 +694,217 @@ func fetchPackFile(ctx context.Context, client *http.Client, e *packcheck.Entry,
 	return !errors.As(err, &disk), err
 }
 
-func stagePackFile(ctx context.Context, client *http.Client, stage, root *os.Root, candidates []string, name string, e *packcheck.Entry) (err error) {
+// One failed install may retain its completed public downloads. Keep opaque
+// payloads out of all Prism instances. Never cache a local profile, override,
+// credential, URL, manifest or invitation, or trust the cached filename.
+const retryDirectory = "pack-retry-v1"
+const retryMarker = ".busy" // obsolete presence-only marker
+const retryLock = retryDirectory + ".lock"
+const retryTemp = ".payload.part"
+
+type packRetry struct {
+	dir    *os.Root
+	mu     sync.Mutex
+	wanted map[string]int64
+	lock   *os.File
+	write  bool
+}
+
+func retryBlob(e *packcheck.Entry) string {
+	digest := strings.ToLower(e.Hashes.SHA512)
+	if !packHashFormat.MatchString(digest) {
+		return ""
+	}
+	return digest + ".blob"
+}
+
+func removeRetryFile(root *os.Root, name string) bool {
+	st, err := root.Lstat(name)
+	return os.IsNotExist(err) || (err == nil && st.Mode().IsRegular() && root.Remove(name) == nil)
+}
+
+// Failure here only disables caching. A broken or linked cache must not
+// prevent fresh downloads or redirect files into a different directory.
+func openPackRetry(home, instances string, plan packPlan) *packRetry {
+	if !filepath.IsAbs(home) || !filepath.IsAbs(instances) {
+		return nil
+	}
+	base, err := filepath.EvalSymlinks(home)
+	if err != nil || base != filepath.Clean(home) {
+		return nil
+	}
+	prism, err := filepath.EvalSymlinks(instances)
+	if err != nil {
+		return nil
+	}
+	rel, err := filepath.Rel(prism, filepath.Join(base, retryDirectory))
+	if err == nil && filepath.IsLocal(rel) {
+		return nil
+	}
+	parent, err := os.OpenRoot(base)
+	if err != nil {
+		return nil
+	}
+	defer parent.Close()
+	if err = parent.Mkdir(retryDirectory, 0700); err != nil && !os.IsExist(err) {
+		return nil
+	}
+	st, err := parent.Lstat(retryDirectory)
+	if err != nil || !st.IsDir() || runtime.GOOS != "windows" && st.Mode().Perm()&0077 != 0 {
+		return nil
+	}
+	dir, err := parent.OpenRoot(retryDirectory)
+	if err != nil {
+		return nil
+	}
+	opened, err := dir.Stat(".")
+	if err != nil || !os.SameFile(st, opened) {
+		dir.Close()
+		return nil
+	}
+	// Keep the same empty file across runs. Ownership is the OS lock, which
+	// is released on process exit. Never unlink a potentially locked inode.
+	if st, e := parent.Lstat(retryLock); e == nil && (!st.Mode().IsRegular() || st.Size() != 0) || e != nil && !os.IsNotExist(e) {
+		dir.Close()
+		return nil
+	}
+	lock, err := parent.OpenFile(retryLock, os.O_RDWR|os.O_CREATE, 0600)
+	if err != nil {
+		dir.Close()
+		return nil
+	}
+	st, err = parent.Lstat(retryLock)
+	actual, statErr := lock.Stat()
+	if err != nil || statErr != nil || !st.Mode().IsRegular() || st.Size() != 0 || !os.SameFile(st, actual) || !lockRetryFile(lock) {
+		lock.Close()
+		dir.Close()
+		return nil
+	}
+	cache := &packRetry{dir: dir, wanted: map[string]int64{}, lock: lock}
+	ok := false
+	defer func() {
+		if !ok {
+			cache.close(false)
+		}
+	}()
+	// Only current-plan blobs survive, bounded by the same 2 GiB and 1,500
+	// file limits as planClientPack. Remove a failed copy before reuse.
+	var total int64
+	for _, f := range plan {
+		if f.remote == nil {
+			continue
+		}
+		name := retryBlob(f.remote)
+		if name == "" || f.remote.Size <= 0 || f.remote.Size > 256<<20 {
+			return nil
+		}
+		total += f.remote.Size
+		if total > 2<<30 {
+			return nil
+		}
+		cache.wanted[name] = f.remote.Size
+	}
+	if len(cache.wanted) > 1500 || !removeRetryFile(dir, retryTemp) || !removeRetryFile(dir, retryMarker) {
+		return nil
+	}
+	list, err := dir.Open(".")
+	if err != nil {
+		return nil
+	}
+	items, err := list.ReadDir(1502)
+	list.Close()
+	if err != nil && !errors.Is(err, io.EOF) || len(items) > 1500 {
+		return nil
+	}
+	for _, item := range items {
+		name := item.Name()
+		key, blob := strings.CutSuffix(name, ".blob")
+		if !blob || !packHashFormat.MatchString(key) {
+			return nil
+		}
+		fi, err := dir.Lstat(name)
+		if err != nil || !fi.Mode().IsRegular() {
+			return nil
+		}
+		if size, keep := cache.wanted[name]; !keep || fi.Size() != size {
+			if !removeRetryFile(dir, name) {
+				return nil
+			}
+		}
+	}
+	cache.checkSpace(uint64(total), retryFreeBytes(prism), retryFreeBytes(filepath.Join(base, retryDirectory)))
+	ok = true
+	return cache
+}
+
+// Staging comes first. Reserve room for launcher settings and filesystem
+// overhead on both volumes. Under pressure, allow reads but skip new copies.
+// If the old cache itself crowds out the install, free it before staging.
+func (c *packRetry) checkSpace(total, stageFree, cacheFree uint64) {
+	const margin = 64 << 20
+	c.write = stageFree >= 2*total+margin && cacheFree >= 2*total+margin
+	if stageFree < total+margin {
+		for name := range c.wanted {
+			removeRetryFile(c.dir, name)
+		}
+	}
+}
+
+func (c *packRetry) close(success bool) {
+	if c == nil {
+		return
+	}
+	if success {
+		for name := range c.wanted {
+			removeRetryFile(c.dir, name)
+		}
+	}
+	c.dir.Close()
+	c.lock.Close()
+}
+
+// A new invitation always supplies the expected size and both hashes again.
+// An invalid cache hit is discarded, and the caller truncates its stage file.
+func (c *packRetry) reuse(ctx context.Context, e *packcheck.Entry, dst io.Writer) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	name := retryBlob(e)
+	if c.wanted[name] != e.Size {
+		return false
+	}
+	if copyPackLocal(ctx, c.dir, name, e, dst) {
+		return true
+	}
+	if ctx.Err() == nil {
+		removeRetryFile(c.dir, name)
+	}
+	return false
+}
+
+func (c *packRetry) keep(ctx context.Context, stage *os.Root, name string, e *packcheck.Entry) {
+	if c == nil || !c.write || ctx.Err() != nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	key := retryBlob(e)
+	if c.wanted[key] != e.Size || ctx.Err() != nil {
+		return
+	}
+	if _, err := c.dir.Lstat(key); !os.IsNotExist(err) {
+		return
+	}
+	tmp, err := c.dir.OpenFile(retryTemp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return
+	}
+	ok := copyPackLocal(ctx, stage, name, e, tmp)
+	if tmp.Close() != nil || !ok || c.dir.Rename(retryTemp, key) != nil {
+		removeRetryFile(c.dir, retryTemp)
+	}
+}
+
+func stagePackFile(ctx context.Context, client *http.Client, stage, root *os.Root, candidates []string, name string, e *packcheck.Entry, retryCache *packRetry) (err error) {
 	dst, err := stage.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
@@ -714,11 +924,29 @@ func stagePackFile(ctx context.Context, client *http.Client, stage, root *os.Roo
 			return err
 		}
 	}
+	if retryCache != nil {
+		if retryCache.reuse(ctx, e, dst) {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err = dst.Truncate(0); err != nil {
+			return err
+		}
+		if _, err = dst.Seek(0, 0); err != nil {
+			return err
+		}
+	}
 	// Retry only this file, from byte zero and with fresh hashes. Never retry a
 	// redirect, a permanent HTTP failure, a disk failure, or a cancelled job.
 	for attempt := 0; ; attempt++ {
 		retry, downloadErr := fetchPackFile(ctx, client, e, dst)
-		if downloadErr == nil || !retry || attempt == 2 {
+		if downloadErr == nil {
+			retryCache.keep(ctx, stage, name, e)
+			return nil
+		}
+		if !retry || attempt == 2 {
 			return downloadErr
 		}
 		select {
@@ -770,6 +998,23 @@ func previousProfile(instances, digest string) string {
 }
 
 func installClientPack(ctx context.Context, client *http.Client, instances, game string, info *packcheck.ReviewInfo, progress func(int, int)) (string, error) {
+	return installClientPackWithRetry(ctx, client, instances, game, info, progress, "")
+}
+
+func installClientPackWithRetry(ctx context.Context, client *http.Client, instances, game string, info *packcheck.ReviewInfo, progress func(int, int), home string) (string, error) {
+	id, err := installClientAttempt(ctx, client, instances, game, info, progress, home)
+	if home != "" && ctx.Err() == nil && retryDiskFull(err) {
+		// Free-space checks are advisory. The failed attempt has now removed
+		// its stage and released cached blobs. Retry just once without caching.
+		id, err = installClientAttempt(ctx, client, instances, game, info, progress, "")
+	}
+	if retryDiskFull(err) {
+		return "", fmt.Errorf("Free some disk space and try again. %w", err)
+	}
+	return id, err
+}
+
+func installClientAttempt(ctx context.Context, client *http.Client, instances, game string, info *packcheck.ReviewInfo, progress func(int, int), home string) (id string, resultErr error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -832,9 +1077,12 @@ func installClientPack(ctx context.Context, client *http.Client, instances, game
 		}
 		candidates = append(candidates, entry.Name())
 	}
+	retryCache := openPackRetry(home, instances, plan)
+	published := false
+	defer func() { retryCache.close(published || retryDiskFull(resultErr)) }()
 	suffix := rand.Text()
 	staging := ".harbor-stage-" + suffix
-	id := prefix + suffix
+	id = prefix + suffix
 	// Write new files only. Older profiles are strictly read-only, even
 	// when an unsafe setting causes us to rebuild from verified payloads.
 	if err = root.Mkdir(staging, 0700); err != nil {
@@ -880,7 +1128,7 @@ func installClientPack(ctx context.Context, client *http.Client, instances, game
 				if ctx.Err() != nil {
 					return
 				}
-				if e := stagePackFile(ctx, pinned, stage, root, candidates, name, plan[name].remote); e != nil {
+				if e := stagePackFile(ctx, pinned, stage, root, candidates, name, plan[name].remote, retryCache); e != nil {
 					cancel(fmt.Errorf("%s: %w", path.Base(name), e))
 					return
 				}
@@ -921,5 +1169,6 @@ func installClientPack(ctx context.Context, client *http.Client, instances, game
 	if err = root.Rename(staging, id); err != nil {
 		return "", err
 	}
+	published = true
 	return id, nil
 }

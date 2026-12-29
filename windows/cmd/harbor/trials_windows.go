@@ -254,10 +254,6 @@ func (a *app) startTrial(world minecraft.World, pack minecraft.Pack, q trialRequ
 	if !a.minecraftIdle() {
 		return errors.New("Save and stop the current Minecraft server first.")
 	}
-	java, err := serverJava(pack)
-	if err != nil {
-		return err
-	}
 	if (bundledLoader(pack) || len(pack.Mods) > 0) && a.window.Message("Trust server mods?", modConsent(pack, false), 0x134) != 6 {
 		return errors.New("Trial cancelled.")
 	}
@@ -275,5 +271,5 @@ func (a *app) startTrial(world minecraft.World, pack minecraft.Pack, q trialRequ
 	}
 	a.world = trial
 	a.live = social.Room{Game: "Minecraft", Session: rand.Text(), Version: pack.Game, Pack: pack.Name}
-	return a.host.StartTrial(a.home, trial, java, port)
+	return a.host.StartTrial(a.home, trial, "", port)
 }

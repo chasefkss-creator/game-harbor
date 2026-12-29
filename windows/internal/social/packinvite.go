@@ -167,13 +167,13 @@ func (p *localPack) review(ctx context.Context, pin []string) {
 	p.status.Previous = previousProfile(dir, info.Digest)
 	p.status.State = "review"
 }
-func (p *localPack) install(ctx context.Context, dir string) {
-	id, e := installClientPack(ctx, packHTTP(ctx), dir, p.invite.Room.Version, p.info, func(done, total int) {
+func (p *localPack) install(ctx context.Context, dir, home string) {
+	id, e := installClientPackWithRetry(ctx, packHTTP(ctx), dir, p.invite.Room.Version, p.info, func(done, total int) {
 		p.mu.Lock()
 		p.status.Done = done
 		p.status.Total = total
 		p.mu.Unlock()
-	})
+	}, home)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if ctx.Err() != nil {
@@ -182,6 +182,9 @@ func (p *localPack) install(ctx context.Context, dir string) {
 	if e != nil {
 		p.status.State = "failed"
 		p.status.Note = e.Error()
+		if p.status.Done > 0 {
+			p.status.Note += " Try again to continue. Game Harbor rechecks completed downloads before reusing them."
+		}
 		return
 	}
 	p.status.Profile = id
@@ -246,7 +249,8 @@ func (c *Client) syncPack(request Request, s *Screen) error {
 			p.status.State = "installing"
 			p.mu.Unlock()
 			p.done = make(chan struct{})
-			go func() { defer close(p.done); p.install(ctx, dir) }()
+			home := c.Home
+			go func() { defer close(p.done); p.install(ctx, dir, home) }()
 		}
 	}
 	if p := c.pack; p != nil {

@@ -13,10 +13,12 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -49,7 +51,8 @@ func TestInstallClientPackLive(t *testing.T) {
 			}
 			dir := t.TempDir()
 			var done int
-			id, e := installClientPack(t.Context(), client, dir, v.game, p, func(n, m int) { done = n })
+			home := t.TempDir()
+			id, e := installClientPackWithRetry(t.Context(), client, dir, v.game, p, func(n, m int) { done = n }, home)
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -120,6 +123,10 @@ func installFixture(t *testing.T, extra string) *packcheck.ReviewInfo {
 		item := packcheck.Entry{Size: 4, Path: "mods/" + n, Downloads: []string{"https://cdn.modrinth.com/data/AAAAAAAA/versions/BBBBBBBB/" + strings.TrimSuffix(n, ".disabled")}}
 		item.Hashes.SHA1 = fmt.Sprintf("%x", sha1.Sum([]byte("demo")))
 		item.Hashes.SHA512 = fmt.Sprintf("%x", sha512.Sum512([]byte("demo")))
+		if extra == "retry" && n == "quiet.jar.disabled" {
+			item.Hashes.SHA1 = fmt.Sprintf("%x", sha1.Sum([]byte("hush")))
+			item.Hashes.SHA512 = fmt.Sprintf("%x", sha512.Sum512([]byte("hush")))
+		}
 		if extra == "sha1" {
 			item.Hashes.SHA1 = strings.Repeat("0", 40)
 		}
@@ -445,5 +452,404 @@ func TestGeneratedNestedDependencies(t *testing.T) {
 		if got != bytes.Equal(d, dll) {
 			t.Fatal("nested content verification")
 		}
+	}
+}
+
+func TestInvitationDownloadResume(t *testing.T) {
+	for _, kind := range []string{"cancel", "network", "corrupt", "old-profile"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			home, instances := t.TempDir(), t.TempDir()
+			info := installFixture(t, "retry")
+			firstName := retryBlob(&info.Files[0])
+			cache := filepath.Join(home, retryDirectory)
+			source := filepath.Join(instances, "GameHarbor-"+info.Digest[:16]+"-"+strings.Repeat("A", 26), "minecraft", "mods", "demo.jar")
+			if kind == "old-profile" {
+				// This is an unusable profile, but the matching mod can still
+				// satisfy a local copy. Never persist its data in the cache.
+				if err := os.MkdirAll(filepath.Dir(source), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(source, []byte("demo"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			response := func(data string) *http.Response {
+				return &http.Response{StatusCode: 200, ContentLength: -1, Body: io.NopCloser(strings.NewReader(data))}
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			done := make(chan struct{})
+			first := &http.Client{Transport: packTestSource(func(q *http.Request) *http.Response {
+				if strings.HasSuffix(q.URL.Path, "demo.jar") {
+					return response("demo")
+				}
+				select {
+				case <-done:
+				case <-q.Context().Done():
+				case <-time.After(4 * time.Second):
+					t.Error("first file did not finish")
+				}
+				return response("hu") // incomplete transfer, never cache the prefix
+			})}
+			id, err := installClientPackWithRetry(ctx, first, instances, "26.3", info, func(n, m int) {
+				if n == 1 {
+					if kind != "network" {
+						cancel()
+					}
+					close(done)
+				}
+			}, home)
+			if id != "" || err == nil || kind != "network" && !errors.Is(err, context.Canceled) {
+				t.Fatal("partial install", id, err)
+			}
+			entries, e := os.ReadDir(instances)
+			if e != nil || kind != "old-profile" && len(entries) > 0 || kind == "old-profile" && len(entries) != 1 {
+				t.Fatal("unexpected instance after cancellation", entries, e)
+			}
+			files, e := os.ReadDir(cache)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if kind == "old-profile" {
+				if len(files) != 0 {
+					t.Fatal("local profile copied to retry cache", files)
+				}
+				if b, e := os.ReadFile(source); e != nil || string(b) != "demo" {
+					t.Fatal("prior profile changed", e)
+				}
+				return
+			}
+			if len(files) != 1 || files[0].Name() != firstName {
+				t.Fatal("expected one opaque retry file", files)
+			}
+			location := filepath.Join(cache, firstName)
+			if b, e := os.ReadFile(location); e != nil || string(b) != "demo" {
+				t.Fatal("wrong cached content", e)
+			}
+			if runtime.GOOS != "windows" {
+				st, e := os.Stat(location)
+				if e != nil || st.Mode().Perm()&0177 != 0 {
+					t.Fatal("cache executable or shared", e)
+				}
+			}
+			if kind == "corrupt" {
+				if e := os.WriteFile(location, []byte("evil"), 0600); e != nil {
+					t.Fatal(e)
+				}
+			}
+			var demo, quiet atomic.Int32
+			next := &http.Client{Transport: packTestSource(func(q *http.Request) *http.Response {
+				if strings.HasSuffix(q.URL.Path, "demo.jar") {
+					demo.Add(1)
+					return response("demo")
+				}
+				quiet.Add(1)
+				return response("hush")
+			})}
+			// Simulate fresh approval after the prior task has gone away.
+			id, err = installClientPackWithRetry(t.Context(), next, instances, "26.3", installFixture(t, "retry"), nil, home)
+			if err != nil || id == "" || quiet.Load() != 1 || kind == "corrupt" && demo.Load() != 1 || kind != "corrupt" && demo.Load() != 0 {
+				t.Fatal("wrong payloads fetched on retry", id, err, demo.Load(), quiet.Load())
+			}
+			for key, want := range map[string]string{"demo.jar": "demo", "quiet.jar.disabled": "hush"} {
+				if b, e := os.ReadFile(filepath.Join(instances, id, "minecraft", "mods", key)); e != nil || string(b) != want {
+					t.Fatal("invalid installed data", key, e)
+				}
+			}
+			if files, e := os.ReadDir(cache); e != nil || len(files) != 0 {
+				t.Fatal("completed install left cached data", files, e)
+			}
+		})
+	}
+}
+
+func TestRetryCacheScopeAndLimits(t *testing.T) {
+	home, instances := t.TempDir(), t.TempDir()
+	plan, e := planClientPack("26.3", installFixture(t, "retry"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if c := openPackRetry(instances, instances, plan); c != nil {
+		c.close(false)
+		t.Fatal("cache in Prism directory")
+	}
+	over := packPlan{}
+	for i := range 9 {
+		e := &packcheck.Entry{Size: 256 << 20}
+		e.Hashes.SHA512 = fmt.Sprintf("%0128x", i)
+		over[fmt.Sprint(i)] = packFile{remote: e}
+	}
+	if c := openPackRetry(home, instances, over); c != nil {
+		c.close(false)
+		t.Fatal("accepted over-budget cache")
+	}
+	c := openPackRetry(home, instances, plan)
+	if c == nil {
+		t.Fatal("cache unavailable")
+	}
+	if other := openPackRetry(home, instances, plan); other != nil {
+		other.close(false)
+		t.Fatal("concurrent writer")
+	}
+	demo := *plan["minecraft/mods/demo.jar"].remote
+	file := retryBlob(&demo)
+	if e := c.dir.WriteFile(file, []byte("demo"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	demo.Hashes.SHA1 = strings.Repeat("0", 40)
+	if c.reuse(t.Context(), &demo, io.Discard) {
+		t.Fatal("ignored second hash")
+	}
+	if _, e := c.dir.Lstat(file); !os.IsNotExist(e) {
+		t.Fatal("corrupt file retained")
+	}
+	if e := c.dir.WriteFile(file, []byte("demo"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	c.close(false)
+	delete(plan, "minecraft/mods/demo.jar")
+	c = openPackRetry(home, instances, plan)
+	if c == nil {
+		t.Fatal("cannot switch packs")
+	}
+	defer c.close(false)
+	if _, e := c.dir.Lstat(file); !os.IsNotExist(e) {
+		t.Fatal("unrelated payload retained")
+	}
+}
+
+func TestRetryCacheRefusesLinks(t *testing.T) {
+	plan, e := planClientPack("26.3", installFixture(t, "retry"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, kind := range []string{"directory", "marker", "blob", "temporary"} {
+		t.Run(kind, func(t *testing.T) {
+			home, instances, outside := t.TempDir(), t.TempDir(), t.TempDir()
+			path := filepath.Join(home, retryDirectory)
+			real := filepath.Join(outside, "personal")
+			if e := os.WriteFile(real, []byte("demo"), 0600); e != nil {
+				t.Fatal(e)
+			}
+			target := outside
+			if kind != "directory" {
+				if e := os.Mkdir(path, 0700); e != nil {
+					t.Fatal(e)
+				}
+				target = real
+				file := map[string]string{"marker": retryMarker, "temporary": retryTemp, "blob": retryBlob(plan["minecraft/mods/demo.jar"].remote)}[kind]
+				path = filepath.Join(path, file)
+			}
+			if e := os.Symlink(target, path); e != nil {
+				t.Skip("symlink unavailable", e)
+			}
+			if c := openPackRetry(home, instances, plan); c != nil {
+				c.close(false)
+				t.Fatal("linked cache accepted")
+			}
+			if b, e := os.ReadFile(real); e != nil || string(b) != "demo" {
+				t.Fatal("external file changed", e)
+			}
+			if st, e := os.Lstat(path); e != nil || st.Mode()&os.ModeSymlink == 0 {
+				t.Fatal("link removed", e)
+			}
+			if names, e := os.ReadDir(outside); e != nil || len(names) != 1 {
+				t.Fatal("cache escaped", e)
+			}
+		})
+	}
+}
+
+func TestRetryCacheDoesNotModifyLinkedFiles(t *testing.T) {
+	home, instances, outside := t.TempDir(), t.TempDir(), t.TempDir()
+	info := installFixture(t, "retry")
+	cache := filepath.Join(home, retryDirectory)
+	if err := os.Mkdir(cache, 0700); err != nil {
+		t.Fatal(err)
+	}
+	external := filepath.Join(outside, "personal")
+	if err := os.WriteFile(external, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(external, filepath.Join(cache, retryBlob(&info.Files[0]))); err != nil {
+		t.Skip("hard links unavailable", err)
+	}
+	client := &http.Client{Transport: packTestSource(func(q *http.Request) *http.Response {
+		data := "demo"
+		if strings.HasSuffix(q.URL.Path, "quiet.jar") {
+			data = "hush"
+		}
+		return &http.Response{StatusCode: 200, ContentLength: 4, Body: io.NopCloser(strings.NewReader(data))}
+	})}
+	id, err := installClientPackWithRetry(t.Context(), client, instances, "26.3", info, nil, home)
+	if id == "" || err != nil {
+		t.Fatal("cache prevented fresh download", err)
+	}
+	if b, err := os.ReadFile(external); err != nil || string(b) != "keep" {
+		t.Fatal("modified an external hardlink", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(instances, id, "minecraft", "mods", "demo.jar")); err != nil || string(b) != "demo" {
+		t.Fatal("trusted unverified hardlink data", err)
+	}
+}
+
+func TestRetryAfterForcedExit(t *testing.T) {
+	const child = "GH_PACK_RETRY_CHILD"
+	root := os.Getenv(child)
+	isChild := root != ""
+	if !isChild {
+		root = t.TempDir()
+	}
+	home, prism := filepath.Join(root, "home"), filepath.Join(root, "instances")
+	info := installFixture(t, "retry")
+	if !isChild {
+		if err := os.Mkdir(home, 0700); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestRetryAfterForcedExit$")
+		cmd.Env = append(os.Environ(), child+"="+root)
+		output, err := cmd.CombinedOutput()
+		var status *exec.ExitError
+		if !errors.As(err, &status) || status.ExitCode() != 97 {
+			t.Fatalf("unexpected child result %v: %s", err, output)
+		}
+		// A legacy marker from a crashed old build must not impose a cooldown.
+		if err := os.WriteFile(filepath.Join(home, retryDirectory, retryMarker), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, entry := range mustReadRetryDir(t, prism) {
+			if _, e := os.Stat(filepath.Join(prism, entry.Name(), "instance.cfg")); !os.IsNotExist(e) {
+				t.Fatal("discoverable half-installation")
+			}
+		}
+	}
+	var fetched atomic.Int32
+	client := &http.Client{Transport: packTestSource(func(q *http.Request) *http.Response {
+		body := "demo"
+		if strings.HasSuffix(q.URL.Path, "quiet.jar") {
+			if isChild {
+				<-q.Context().Done()
+			}
+			body = "hush"
+		}
+		fetched.Add(1)
+		return &http.Response{StatusCode: 200, ContentLength: 4, Body: io.NopCloser(strings.NewReader(body))}
+	})}
+	id, err := installClientPackWithRetry(t.Context(), client, prism, "26.3", info, func(n, m int) {
+		if isChild && n == 1 {
+			os.Exit(97)
+		} // exit with the OS lock held, bypassing defers
+	}, home)
+	if isChild || err != nil || id == "" || fetched.Load() != 1 {
+		t.Fatal("verified file not resumed immediately", id, err, fetched.Load())
+	}
+}
+
+func mustReadRetryDir(t *testing.T, dir string) []os.DirEntry {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return entries
+}
+
+func TestRetrySpaceBudget(t *testing.T) {
+	home, prism := t.TempDir(), t.TempDir()
+	info := installFixture(t, "retry")
+	plan, err := planClientPack("26.3", info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := openPackRetry(home, prism, plan)
+	if c == nil {
+		t.Fatal("cache not opened")
+	}
+	defer c.close(true)
+	const size = 512 << 20
+	name := retryBlob(&info.Files[0])
+	if err := c.dir.WriteFile(name, []byte("demo"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c.checkSpace(size, size+128<<20, 3*size)
+	if c.write || !c.reuse(t.Context(), &info.Files[0], io.Discard) {
+		t.Fatal("insufficient for duplicate payloads, but room to reuse an existing file")
+	}
+	c.checkSpace(size, 3*size, size/2)
+	if c.write {
+		t.Fatal("cache volume under pressure")
+	}
+	c.checkSpace(size, size/2, 3*size)
+	if c.write || c.reuse(t.Context(), &info.Files[0], io.Discard) {
+		t.Fatal("old cache still consuming staging space")
+	}
+	c.checkSpace(size, 3*size, 3*size)
+	if !c.write {
+		t.Fatal("sufficient space rejected")
+	}
+}
+
+type fullRetryDisk struct{}
+
+func (fullRetryDisk) Read([]byte) (int, error) {
+	return 0, &os.PathError{Op: "write", Path: "test", Err: syscall.ENOSPC}
+}
+
+func TestRetryDiskFullFallback(t *testing.T) {
+	for _, alwaysFull := range []bool{true, false} {
+		t.Run(fmt.Sprint("always-full-", alwaysFull), func(t *testing.T) {
+			home, prism := t.TempDir(), t.TempDir()
+			var attempt atomic.Int32
+			ready := []chan struct{}{make(chan struct{}), make(chan struct{})}
+			client := &http.Client{Transport: packTestSource(func(q *http.Request) *http.Response {
+				var src io.Reader = strings.NewReader("demo")
+				if strings.HasSuffix(q.URL.Path, "quiet.jar") {
+					n := attempt.Load()
+					if n > 2 {
+						t.Error("too many attempts")
+						return &http.Response{StatusCode: 404, Body: http.NoBody}
+					}
+					select {
+					case <-ready[n-1]:
+					case <-q.Context().Done():
+					case <-time.After(4 * time.Second):
+						t.Error("first download never completed")
+					}
+					if n == 1 || alwaysFull {
+						src = fullRetryDisk{}
+					} else {
+						src = strings.NewReader("hush")
+					}
+				}
+				return &http.Response{StatusCode: 200, ContentLength: 4, Body: io.NopCloser(src)}
+			})}
+			id, err := installClientPackWithRetry(t.Context(), client, prism, "26.3", installFixture(t, "retry"), func(n, m int) {
+				if n == 0 {
+					attempt.Add(1)
+				}
+				if n == 1 && attempt.Load() <= 2 {
+					if attempt.Load() == 2 {
+						items, e := os.ReadDir(filepath.Join(home, retryDirectory))
+						if e != nil || len(items) != 0 {
+							t.Error("cache remained during second attempt", items, e)
+						}
+					}
+					close(ready[attempt.Load()-1])
+				}
+			}, home)
+			if attempt.Load() != 2 {
+				t.Fatal("expected exactly one fallback", attempt.Load(), err)
+			}
+			if alwaysFull {
+				if !errors.Is(err, syscall.ENOSPC) || id != "" || len(mustReadRetryDir(t, prism)) != 0 {
+					t.Fatal("broken disk-full fallback", id, err)
+				}
+			} else if id == "" || err != nil {
+				t.Fatal("uncached retry failed", id, err)
+			}
+		})
 	}
 }

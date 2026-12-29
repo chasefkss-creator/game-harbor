@@ -3,21 +3,41 @@ import os
 from pathlib import Path
 from platform_tools import java_runtime
 
+if __package__:
+    from . import managed_java
+else:
+    import managed_java
+
 BWRAP = "/usr/bin/bwrap"
 
 
+def major_for(version):
+    return 25 if version.startswith("26.") else 17 if version == "1.20.1" else 21
+
+
+def installed(version):
+    major = major_for(version)
+    found = java_runtime(major)
+    # Earlier Game Harbor releases used the distribution's Java 27 for 26.x.
+    if found is None and major == 25:
+        found = java_runtime(27)
+    return found
+
+
 def java(version):
-    major = 27 if version.startswith("26.") else 17 if version == "1.20.1" else 21
-    executable = java_runtime(major)
+    executable = installed(version)
     if executable is None:
+        major = major_for(version)
         raise ValueError(f"Install OpenJDK {major} or Temurin {major} on the host for this release.")
     return str(executable)
 
 
 def ready(meta):
-    provision = meta.get("loader") == "Forge 47.2.17" and meta["version"] == "1.20.1" and not java_runtime(17)
-    if not os.access(BWRAP, os.X_OK) or (not provision and not os.access(java(meta["version"]), os.X_OK)):
-        raise ValueError("Game Harbor needs bubblewrap and the matching Java runtime for this profile.")
+    # A guest request, catalog preview or scheduled-game check never provisions Java.
+    if not os.access(BWRAP, os.X_OK):
+        raise ValueError("Install bubblewrap on the host to run this Minecraft profile.")
+    if not managed_java.available():
+        java(meta["version"])
 
 
 def sandbox(directory):
@@ -32,7 +52,7 @@ def sandbox(directory):
     # store and policy file Java uses, never the whole PKI directory.
     for path in ("/usr/bin", "/usr/lib", "/usr/share", "/etc/java", "/etc/java-openjdk",
                  "/etc/java17-openjdk", "/etc/java-17-openjdk", "/etc/java21-openjdk", "/etc/java-21-openjdk", "/etc/java-27-openjdk",
-                 "/etc/java27-openjdk", "/etc/java-latest-openjdk",
+                 "/etc/java25-openjdk", "/etc/java-25-openjdk", "/etc/java27-openjdk", "/etc/java-latest-openjdk",
                  "/etc/ssl/certs/java/cacerts", "/etc/pki/java/cacerts",
                  "/etc/pki/ca-trust/extracted/java/cacerts", "/etc/crypto-policies/back-ends/java.config",
                  "/etc/hosts", "/etc/resolv.conf", "/etc/localtime"):
@@ -46,8 +66,19 @@ def sandbox(directory):
     return args + ["--bind", str(directory), "/game", "--chdir", "/game", "--"]
 
 
-def command(directory, version, limits):
-    return sandbox(directory) + [
-        java(version), "-Xms512M", limits, "-XX:ActiveProcessorCount=3",
+def sandbox_java(directory, version, runtime=None):
+    args = sandbox(directory)
+    binary = Path(runtime or java(version))
+    if not binary.is_relative_to("/usr/lib") and not binary.is_relative_to("/usr/lib64"):
+        # The worker's temporary JRE is outside the writable game directory.
+        args[-1:-1] = ["--ro-bind", str(binary.parent.parent), "/temurin"]
+        return args, "/temurin/bin/java"
+    return args, str(binary)
+
+
+def command(directory, version, limits, runtime=None):
+    args, binary = sandbox_java(directory, version, runtime)
+    return args + [
+        binary, "-Xms512M", limits, "-XX:ActiveProcessorCount=3",
         "-Djava.net.preferIPv4Stack=true", "-Duser.home=/game", "-Djava.awt.headless=true",
         "-jar", "server.jar"]

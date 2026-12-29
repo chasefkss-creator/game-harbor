@@ -13,7 +13,7 @@ function initTrials() {
  <div id="trialComparison" role="status"></div>
  <label>Minecraft player names<input id="trialPlayers" maxlength="214" placeholder="Minecraft names, separated by commas"></label>
  <label><input type="checkbox" id="trialAccepted"> I accept the Minecraft EULA for this trial.</label>
- <p>Only this PC can join. The trial stops one hour after launch.</p>
+ <p>Game Harbor sets up Java automatically if needed. Only this PC can join. The trial stops one hour after launch.</p>
  <div class="row"><button type="button" class="nightButton primary" id="trialStart">Start trial</button>
  <button type="button" class="nightButton" id="trialStop" hidden>Save and stop trial</button></div>
  <p id="trialStatus" role="status"></p>

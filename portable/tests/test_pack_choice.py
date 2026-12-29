@@ -8,7 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 import zipfile
 
 import catalog
@@ -183,7 +183,7 @@ class PackChoice(unittest.TestCase):
         directory.mkdir()
         with patch.object(forge_server, "install") as install:
             runtimes.stage(self.root, ready["revision"], directory)
-        install.assert_called_once_with(directory, (game,label))
+        install.assert_called_once_with(directory, (game,label), runtime=None)
         self.assertEqual([f.read_bytes() for f in (directory/"mods").iterdir()], [self.mod])
         with patch.object(forge_server, "java_args", return_value=["java"]):
             command = forge_server.command(directory, (game,label), "-Xmx3G")
@@ -305,6 +305,85 @@ class PackChoice(unittest.TestCase):
             copy = submit("copy:" + row["id"])
             self.assertEqual(copy["status"], "starting")
             self.assertEqual(self.launch.call_count,2)
+
+    def test_only_approved_workers_stage_the_world_runtime(self):
+        from contextlib import nullcontext
+        def request_row(item):
+            with self.h._db() as db:
+                return self.h._get(db, item["id"])
+
+        with patch.object(harbor,"_requirements",return_value=""), \
+                patch.object(harbor,"JAVA",self.root/"missing-java"), \
+                patch.object(profile_session,"installed",return_value=None), \
+                patch.object(harbor.managed_java,"runtime",return_value=nullcontext(self.root/"bin/java")) as runtime, \
+                patch.object(self.h,"_serve_java") as start:
+            guest = self.h.create("Pat",dict(game="minecraft"))
+            with self.assertRaisesRegex(ValueError,"Approve"):
+                self.h._serve(request_row(guest),lambda:False)
+            runtime.assert_not_called()
+            start.assert_not_called()
+            self.h.decide(guest["id"],True)
+            self.h._serve(request_row(guest),lambda:False)
+            runtime.assert_called_once_with(self.root,21,None,cancelled=ANY)
+            start.assert_called_once()
+            self.h._record(guest["id"],"stopped","Done",False)
+            row = self.h.create(OWNER,dict(game="minecraft"),release="26.3",direct=True)
+            self.h._serve(request_row(row),lambda:False)
+            runtime.assert_called_with(self.root,25,None,cancelled=ANY)
+            self.h._record(row["id"],"stopped","Done",True)
+            backup = self.root/row["id"]/"backup"
+            backup.mkdir(parents=True)
+            (backup/"level.dat").write_bytes(b"saved level")
+            resumed = self.h.resume(row["id"],OWNER,owner=True)
+            self.h._serve(request_row(resumed),lambda:False)
+            runtime.assert_called_with(self.root,25,None,cancelled=ANY)
+            self.assertEqual(runtime.call_count,3)
+            self.assertEqual(start.call_count,3)
+
+    def test_stop_during_java_download_never_stages_or_launches_world(self):
+        closed = threading.Event()
+        with patch.object(harbor,"_requirements",return_value=""), \
+                patch.object(harbor,"JAVA",self.root/"missing-java"), \
+                patch.object(harbor.managed_java,"available",return_value=True), \
+                patch.object(harbor.managed_java,"build_opener") as opener, \
+                patch.object(self.h,"_serve_java") as start:
+            row = self.h.create(OWNER,dict(game="minecraft"),direct=True)
+            session = opener.return_value.open.return_value
+            response = session.__enter__.return_value
+            session.__exit__.side_effect = lambda *_: closed.set()
+            response.status = 200
+            def stop(_):
+                if response.read1.call_count == 1:
+                    self.h.stop(row["id"],OWNER)
+                    return b"partial"
+                return b""
+            response.read1.side_effect = stop
+            self.h._worker(row["id"],lambda:False)
+            self.assertTrue(closed.wait(2))
+            start.assert_not_called()
+            self.assertEqual(list((self.root/"runtime-cache").iterdir()), [])
+            with self.h._db() as db:
+                status = self.h._get(db,row["id"])["status"]
+            self.assertEqual(status,"stopped")
+
+    def test_world_timer_can_expire_while_downloading_java(self):
+        with patch.object(harbor,"_requirements",return_value=""), \
+                patch.object(harbor,"JAVA",self.root/"missing-java"), \
+                patch.object(harbor.managed_java,"available",return_value=True), \
+                patch.object(harbor.managed_java,"_fetch") as fetch, \
+                patch.object(self.h,"_serve_java") as start:
+            row = self.h.create(OWNER,dict(game="minecraft", hours=1),direct=True)
+            def expire(major,cancelled):
+                self.assertFalse(cancelled())
+                with patch.object(harbor.time,"time",return_value=row["expires"]):
+                    self.assertTrue(cancelled())
+                    raise harbor.managed_java.Cancelled()
+            fetch.side_effect = expire
+            self.h._worker(row["id"],lambda:False)
+            fetch.assert_called_once()
+            start.assert_not_called()
+            with self.h._db() as db:
+                self.assertEqual(self.h._get(db,row["id"])["status"],"stopped")
 
     def test_host_dropdown_java_options(self):
         from app import GameHarbor

@@ -20,7 +20,6 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"time"
 )
 
 //go:embed host.html
@@ -384,23 +383,6 @@ func modConsent(p minecraft.Pack, automatic bool) string {
 	}
 	return text
 }
-func serverJava(p minecraft.Pack) (string, error) {
-	release, ok := minecraft.FindRelease(p.Game)
-	if !ok {
-		return "", errors.New("This Minecraft version isn’t in this build.")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	java, major := preflight.JavaVersion(ctx, release.Java)
-	if bundledLoader(p) && major != release.Java {
-		return "", nil
-	}
-	if major < release.Java {
-		return "", fmt.Errorf("Minecraft %s requires Java %d or newer. Install Java with the PATH option and reopen Game Harbor.", release.Version, release.Java)
-	}
-	return java, nil
-}
-
 func (a *app) start(w minecraft.World, players string, anyone bool) error {
 	return a.startApproved(w, players, anyone, false)
 }
@@ -425,11 +407,7 @@ func (a *app) startApproved(w minecraft.World, players string, anyone, approved 
 	if err = w.Store(a.home); err != nil {
 		return err
 	}
-	java, err := serverJava(w.Pack)
-	if err != nil {
-		return err
-	}
 	a.world = w
 	a.live = social.Room{Game: "Minecraft", Session: social.PackSession(rand.Text(), w.Pack.Game, w.Pack.ClientCode()), Version: w.Pack.Game, Pack: w.Pack.Name}
-	return a.host.Start(minecraft.Launch{DataDirectory: a.home, World: w, Java: java, Address: conf.Network.Address.String(), Port: conf.Port, Name: w.Name, Players: w.Players})
+	return a.host.Start(minecraft.Launch{DataDirectory: a.home, World: w, Address: conf.Network.Address.String(), Port: conf.Port, Name: w.Name, Players: w.Players})
 }
