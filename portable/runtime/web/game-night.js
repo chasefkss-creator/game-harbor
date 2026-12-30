@@ -80,7 +80,7 @@
     visible('nightPrepare', owner && !active && needsSetup);
     visible('nightChat', !!plan && !plan.instant);
     visible('nightDiscord', active && plan.status !== 'closing' && !!links && !replaced);
-    const shareGame = owner && plan?.status === 'live' && plan.online;
+    const shareGame = owner && plan?.status === 'live' && plan.online && !plan.builtin;
     if (sharingId && (!shareGame || plan.id !== sharingId)) $('friendDialog').close();
     visible('nightPlay', !!shareGame);
     $('nightDiscord').classList.toggle('primary', !shareGame);
@@ -126,7 +126,7 @@
     const cutoff = plan.starts - 600;
     const deadline = (day(cutoff) === day(plan.starts) ? '' : day(cutoff) + ' · ') + time(cutoff);
     const note = rsvpOpen ? 'RSVP by ' + deadline + '. The world starts if at least one friend is in.' : 'RSVPs closed. Checking the plan…';
-    const play = owner ?
+    const play = owner && plan.builtin ? 'Open Friends & chat and choose Create join address. Send the address to approved players.' : owner ?
       'Copy the game details for Discord. Keep your relay running while friends play.' :
       'Away from home? Ask the host for the game address.';
     text('nightNote', upcoming ? note : online ? play : plan.message || '');
@@ -303,7 +303,9 @@
     text('nightNames', online && relay ? relay.players.split(',').join(', ') : '');
     text('nightEndpoint', online && relay ? relay.address : '');
     if (relay) {
-      text('nightSetupHelp', online ? 'Include your own Java name if you’re playing. Keep your relay running.' :
+      text('nightSetupHelp', online ? (relay.address === 'Game Harbor'
+        ? 'Include your own Java name. Once running, open Friends & chat and choose Create join address.'
+        : 'Include your own Java name if you’re playing. Keep your relay running.') :
         'Only people on your home network can join this world.');
     }
   }

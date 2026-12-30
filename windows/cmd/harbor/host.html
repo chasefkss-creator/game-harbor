@@ -232,7 +232,8 @@ Game Harbor <small style="font-size:11px;color:#c8bee4">Preview 18</small></div>
  <div><h2 id="nightHeading"></h2><p id="activity"></p></div>
  <div id="nightActions" class="row">
   <button class="nightButton primary" id="mcControls" hidden>Server controls</button>
-  <button class="nightButton" id="copy" hidden>Copy address</button>
+  <button class="nightButton" id="mcOnline" hidden>Invite online</button>
+  <button class="nightButton" id="copy" hidden>Copy LAN address</button>
   <button class="nightButton" id="save" hidden>Save now</button>
   <button class="nightButton" id="stop" hidden>Save and stop</button>
  </div>
@@ -350,7 +351,7 @@ Game Harbor <small style="font-size:11px;color:#c8bee4">Preview 18</small></div>
   <label>Who can join?
    <select id="joinMode">
     <option value="list">Only players I list</option>
-    <option value="anyone">Anyone on my home network</option>
+    <option value="anyone">Anyone on my network or with a shared address</option>
    </select>
   </label>
   <label id="playerList">Minecraft player names<input id="players" maxlength="214" placeholder="Minecraft names, separated by commas"></label>

@@ -3,10 +3,10 @@ import json
 import os
 if __package__:
     from .access import write
-    from .friend_games import minecraft_endpoint, players, relay
+    from .friend_games import BUILTIN, minecraft_endpoint, players, relay
 else:
     from access import write
-    from friend_games import minecraft_endpoint, players, relay
+    from friend_games import BUILTIN, minecraft_endpoint, players, relay
 
 
 def load(path):
@@ -33,7 +33,8 @@ def validated(values):
     for game in keys.intersection(values) - {"players"}:
         endpoint = values[game]
         parse = minecraft_endpoint if game == "minecraft" else relay
-        if not isinstance(endpoint, str) or not parse(endpoint):
+        builtin = game == "minecraft" and endpoint == BUILTIN
+        if not isinstance(endpoint, str) or (not builtin and not parse(endpoint)):
             raise ValueError(error)
         selected["HARBOR_" + game.upper() + "_RELAY"] = endpoint
     if "players" in values:

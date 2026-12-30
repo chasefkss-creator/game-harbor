@@ -25,7 +25,16 @@ func main() {
 	codeFile := flag.String("code-file", "", "Save the private registration code here instead of printing it")
 	public := flag.Bool("public", false, "Enable limited public signup with separate Linux service storage")
 	also := flag.String("also", "", "Second IPv4 address and port for the public service, for example 0.0.0.0:443")
+	gameBind := flag.String("minecraft-listen", "", "Optional public Minecraft Java TCP listener")
+	domain := flag.String("minecraft-domain", "", "Wildcard DNS suffix for temporary Java addresses")
+	first := flag.Int("guest-port-base", 0, "First of 32 private pilot guest ports, including TCP and UDP (disabled by default)")
 	flag.Parse()
+	if *first != 0 && *gameBind == "" {
+		log.Fatal("Guest ports require the Minecraft relay configuration")
+	}
+	if (*gameBind != "" || *domain != "") && (*bind == "" || *gameBind == "" || *domain == "") {
+		log.Fatal("Use -listen, -minecraft-listen and -minecraft-domain together")
+	}
 	if *public {
 		if *bind == "" || !filepath.IsAbs(*dir) {
 			log.Fatal("-public requires -listen and a separate absolute -data directory")
@@ -51,6 +60,11 @@ func main() {
 		if *public {
 			start = func(root, bind, advertise string) (*social.Service, error) {
 				return social.StartPublicAlso(root, bind, *also, advertise)
+			}
+		}
+		if *gameBind != "" {
+			start = func(root, bind, advertise string) (*social.Service, error) {
+				return social.StartGuestService(root, bind, *also, advertise, *public, *gameBind, *domain, *first)
 			}
 		}
 		service, e := start(*dir, *bind, *addr)

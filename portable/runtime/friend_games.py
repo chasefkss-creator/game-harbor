@@ -17,6 +17,7 @@ else:
     from share import pack_steps
 
 MINECRAFT_PORT = 25577
+BUILTIN = "Game Harbor"  # A launch mode, never a server address.
 
 
 def public_name(host):
@@ -61,7 +62,7 @@ def minecraft_config():
     names = os.getenv('HARBOR_MINECRAFT_PLAYERS', '')
     if not address or not names:
         return ''
-    if not minecraft_endpoint(address):
+    if address != BUILTIN and not minecraft_endpoint(address):
         raise ValueError('Check the Minecraft game relay address.')
     return json.dumps([address, ','.join(players(names))])
 
@@ -70,7 +71,7 @@ def approved_players(config):
     if not config:
         return []
     address, names = json.loads(config)
-    if not minecraft_endpoint(address):
+    if address != BUILTIN and not minecraft_endpoint(address):
         raise ValueError('Invalid Minecraft game relay.')
     return players(names)
 
@@ -101,7 +102,7 @@ def minecraft_session(root, key):
     """Read only the selected approved run. Even a stale 'running' row needs a live supervisor."""
     try:
         config = minecraft_config()
-        if not config:
+        if not config or json.loads(config)[0] == BUILTIN:
             return None
         with closing(sqlite3.connect((root / 'harbor.sqlite').as_uri() + '?mode=ro', uri=True, timeout=.5)) as db:
             row = db.execute("""SELECT r._started,n.version,n.pack FROM requests r JOIN game_night n ON r.id=n.id

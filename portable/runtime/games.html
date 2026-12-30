@@ -243,14 +243,14 @@ footer { padding-top: 19px; margin-top: 14px; border-top: 1px solid var(--line);
     <noscript>Enable JavaScript to view and save game addresses.</noscript>
     <section id="community" aria-labelledby="communityHeading">
       <h2 id="communityHeading">Friends &amp; chat</h2>
-      <p>Message friends and invite them to your running Minecraft world. Works with Game Harbor on Windows.</p>
+      <p>Invite Game Harbor friends or, on supported communities, choose Guest access to share your running Minecraft world with players who only have the game.</p>
       <div class="choices">
         <button id="openCommunity" type="button" disabled>Open Friends &amp; chat</button>
         <button id="stopCommunity" type="button" hidden>Stop Friends &amp; chat</button>
       </div>
       <p id="communityStatus" role="status"></p>
     </section>
-    <p class="info">Choose a game to save its public address for invites. Harbor won’t create or test the connection.</p>
+    <p class="info">Choose built-in Minecraft sharing or save a public address from your own relay. Built-in sharing starts only when you create a join address in Friends &amp; chat.</p>
     <fieldset id="editor" aria-label="Online game addresses" hidden disabled></fieldset>
     <p class="aside"><b>Playing at home?</b> Leave these settings alone. Valheim Crossplay uses a join code and needs no address here.</p>
     <footer id="actions" hidden>
@@ -303,7 +303,11 @@ footer { padding-top: 19px; margin-top: 14px; border-top: 1px solid var(--line);
   </details>
 </template>
 <template id="approval">
-  <label class="wide">Public Minecraft address
+  <div class="wide">
+    <button type="button" id="useHarbor">Use Game Harbor</button>
+    <p>For communities with built-in sharing, choose Game Harbor and enter approved names. After starting Game Night, open Friends &amp; chat to create a temporary join address.</p>
+  </div>
+  <label class="wide">Minecraft relay or public address
     <input class="host" placeholder="play.example.org" spellcheck="false" autocapitalize="off" autocomplete="off">
     <span>Paste the full address. Keep the port if the relay includes one, like play.example.org:31042.</span>
   </label>
@@ -340,6 +344,7 @@ footer { padding-top: 19px; margin-top: 14px; border-top: 1px solid var(--line);
       /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(host);
   }
   function checkMinecraft(address) {
+    if (address === "Game Harbor") return "";
     if (!address) return 'Add the public address from your Minecraft tunnel.';
     const [host, port, extra] = address.split(':');
     if (extra !== undefined || /[\/?#@]/.test(address)) {
@@ -367,6 +372,13 @@ footer { padding-top: 19px; margin-top: 14px; border-top: 1px solid var(--line);
     game.feedback = section.querySelector('.feedback');
     game.feedback.id = game.key + '-error';
     for (const input of fields.querySelectorAll('input')) input.setAttribute('aria-describedby', game.feedback.id);
+    if (game.key === 'minecraft') {
+      fields.querySelector('#useHarbor').onclick = () => {
+        game.host.value = 'Game Harbor';
+        update();
+        $('#players').focus();
+      };
+    }
     if (game.number) {
       game.host.setAttribute('aria-label', game.title + ' public hostname or IPv4');
       game.number.setAttribute('aria-label', game.title + ' port');

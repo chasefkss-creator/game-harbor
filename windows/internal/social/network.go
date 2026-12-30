@@ -59,6 +59,7 @@ func keys(root string) (credentials, error) {
 }
 
 type Service struct {
+	gate     *minecraftGate
 	Code     string
 	hub      *Hub
 	listener net.Listener
@@ -86,6 +87,9 @@ func StartPublicAlso(root, bind, also, advertise string) (*Service, error) {
 	return startService(root, bind, also, advertise, true)
 }
 func startService(root, bind, also, advertise string, public bool) (*Service, error) {
+	return startWithGate(root, bind, also, advertise, public, nil)
+}
+func startWithGate(root, bind, also, advertise string, public bool, gate *minecraftGate) (*Service, error) {
 	if also != "" && !public {
 		return nil, denied
 	}
@@ -163,11 +167,14 @@ func startService(root, bind, also, advertise string, public bool) (*Service, er
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	config := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13}
-	s := &Service{Code: code, hub: hub, stats: hub.relay.stats, cancel: cancel, done: make(chan struct{}), lock: lock}
+	s := &Service{gate: gate, Code: code, hub: hub, stats: hub.relay.stats, cancel: cancel, done: make(chan struct{}), lock: lock}
 	var listener net.Listener = raw
 	if public {
 		limits := &publicListener{Listener: raw, ctx: ctx, meter: meter, sources: map[string]*trafficWindow{}}
 		listener = limits
+		if gate != nil {
+			gate.Listener = publicDoor{gate.Listener, limits}
+		}
 		if second != nil {
 			s.also = tls.NewListener(publicDoor{second, limits}, config)
 		}
@@ -199,6 +206,9 @@ func (s *Service) rotate(root string) error {
 }
 func (s *Service) Close() {
 	s.cancel()
+	if s.gate != nil {
+		s.gate.Close()
+	}
 	s.listener.Close()
 	if s.also != nil {
 		s.also.Close()
@@ -246,6 +256,9 @@ func (s *Service) serve(ctx context.Context) {
 	}()
 	var doors sync.WaitGroup
 	defer doors.Wait()
+	if s.gate != nil {
+		doors.Go(func() { s.acceptMinecraft(ctx) })
+	}
 	if s.also != nil {
 		doors.Go(func() { s.accept(ctx, s.also, slots, &sources) })
 	}
@@ -347,6 +360,10 @@ func (s *Service) handle(ctx context.Context, c net.Conn) {
 	if read(c, &p, 8192) != nil {
 		return
 	}
+	if p.Request.Op == "mcShare" || p.Request.Op == "guestShare" {
+		s.shareMinecraft(ctx, c, p)
+		return
+	}
 	if p.Request.Op == "stream" {
 		s.stream(ctx, c, p)
 		return
@@ -360,6 +377,8 @@ func (s *Service) handle(ctx context.Context, c net.Conn) {
 			v.Error = e.Error()
 		}
 	}
+	v.MinecraftSharing = s.gate != nil
+	v.GuestPorts = s.gate != nil && s.gate.ports != nil
 	frame(c, v)
 }
 
@@ -419,7 +438,7 @@ func (s *Service) stream(ctx context.Context, c net.Conn, p packet) {
 			return
 		}
 	}
-	place, side, d, reason := h.admitStream(p, c)
+	place, side, d, reason := s.admitGameStream(p, c)
 	reply := func() error {
 		if p.Request.Reasons {
 			return frame(c, streamReply{OK: reason == "", Reason: reason})

@@ -232,7 +232,9 @@ class CommunityRooms(unittest.TestCase):
             self.assertEqual(paused["Rooms"][0]["Address"], "")
             self.assertTrue(paused["Rooms"][0]["Restricted"])
             parent.home_paused = False
-            self.assertEqual(community.report(), active)
+            cached = community.report()
+            self.assertTrue(cached["Rooms"][0].pop("Stale"))
+            self.assertEqual(cached, active)
             parent.harbor.bind = parent.room_bind = "192.168.2.9"
             self.assertEqual(community.rooms(), [])
             parent.harbor.bind = parent.room_bind = address

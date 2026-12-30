@@ -1398,6 +1398,7 @@ function requestCard(r, index) {
       ${saved && !resumable ? '<p>To resume this modded world, use Game Harbor on a Windows PC with direct start.</p>' : ''}
       ${r.status === 'running' ? '<div class="join">' + (r.address ?
         '<span>Home network</span><code>' + esc(r.address) + '</code><button class="copy">Copy address</button>' : '') +
+        (state.owner && r.game === 'minecraft' && r.address ? '<a href="/games#community">Invite online</a>' : '') +
         (state.owner ? inviteActions(true, !!r.share) : '') + '</div>' : ''}
     </div>
     ${active && r.status !== 'stopping' ? '<button class="stop">' + (r.status === 'pending' ? 'Cancel request' : 'Stop server') + '</button>' : ''}

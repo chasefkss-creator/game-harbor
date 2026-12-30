@@ -20,6 +20,7 @@ from open_door import OpenDoor
 from world_story import WorldStory
 from dedicated import Dedicated
 from friends import FriendLinks
+import friend_games
 from harbor import Harbor, VERSION, _public
 from game_night import GameNight
 import share
@@ -82,15 +83,24 @@ def minecraft_rooms(harbor, address=None):
     props, allowed = folder/"server.properties", folder/"whitelist.json"
     if props.is_symlink() or allowed.is_symlink():
         raise ValueError("Unexpected server settings.")
-    mode = [line for line in props.read_text().splitlines() if line.startswith("white-list=")]
+    settings = props.read_text().splitlines()
+    mode = [line for line in settings if line.startswith("white-list=")]
     if mode not in (["white-list=true"], ["white-list=false"]):
         raise ValueError("Unknown player restrictions.")
     restricted = mode == ["white-list=true"]
     players = [str(entry["name"]) for entry in json.loads(allowed.read_text())] if restricted else []
+    config = row["_friend_game"]
+    verified = bool(restricted and config and friend_games.verified(folder, friend_games.approved_players(config)))
+    if not restricted and not config and row["actor"] == OWNER:
+        required = {"online-mode": "true", "enable-rcon": "false", "enable-query": "false",
+                    "server-port": str(item["port"]), "server-ip": address, "white-list": "false"}
+        verified = all([line.strip() for line in settings if line.strip().startswith(key+"=")] == [key+"="+value]
+                       for key, value in required.items())
     family, loader_version = invite_loader(item)
     pack = item.get("pack_title") or ("Vanilla" if family == "vanilla" else item["loader"])
     return [dict(Game="Minecraft", Session=row["id"], Version=item["version"], Address=item["address"],
-                 Loader=family, LoaderVersion=loader_version, SyncCode=item.get("syncCode", ""), Pack=pack.encode()[:120].decode(errors="ignore"), Restricted=restricted, Players=players)]
+                 Loader=family, LoaderVersion=loader_version, SyncCode=item.get("syncCode", ""), Pack=pack.encode()[:120].decode(errors="ignore"), Restricted=restricted, Players=players,
+                 Verified=verified)]
 
 
 class Community:
@@ -226,7 +236,7 @@ class Community:
             except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
                 last, seen, cached = self.known.get(source, (None, 0, []))
                 if last == address and time.monotonic() - seen <= 300:
-                    found += cached
+                    found += [dict(item, Stale=True) for item in cached]
                 continue
             current = []
             codes = {}

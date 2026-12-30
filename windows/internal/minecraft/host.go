@@ -587,3 +587,35 @@ func (o *serverOutput) Write(data []byte) (int, error) {
 	}
 	return size, nil
 }
+
+// CanShare requires the launched world's actual Java settings and, for restricted worlds, approved
+// players. Recheck before forwarding a new connection.
+func (w World) CanShare(root string) bool {
+	if !w.Anyone && len(w.Players) == 0 {
+		return false
+	}
+	dir := w.directory(root)
+	if !w.Anyone && !whitelistContains(filepath.Join(dir, "whitelist.json"), w.Players) {
+		return false
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "server.properties"))
+	if err != nil {
+		return false
+	}
+	required := map[string]string{"online-mode": "true", "white-list": strconv.FormatBool(!w.Anyone), "enforce-whitelist": strconv.FormatBool(!w.Anyone), "enable-rcon": "false", "enable-query": "false"}
+	for _, line := range strings.Split(string(raw), "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if expected, needed := required[k]; needed {
+			if !ok || expected == "" || v != expected {
+				return false
+			}
+			required[k] = ""
+		}
+	}
+	for _, v := range required {
+		if v != "" {
+			return false
+		}
+	}
+	return true
+}

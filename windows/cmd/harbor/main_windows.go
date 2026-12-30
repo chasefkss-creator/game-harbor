@@ -107,6 +107,28 @@ func main() {
 	a := &app{home: home, window: window, host: minecraft.New(), packs: append([]minecraft.Pack{minecraft.Vanilla("")}, minecraft.Presets()...)}
 	defer a.stopTerraria()
 	a.community.Home = home
+	a.community.GameRunning = func(r social.Room) bool {
+		if r.Game == "Terraria" {
+			live, ok := a.terrariaRoom()
+			return ok && live.Session == r.Session && live.Address == r.Address
+		}
+		game := Palworld
+		if r.Game == "Project Zomboid" {
+			game = Zomboid
+		} else if r.Game != "Palworld" {
+			return false
+		}
+		dedicatedMu.Lock()
+		defer dedicatedMu.Unlock()
+		live := dedicatedRuns[game]
+		return live != nil && live.cancel != nil && live.Session == r.Session && live.Endpoint == r.Address && strings.HasPrefix(live.Status, "Running ")
+	}
+	a.community.MinecraftRunning = func(r social.Room, anyone bool) bool {
+		a.gate.Lock()
+		defer a.gate.Unlock()
+		state := a.host.Status()
+		return state.State == "running" && state.Address == r.Address && a.live.Session == r.Session && !a.trialActive() && a.world.Anyone == anyone && a.world.CanShare(a.home)
+	}
 	defer a.community.Close()
 	// Only the embedded document knows this per-launch capability.
 	var nonce [24]byte

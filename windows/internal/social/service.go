@@ -91,6 +91,10 @@ type Hub struct {
 	resuming           map[string]int64
 }
 type View struct {
+	GuestPorts                         bool   `json:",omitempty"`
+	GuestAddress                       string `json:",omitempty"`
+	MinecraftSharing                   bool   `json:",omitempty"`
+	MinecraftAddress                   string `json:",omitempty"`
 	Public                             bool
 	Me                                 Person
 	Visible                            bool

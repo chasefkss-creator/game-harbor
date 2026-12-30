@@ -18,8 +18,12 @@ import (
 const PublicCommunity = "GH7/155.138.135.102:18880/20d829e8e7e5d743d695430260c76afcfdb4d6f96b57d759f892a568f75b7249/public-register-v1"
 
 type Client struct {
-	outgoing bool
-	pack     *localPack
+	GameRunning func(Room) bool
+	// MinecraftRunning must check the live local session, address and requested access mode.
+	MinecraftRunning func(room Room, anyone bool) bool
+	sharing          *mcShare
+	outgoing         bool
+	pack             *localPack
 	// Companion disables all local hosting, game launch and relay listeners.
 	// Set it before the first Handle call and leave it fixed for the client's lifetime.
 	Companion bool
@@ -31,6 +35,12 @@ type Client struct {
 	beat      context.CancelFunc
 }
 type Screen struct {
+	GuestGames        []Room         `json:",omitempty"`
+	GuestSession      string         `json:",omitempty"`
+	GuestAnyone       bool           `json:",omitempty"`
+	GuestUntil        int64          `json:",omitempty"`
+	GuestPackURL      string         `json:",omitempty"`
+	ShareSession      string         `json:",omitempty"`
 	Comparison        *ModComparison `json:",omitempty"`
 	pendingComparison func() (ModComparison, error)
 
@@ -57,6 +67,7 @@ func (c *Client) Close() {
 	}
 }
 func (c *Client) stop() {
+	c.stopSharing()
 	c.outgoing = false
 	c.dropPack()
 	if c.beat != nil {
@@ -113,7 +124,7 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 		if c.Companion {
 			return result, denied
 		}
-		if c.outgoing || len(c.streams) != 0 || c.pack != nil {
+		if c.sharing != nil || c.outgoing || len(c.streams) != 0 || c.pack != nil {
 			return result, errors.New("Close active invitations and pack setup before switching communities.")
 		}
 		useAlt = q.Op == "selectOnline"
@@ -198,7 +209,7 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 		return result, nil
 	}
 
-	if q.Op == "heartbeat" || q.Op == "stream" {
+	if q.Op == "guestShare" || q.Op == "mcShare" || q.Op == "heartbeat" || q.Op == "stream" {
 		return result, denied
 	}
 	if q.Op == "register" || q.Op == "link" || q.Op == "recover" {
@@ -253,6 +264,13 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 	}
 	result.LocalOnly = homeCode(l.Address)
 	local := q
+	if q.Op == "stopSharing" {
+		c.stopSharing()
+		q = Request{Op: "poll"}
+	}
+	if q.Op == "shareGame" || q.Op == "shareMinecraft" || q.Op == "sharePublicMinecraft" {
+		q = Request{Op: "poll"}
+	}
 	if local.Op == "compareInvite" || steamOp(local.Op) || local.Op == "play" || local.Op == "matches" || localPackOp(local.Op) {
 		q = Request{Op: "poll"}
 	}
@@ -368,6 +386,9 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 	}
 	result.View = v
 	result.Rooms = rooms
+	if err := c.shareState(l, local, &result); err != nil {
+		return result, err
+	}
 	if !c.Companion {
 		c.syncBridges(l, &result, asked)
 	}

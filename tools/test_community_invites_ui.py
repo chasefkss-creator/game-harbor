@@ -28,6 +28,13 @@ CHECK = r"""
   invite('busy',{Game:'Palworld',World:'Guest',Address:'',Relay:true}),
   invite('crazy',{Version:'1.16.5',Pack:'Crazy Craft',Session:pin})
  ]};
+ state.Rooms=[{...room,Version:'1.16.5',Loader:'forge',LoaderVersion:'36.2.39',Pack:'Crazy Craft'}];
+ state.Rooms.push({Game:'Valheim',Session:'vh',Address:'Join code 123456'});
+ state.GuestGames=['Terraria','Palworld','Project Zomboid'].map((Game,i)=>({Game,Session:'g'+i,Address:'192.168.1.5:9999'}));
+ state.MinecraftSharing=true;state.ShareSession=room.Session;
+ state.GuestUntil=Date.now()/1000+7200;
+ state.GuestPackURL='https://modrinth.com/modpack/XwZZEnUI/version/3GU7BA0G';
+ window.confirm=()=>true;
  state.JoinProblems={busy:'Game port busy.'};
  const received={ID:'right',Version:room.Version,...forge,VerifiedRelease:true};
  const profiles=[received,{...received,ID:'manual',VerifiedRelease:false},
@@ -36,6 +43,9 @@ CHECK = r"""
  const actions=[];
  startCommunity(async request=>{
   actions.push(request.Op);
+  if(['shareMinecraft','sharePublicMinecraft'].includes(request.Op)&&request.Room.Session===room.Session)state.MinecraftAddress='sample.play.example.org';
+  if(request.Op==='shareGame'){state.GuestSession=request.Room.Session;state.GuestAddress='192.0.2.1:31000'}
+  if(request.Op==='stopSharing'){state.GuestAddress='';state.GuestSession='';state.MinecraftAddress='';state.GuestAnyone=true}
   if(request.Op==='checkSteam')return {SteamStatus:'Found 1 of 2 Workshop folders.'};
   if(request.Op==='matches')return {Profiles:profiles};
   if(request.Op==='join')state.Invites.find(i=>i.ID===request.ID).Accepted=true;
@@ -46,6 +56,29 @@ CHECK = r"""
   return structuredClone(state);
  });
  await flush();
+ const sharing=label=>[...document.querySelectorAll('#socialFriends button')].find(b=>b.textContent===label);
+ sharing('Create join address').click();await flush();
+ assert(sharing('Copy address')&&document.querySelector('#socialFriends').textContent.includes('sample.play.example.org'),'shared address');
+ let copied='';
+ const priorCopy=document.execCommand;
+ document.execCommand=op=>{copied=document.body.lastElementChild.value;return op==='copy'};
+ sharing('Copy guest invite').click();await flush();
+ document.execCommand=priorCopy;
+ assert(['Minecraft Java 1.16.5','Forge 36.2.39',state.GuestPackURL,'No Game Harbor account','sample.play.example.org','Expires'].every(v=>copied.includes(v))&&!copied.includes(room.Address),'guest instructions or privacy');
+ sharing('Stop sharing').click();await flush();
+ assert(sharing('Create join address')&&!sharing('Stop sharing'),'revoked');
+ assert(document.querySelector('#socialFriends').textContent.includes('Anyone with the address can join.'),'show open access');
+ sharing('Create join address').click();await flush();
+ assert(actions.at(-1)==='sharePublicMinecraft'&&!document.querySelector('#socialFriends').textContent.includes('Only approved Java accounts'),'explicit public sharing');
+ sharing('Stop sharing').click();await flush();
+ assert(sharing('Copy Valheim invite'),'Valheim crossplay invite');
+ for(const game of ['Terraria','Palworld','Project Zomboid']){
+  sharing('Share '+game).click();await flush();
+  const msg=document.querySelector('#socialFriends').textContent;
+  assert(sharing('Copy guest invite')&&msg.includes('192.0.2.1')&&!msg.includes('192.168.1.5')&&msg.includes('31000'),'guest route '+game);
+  assert(msg.includes('http://192.0.2.1:31000/join')===(game!=='Terraria'),'network confirmation '+game);
+  sharing('Stop sharing').click();await flush();
+ }
  document.querySelectorAll('#socialTabs button')[2].click();
  const card=n=>document.querySelector('#liveInvites').children[n];
  const button=(n,title)=>[...card(n).querySelectorAll('button')].find(b=>b.textContent===title);

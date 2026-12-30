@@ -418,7 +418,7 @@ class PackChoice(unittest.TestCase):
             self.h._prepare(self.h._get(db, item["id"]))
             db.execute("UPDATE requests SET status='running' WHERE id=?", (item["id"],))
         directory = self.root/item["id"]
-        (directory/"server.properties").write_text("white-list=false\n")
+        properties = (directory/"server.properties").read_text()
         net = dict(address=self.h.bind, subnet="10.0.0.0/24")
         games = SimpleNamespace(harbor=self.h, access=SimpleNamespace(), terraria=MagicMock(),
                                 valheim=MagicMock(), dedicated=MagicMock())
@@ -427,6 +427,13 @@ class PackChoice(unittest.TestCase):
         with (self.root/"active.lock").open("ab") as lock, patch.dict(os.environ, {}):
             fcntl.flock(lock, fcntl.LOCK_EX)
             room, = app.minecraft_rooms(self.h)
+            self.assertTrue(room["Verified"])
+            self.assertFalse(room["Restricted"])
+            for untrusted in ("white-list=false\n", properties.replace("online-mode=true", "online-mode=false"),
+                              properties.replace("enable-rcon=false", "enable-rcon=true")):
+                (directory/"server.properties").write_text(untrusted)
+                self.assertFalse(app.minecraft_rooms(self.h)[0]["Verified"])
+            (directory/"server.properties").write_text(properties)
             host.home_state(games, net)
             before = community.report()
             self.assertEqual(before, dict(IP=net["address"], Rooms=[room]))

@@ -343,7 +343,8 @@ class GameNight:
                     version=plan["version"], going=names("in"), maybe=names("maybe"), unread=unread,
                     mine=votes.get(member, ""), message=message, address=address,
                     link=links[0]["link"] if links else "", links=links, online=online,
-                    instant=bool(plan["instant"]), approvedOnly=bool(plan["route"]))
+                    instant=bool(plan["instant"]), approvedOnly=bool(plan["route"]),
+                    builtin=bool(plan["route"] and json.loads(plan["route"])[0] == friend_games.BUILTIN))
 
     def view(self, actor, scope, token):
         member = self._member(actor, scope, token)

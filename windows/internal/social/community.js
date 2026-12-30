@@ -128,6 +128,43 @@ function startCommunity(rpc, phone=null, getPrism=null){
    l.help.hidden=!failed;
   }
  }
+ function guestServers(list,s){
+  for(const r of s.Rooms||[]){
+   if(r.Game!=='Valheim')continue;
+   const box=card(list,'Guest access · Valheim');
+   const code=/^Join code ([0-9]{6})$/.exec(r.Address)?.[1];
+   if(!code){box.append(node('p','Choose Online · Crossplay when starting the server to get a guest join code.'));continue}
+   const invite=['Valheim · Crossplay','Join Game → Add server → Join code '+code,
+    'Ask the host for the password. No Game Harbor account needed.',r.Requirements].filter(Boolean).join('\n');
+   box.append(node('p','Join code '+code+' · Send the server password separately.'));
+   row(box).append(copy('Copy Valheim invite',invite),copy('Copy join code',code));
+  }
+  for(const r of s.GuestGames||[]){
+   const box=card(list,'Guest access · '+r.Game+(r.World?' · '+r.World:''));
+   const udp=r.Game!=='Terraria';
+   if(s.GuestAddress&&s.GuestSession===r.Session){
+    const [ip,port]=s.GuestAddress.split(':');
+    const until=new Date(s.GuestUntil*1000);
+    const steps=[
+     [r.Game,r.Version].filter(Boolean).join(' · '),
+     'No Game Harbor account needed. Ask the host for any game password separately.',
+     udp?'On the gaming PC, open http://'+s.GuestAddress+'/join and choose Allow game connection. No password is needed on that page.':'',
+     r.Game==='Palworld'?'Join Multiplayer Game → '+s.GuestAddress:
+     (udp?'Join':'Multiplayer → Join via IP')+' · IP '+ip+' · Port '+port,
+     r.Game==='Project Zomboid'?'Use a separate in-game username and password.':'',
+     r.Workshop?'Steam Workshop IDs: '+r.Workshop:'',
+     'Expires '+until.toUTCString()+' or when the host stops sharing.'
+    ].filter(Boolean);
+    for(const line of steps)box.append(node('p',line));
+    row(box).append(copy('Copy guest invite',steps.join('\n')),copy('Copy IP',ip),copy('Copy port',port),button('Stop sharing',()=>run('stopSharing')));
+   }else if(s.GuestAddress||s.MinecraftAddress){
+    box.append(node('p','Stop the current guest address to share this server.'));
+   }else{
+    box.append(node('p','Share for up to two hours. Use a game password and send it separately.'+(udp?' Guests confirm their network in a browser before joining.':' Guests join by IP and port.')));
+    row(box).append(button('Share '+r.Game,()=>confirm('Make this '+r.Game+' server reachable over the internet? Anyone with the invite can try to join. The relay can see game traffic.')&&run('shareGame',{Room:{Game:r.Game,Session:r.Session}}),true));
+   }
+  }
+ }
  function render(){
   const s=state,me=s.Me?.Name,alerts=s.Alerts||0;
   $('welcome').hidden=!!me;$('signedIn').hidden=!me;
@@ -157,6 +194,36 @@ function startCommunity(rpc, phone=null, getPrism=null){
    $(id+'Page').hidden=page!==id;return b;
   }));
   const list=$('socialFriends');list.replaceChildren();
+  if(!phone)guestServers(list,s);
+  if(!phone && s.MinecraftSharing){
+   const world=s.Rooms?.find(r=>r.Game==='Minecraft'&&(!s.ShareSession||r.Session===s.ShareSession));
+   if(world){
+    const box=card(list,'Guest access · '+(world.Pack||'Minecraft Java'));
+    const access=s.GuestAnyone?'Anyone with the address can join.':'Only approved Java accounts can join.';
+    if(s.MinecraftAddress){
+     const until=new Date(s.GuestUntil*1000);
+     const pack=s.GuestPackURL ? 'Use this exact modpack release: '+s.GuestPackURL :
+       world.Loader==='vanilla'||world.Pack==='Vanilla' ? '' : 'Ask the host for the matching mods before joining.';
+     const invite=[
+       ['Minecraft Java '+world.Version,loaderLabel(world)].filter(Boolean).join(' · '),
+       access,'Sign in to Minecraft Java. No Game Harbor account or app needed.',
+       pack,'Multiplayer → Direct Connection',s.MinecraftAddress,
+       'Expires '+until.toUTCString()+' or when the host stops sharing.'
+     ].filter(Boolean).join('\n');
+     box.append(node('p',s.MinecraftAddress),node('p','Expires '+until.toLocaleString()+'. Keep Game Harbor open. '+access));
+     const preview=node('details');preview.append(node('summary','Preview guest invite'));
+     for(const line of invite.split('\n'))preview.append(node('p',line));
+     box.append(preview);
+     row(box).append(copy('Copy guest invite',invite),copy('Copy address',s.MinecraftAddress),button('Stop sharing',()=>run('stopSharing')));
+    }else if(s.GuestAddress){
+     box.append(node('p','Stop the current guest address to share this world.'));
+    }else if(s.ShareSession){
+     box.append(node('p',access+' Guests need Minecraft Java and matching mods. No Game Harbor account or app needed. The address lasts up to two hours.'));
+     const consent=access+' Anyone with the address can check server status. The relay operator can see game traffic. Create this address?';
+     row(box).append(button('Create join address',()=>confirm(consent)&&run(s.GuestAnyone?'sharePublicMinecraft':'shareMinecraft',{Room:{Session:s.ShareSession}}),true));
+    }else box.append(node('p','Waiting for Game Harbor to verify this world’s connection and player settings.'));
+   }
+  }
   if(s.Hosted){const admin=node('details');admin.append(node('summary','Manage home community'));list.append(admin);admin.append(button('Share community code',()=>run('code')),button('Replace code',()=>confirm('Invalidate the old registration code? Signed-in users keep access.')&&run('rotate')));}
   for(const n of s.Incoming||[])row(card(list,n+' wants to be friends')).append(action('Accept','accept',n),action('Decline','remove',n),action('Block','block',n));
   for(const n of s.Outgoing||[])row(card(list,'Waiting for '+n)).append(action('Cancel request','remove',n));
@@ -402,5 +469,5 @@ function startCommunity(rpc, phone=null, getPrism=null){
  $('chatText').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)$('sendMessage').click()};
  run('poll');setInterval(()=>{if(!phone||!document.hidden)run('poll')},4500);
  if(!phone)setInterval(()=>{if(['checking','installing','ready'].includes(state.PackJob?.State))run('poll')},1250);
- if(phone)return {navigate, refresh:()=>run('poll')};
+ return {navigate, refresh:()=>run('poll')};
 }

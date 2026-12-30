@@ -309,7 +309,7 @@ function copyText(value) {
 on("copy",async () => {
   copyText(address);
   el("copy").textContent = "Copied";
-  setTimeout(() => el("copy").textContent = "Copy address",1800);
+  setTimeout(() => el("copy").textContent = "Copy LAN address",1800);
 });
 async function refresh() {
   const s = await call("status");
@@ -320,6 +320,7 @@ async function refresh() {
   el("liveBar").hidden=s.state==="stopped";
   el("nightHeading").textContent="Minecraft · "+s.state[0].toUpperCase()+s.state.slice(1);
   el("activity").textContent = [address,s.message].filter(Boolean).join(" · ");
+  el("mcOnline").hidden = !address || s.state!=="running";
   el("copy").hidden = !address || s.state==="trial";
   inviteButton(el("copy"), "Minecraft Java "+s.version, s.state==="running" ? address : "", "Choose Multiplayer → Direct Connection.");
   el("mcControls").hidden = s.state!=="running";if(el("mcPanel")?.open)updateMcPanel(s);
@@ -337,7 +338,7 @@ function inviteButton(after,game,endpoint,hint="") {
     button=document.createElement("button");
     button.type="button";
     button.className="nightButton";
-    button.textContent="Copy invite";
+    button.textContent=after.id==="copy"?"Copy LAN invite":"Copy invite";
     after.after(button);
     after.invite=button;
   }
@@ -346,7 +347,7 @@ function inviteButton(after,game,endpoint,hint="") {
     const message=[game+" is running.",endpoint.startsWith("Join code") ? endpoint : "Home network address: "+endpoint,hint].filter(Boolean).join("\n");
     try {copyText(message);button.textContent="Copied";}
     catch {button.textContent="Copy failed";report(message);}
-    setTimeout(()=>button.textContent="Copy invite",1800);
+    setTimeout(()=>button.textContent=after.id==="copy"?"Copy LAN invite":"Copy invite",1800);
   };
 }
 for(const id of ["openFriend","returnFriend"]) on(id,async()=>{
@@ -360,7 +361,12 @@ for(const id of ["openFriend","returnFriend"]) on(id,async()=>{
 });
 function initializeDashboard(){
  el('openPackHelper').onclick=async()=>{try{await call("packHelper");el("helperMsg").textContent="Check your browser. Paste the host’s code there and review the pack before importing."}catch(e){el("helperMsg").textContent=String(e)}}
-  startCommunity(communityRequest,null,()=>call("getPrism"));
+  const friendsPanel=startCommunity(communityRequest,null,()=>call("getPrism"));
+  el("mcOnline").onclick=()=>{
+    visit("paired","Friends & chat");
+    friendsPanel.navigate("friends");
+    friendsPanel.refresh();
+  };
   renderFriends(el("access"));
   setupNavigation();
   load("").then(()=>{
