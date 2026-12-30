@@ -88,16 +88,19 @@ func (m *mcShare) serveDatagrams(l login, id string) {
 // Unlike a private invitation, a guest stream exists only after Accept.
 // Connect immediately so a server-first greeting can reach the guest.
 func (m *mcShare) serveTCP(l login, id string, check func(Room) bool) {
+	m.carryTCP(l, id, "tcp4", m.room.Address, func() bool { return check(m.room) })
+}
+func (m *mcShare) carryTCP(l login, id, network, address string, check func() bool) {
 	remote, _, _ := l.stream(m.ctx, id)
 	if remote == nil {
 		return
 	}
 	defer remote.Close()
-	if !check(m.room) {
+	if !check() {
 		return
 	}
 	dialer := net.Dialer{Timeout: 3 * time.Second}
-	local, e := dialer.DialContext(m.ctx, "tcp4", m.room.Address)
+	local, e := dialer.DialContext(m.ctx, network, address)
 	if e != nil {
 		return
 	}

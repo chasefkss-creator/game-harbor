@@ -72,7 +72,9 @@ type bridge struct {
 func (b *bridge) close() {
 	b.cancel()
 	for _, p := range b.ports {
-		p.sock.Close()
+		if p != nil { // a TCP mapping has no UDP socket
+			p.sock.Close()
+		}
 	}
 	if b.listener != nil {
 		b.listener.Close()

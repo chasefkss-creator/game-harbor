@@ -15,6 +15,7 @@ type mcShare struct {
 	address string
 	room    Room
 	anyone  bool
+	custom  *customShare // any other server, see custom_share.go
 }
 
 // Only describe the local session. Never include community credentials,
@@ -43,6 +44,10 @@ func (c *Client) stopSharing() {
 func (c *Client) shareState(l login, q Request, s *Screen) error {
 	s.MinecraftAddress = ""
 	s.GuestAddress = ""
+	s.Mapped = nil
+	if err := c.customState(l, q, s); err != nil {
+		return err
+	}
 	if c.GameRunning != nil || q.Op == "shareGame" {
 		if err := c.directState(l, q, s); err != nil {
 			return err
@@ -113,7 +118,7 @@ func (c *Client) shareState(l login, q Request, s *Screen) error {
 		cancel()
 		return errors.New("Unable to share this world. Check the server and try again.")
 	}
-	m := &mcShare{ctx, cancel, v.MinecraftAddress, r, anyone}
+	m := &mcShare{ctx: ctx, cancel: cancel, address: v.MinecraftAddress, room: r, anyone: anyone}
 	c.sharing = m
 	m.describe(s)
 	go m.watch(check)

@@ -27,7 +27,7 @@ func main() {
 	also := flag.String("also", "", "Second IPv4 address and port for the public service, for example 0.0.0.0:443")
 	gameBind := flag.String("minecraft-listen", "", "Optional public Minecraft Java TCP listener")
 	domain := flag.String("minecraft-domain", "", "Wildcard DNS suffix for temporary Java addresses")
-	first := flag.Int("guest-port-base", 0, "First of 32 private pilot guest ports, including TCP and UDP (disabled by default)")
+	first := flag.Int("guest-port-base", 0, "First of 32 private pilot guest ports, including TCP and UDP. The last serves the confirmation page (disabled by default)")
 	flag.Parse()
 	if *first != 0 && *gameBind == "" {
 		log.Fatal("Guest ports require the Minecraft relay configuration")

@@ -25,6 +25,9 @@ type Request struct {
 	Reasons                                                    bool `json:",omitempty"` // stream: reply with a streamReply
 	Room                                                       Room
 	Active                                                     []string
+	Mappings                                                   []GuestMapping `json:",omitempty"` // guestMap
+	SamePorts                                                  bool           `json:",omitempty"` // guestMap
+	Custom                                                     *CustomRequest `json:",omitempty"` // shareCustom, never sent on
 }
 type Room struct {
 	Workshop                              string `json:",omitempty"`
@@ -91,10 +94,12 @@ type Hub struct {
 	resuming           map[string]int64
 }
 type View struct {
-	GuestPorts                         bool   `json:",omitempty"`
-	GuestAddress                       string `json:",omitempty"`
-	MinecraftSharing                   bool   `json:",omitempty"`
-	MinecraftAddress                   string `json:",omitempty"`
+	GuestPorts                         bool            `json:",omitempty"`
+	GuestAddress                       string          `json:",omitempty"`
+	Mappings                           *MappingSupport `json:",omitempty"` // the service accepts guestMap
+	Mapped                             *MappedShare    `json:",omitempty"` // answer to guestMap
+	MinecraftSharing                   bool            `json:",omitempty"`
+	MinecraftAddress                   string          `json:",omitempty"`
 	Public                             bool
 	Me                                 Person
 	Visible                            bool

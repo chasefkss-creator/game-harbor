@@ -41,11 +41,21 @@ CHECK = r"""
   {...received,ID:'fabric',Loader:'fabric'},{...received,ID:'wrong',LoaderVersion:'47.2.18'},
   {...received,ID:'old',Version:'1.19'},{ID:'plain',Version:room.Version,Loader:'vanilla'}];
  const actions=[];
+ let custom=null,asked='';
+ const servers=[
+  {PID:8,Process:'FactoryServer',Game:'Satisfactory',Same:true,Ports:[{Proto:'tcp',Port:7777,Hint:true},{Proto:'udp',Port:7777,Hint:true},
+   {Proto:'tcp',Port:8888,Hint:true},{Proto:'udp',Port:9000},{Proto:'udp',Port:9001},{Proto:'tcp',Port:25575,Refused:'This port is commonly a game’s admin controls.'}]},
+  {PID:0,Ports:[{Proto:'udp',Port:19132}]},
+  {PID:9,Process:'<img src=x onerror=alert(1)>',Ports:[{Proto:'tcp',Port:5000}]},
+  {PID:10,Process:'postgres',Ports:[{Proto:'tcp',Port:5432,Refused:'This port is commonly a database.'}]}];
  startCommunity(async request=>{
   actions.push(request.Op);
   if(['shareMinecraft','sharePublicMinecraft'].includes(request.Op)&&request.Room.Session===room.Session)state.MinecraftAddress='sample.play.example.org';
   if(request.Op==='shareGame'){state.GuestSession=request.Room.Session;state.GuestAddress='192.0.2.1:31000'}
-  if(request.Op==='stopSharing'){state.GuestAddress='';state.GuestSession='';state.MinecraftAddress='';state.GuestAnyone=true}
+  if(request.Op==='findServers')return {LocalServers:servers};
+  if(request.Op==='shareCustom'){custom=request.Custom;state.Custom={Name:custom.Name,Process:'FactoryServer',Game:'Satisfactory',IP:'192.0.2.1',
+   Page:'http://192.0.2.1:32031/join/SECRETPATH',Until:state.GuestUntil,Ports:custom.Ports.map(p=>({...p,Public:p.Port===7777?32004:32005}))}}
+  if(request.Op==='stopSharing'){delete state.Custom;state.GuestAddress='';state.GuestSession='';state.MinecraftAddress='';state.GuestAnyone=true}
   if(request.Op==='checkSteam')return {SteamStatus:'Found 1 of 2 Workshop folders.'};
   if(request.Op==='matches')return {Profiles:profiles};
   if(request.Op==='join')state.Invites.find(i=>i.ID===request.ID).Accepted=true;
@@ -79,6 +89,39 @@ CHECK = r"""
   assert(msg.includes('http://192.0.2.1:31000/join')===(game!=='Terraria'),'network confirmation '+game);
   sharing('Stop sharing').click();await flush();
  }
+ // Share another game: hidden without guest ports, then find, choose, confirm, copy, stop.
+ const friends=document.querySelector('#socialFriends'),refresh=async()=>{document.querySelector('#savePerson').click();await flush()};
+ assert(!sharing('Find servers'),'hidden without guest ports');
+ state.GuestPorts=true;state.Mappings={Max:4,First:32000,Last:32030};await refresh();
+ sharing('Find servers').click();await flush();
+ const pick=friends.querySelector('select[aria-label=Program]'),labels=()=>[...friends.querySelectorAll('label')];
+ const tick=text=>labels().find(l=>l.textContent.trim()===text)?.querySelector('input');
+ assert(pick.options.length===3&&!friends.querySelector('img')&&pick.options[2].text.includes('<img'),'choices as text');
+ assert(tick('TCP 7777').checked&&tick('UDP 7777').checked&&tick('TCP 8888').checked&&!tick('UDP 9000').checked&&!tick('TCP 25575'),'suggested ports');
+ assert(friends.textContent.includes('admin controls')&&friends.textContent.includes('-Port=32002')&&friends.textContent.includes('Not tested'),'honest hints');
+ const nameBox=friends.querySelector('input[aria-label="Name for the invite"]');
+ nameBox.value='';sharing('Share').click();await flush();
+ assert(!custom&&friends.textContent.includes('Enter a name'),'name required');
+ nameBox.value='Our factory';nameBox.focus();state.Alerts=1;await refresh();
+ assert(nameBox.isConnected&&nameBox.value==='Our factory','form survives a refresh');
+ tick('UDP 9000').click();tick('UDP 9001').click();sharing('Share').click();await flush();
+ assert(!custom&&friends.textContent.includes('between one and four'),'port limit');
+ tick('UDP 9000').click();tick('UDP 9001').click();
+ window.confirm=text=>{asked=text;return false};sharing('Share').click();await flush();
+ assert(!custom&&asked.includes('FactoryServer')&&asked.includes('TCP 7777, UDP 7777, TCP 8888')&&asked.includes('Anyone with the invite'),'explicit confirmation');
+ pick.value='1';pick.onchange();friends.querySelector('input[aria-label="Name for the invite"]').value='x';sharing('Share').click();await flush();
+ assert(!custom&&asked.includes('can’t tell which program'),'unknown program warning');
+ pick.value='0';pick.onchange();friends.querySelector('input[aria-label="Name for the invite"]').value='Our factory';
+ window.confirm=()=>true;sharing('Share').click();await flush();
+ assert(custom?.Confirm===true&&custom.Unknown===false&&custom.Same===true&&custom.PID===8&&custom.Ports.length===3&&!('IP' in custom),'share request');
+ document.execCommand=op=>{copied=document.body.lastElementChild.value;return op==='copy'};
+ sharing('Copy guest invite').click();await flush();document.execCommand=priorCopy;
+ assert(['Our factory','192.0.2.1','Port 32004 · TCP and UDP','Port 32005 · TCP','/join/SECRETPATH','not encrypted','Expires'].every(v=>copied.includes(v))&&!copied.includes('FactoryServer'),'custom invite');
+ assert(!sharing('Share Terraria')&&!sharing('Create join address')&&!sharing('Find servers'),'one share at a time');
+ sharing('Stop sharing').click();await flush();
+ assert(sharing('Find servers')&&sharing('Share Terraria'),'custom share stopped');
+ state.GuestPorts=false;state.Alerts=0;await refresh();
+ assert(!sharing('Find servers'),'hidden again');
  document.querySelectorAll('#socialTabs button')[2].click();
  const card=n=>document.querySelector('#liveInvites').children[n];
  const button=(n,title)=>[...card(n).querySelectorAll('button')].find(b=>b.textContent===title);
