@@ -286,7 +286,7 @@ func (a *app) terraria(action, payload string) (any, error) {
 			return nil, errInvalid
 		}
 		if action == "backup" {
-			return saved, backupTerraWorld(dir, false)
+			return saved, backupTerraWorld(dir, "manual")
 		}
 		saved.PendingCreation = false
 		saved.Name = strings.TrimSpace(r.CopyName)
@@ -342,7 +342,7 @@ func (a *app) terraria(action, payload string) (any, error) {
 		// Consume the one-time creation permission before the engine can write its first save.
 		p.PendingCreation = false
 		if _, e := os.Lstat(filepath.Join(dir, "harbor.wld")); e == nil {
-			if err := backupTerraWorld(dir, true); err != nil {
+			if err := backupTerraWorld(dir, "start"); err != nil {
 				return nil, err
 			}
 		} else if !os.IsNotExist(e) {
@@ -395,7 +395,7 @@ func (a *app) terraria(action, payload string) (any, error) {
 		os.Remove(record)
 	}
 	*s = terrariaSession{terrariaState: terrariaState{Active: true, ID: p.ID, Name: p.Name, Status: "Starting. New worlds may take several minutes."}, done: make(chan struct{}), session: hex.EncodeToString(nonce[16:]), pid: proc.Pid, ip: ip, port: port}
-	go superviseTerraria(proc, cwd, file.Name(), lock)
+	go superviseTerraria(proc, dir, cwd, file.Name(), lock)
 	return s.terrariaState, nil
 }
 
@@ -427,7 +427,7 @@ func (s *terrariaSession) control(action string) error {
 	return nil
 }
 
-func superviseTerraria(proc *os.Process, cwd, config string, lock *os.File) {
+func superviseTerraria(proc *os.Process, dir, cwd, config string, lock *os.File) {
 	finished := make(chan error, 1)
 	go func() {
 		state, err := proc.Wait()
@@ -446,12 +446,18 @@ func superviseTerraria(proc *os.Process, cwd, config string, lock *os.File) {
 			}
 			terra.Lock()
 			os.Remove(config)
-			lock.Close()
 			s := &terra.current
 			status := "Server exited unexpectedly. Check Terraria and its Windows runtime dependencies."
 			if s.Stopping && err == nil {
 				status = "Stopped."
+				if terraWorldFile(filepath.Join(dir, "harbor.wld")) {
+					status = "Stopped. World backed up."
+					if backupTerraWorld(dir, "auto") != nil {
+						status = "Stopped. World saved, but the backup failed. Check free disk space."
+					}
+				}
 			}
+			lock.Close()
 			close(s.done)
 			*s = terrariaSession{terrariaState: terrariaState{Status: status}}
 			terra.Unlock()

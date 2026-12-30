@@ -3,11 +3,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDedicatedProfiles(t *testing.T) {
@@ -229,6 +232,68 @@ func TestValheimBackup(t *testing.T) {
 	defer lock.Close()
 	if _, err = handleValheim(home, "backup", string(raw)); err == nil {
 		t.Fatal("Accepted active world")
+	}
+}
+
+func TestValheimAutomaticBackups(t *testing.T) {
+	home := t.TempDir()
+	profile, err := handleValheim(home, "save", `{"Profile":{"Name":"Test","Network":"lan"}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := profile.(*valheimProfile).ID
+	dir := filepath.Join(home, "Valheim", id)
+	base := filepath.Join(home, "Backups", "valheim", id)
+	count := func(kind string) int {
+		found, _ := filepath.Glob(filepath.Join(base, "*."+kind))
+		return len(found)
+	}
+	run := func(kind, text string) {
+		t.Helper()
+		if text != "" {
+			// The save layout Valheim 1.0 writes.
+			for _, ext := range []string{"ok", "db2", "fwl2", "chunks"} {
+				path := filepath.Join(dir, "worlds_local", "Harbor", "_main.1."+ext)
+				if e := errors.Join(os.MkdirAll(filepath.Dir(path), 0700), os.WriteFile(path, []byte(text), 0600)); e != nil {
+					t.Fatal(e)
+				}
+			}
+		}
+		if e := valheimAutoBackup(home, dir, id, kind); e != nil {
+			t.Fatal(e)
+		}
+	}
+	run("start", "")
+	if len(valheimBackups(home, id)) != 0 {
+		t.Fatal("backed up a world that does not exist")
+	}
+	run("start", "one")
+	run("start", "")
+	if count("start") != 1 || count("auto") != 0 {
+		t.Fatal("unchanged world copied twice")
+	}
+	run("auto", "") // It loaded and stopped cleanly after all.
+	if count("start") != 0 || count("auto") != 1 {
+		t.Fatal("clean stop did not confirm the copy")
+	}
+	manual, err := valheimBackup(home, dir, id, valheimSavedWorld(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1100 * time.Millisecond) // Names sort by the second.
+	for i := range 8 {
+		run("auto", "session"+strconv.Itoa(i))
+		run("start", "crash"+strconv.Itoa(i))
+	}
+	if count("auto") != valheimKeep || count("start") != valheimKeep || !regularFile(filepath.Join(manual, "Harbor", "_main.1.ok")) {
+		t.Fatal("retention", count("auto"), count("start"))
+	}
+	if left, _ := filepath.Glob(filepath.Join(base, "*.json")); len(left) != 2*valheimKeep+1 || len(valheimBackups(home, id)) != 2*valheimKeep+1 {
+		t.Fatal("leftovers", left)
+	}
+	copy, err := valheimRestore(home, valheimRequest{Profile: valheimProfile{ID: id}, Backup: valheimBackups(home, id)[0], CopyName: "Again"})
+	if err != nil || valheimSavedWorld(filepath.Join(home, "Valheim", copy.ID)) == "" {
+		t.Fatal("restore", err)
 	}
 }
 

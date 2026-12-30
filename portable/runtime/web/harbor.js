@@ -27,7 +27,7 @@ const copyLabel = (copy, latest) => [latest && 'Latest',
   /^\d{19}$/.test(copy.id) ? new Date(Number(copy.id) / 1e6).toLocaleString(undefined, {
     year:'numeric', month:'short', day:'numeric', hour:'numeric', minute:'2-digit', second:'2-digit'
   }) : copy.id,
-  bytesText(copy.bytes), copy.pinned && 'Pinned', copy.unproven && 'Never ran cleanly'].filter(Boolean).join(' · ');
+  bytesText(copy.bytes), copy.pinned && 'Pinned', copy.unproven && 'Not from a clean stop'].filter(Boolean).join(' · ');
 
 function mountInstanceVersions(change) {
   const field = $('minecraftVersion');

@@ -182,7 +182,7 @@ window.dedicatedPanel = (() => {
       (canResume ? control('resume', 'Resume world') : '') +
       (!windows && canResume && room.editable !== false ? control('edit', 'Edit profile') : '') +
       (!windows ? control('template','Use settings for new world') : '') +
-      (!windows && status === 'stopped' ? control('backup', 'Create backup') : '');
+      (!windows && canResume ? control('backup', 'Create backup') : '');
     const saved = room.copies || (room.backups || []).map(id => ({id}));
     const restore = !windows && data.owner && saved.length ?
       '<details data-section="restore"><summary>Saved copies (' + saved.length + ')</summary>' +

@@ -121,7 +121,7 @@ function initTerraria(){
     <button class="nightButton" id="terraStop" hidden>Save and stop</button>
    </div>
    <div id="terraHistory" hidden>
-    <h2>Backups</h2><p>Game Harbor keeps three automatic backups before restarting a saved world. Manual backups stay until removed from disk.</p>
+    <h2>Backups</h2><p>Game Harbor backs up the world each time you stop it, and keeps the last six. It also keeps three copies made before a start, in case one ends badly. Manual backups stay until removed from disk.</p>
     <button id="terraBackup" class="nightButton">Back up world</button>
     <div id="terraRecover" hidden>
      <label>Restore point<select id="terraSnapshot"></select></label>
@@ -224,7 +224,7 @@ function initTerraria(){
    f("Recover").hidden=!data.backups.length;
    f("Snapshot").replaceChildren(...data.backups.map(file=>{
     const [kind,stamp]=file.split("-");
-    return new Option((kind==="auto"?"Automatic":"Manual")+" · "+new Date(Number(stamp.slice(0,13))).toLocaleString(),file);
+    return new Option(({auto:"Automatic",start:"Before a start"}[kind]||"Manual")+" · "+new Date(Number(stamp.slice(0,13))).toLocaleString(),file);
    }));
   }catch(error){f("Error").textContent=String(error)}
  }

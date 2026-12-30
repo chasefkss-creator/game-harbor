@@ -79,7 +79,9 @@ def listening(pid, address, port):
     return False
 
 
-SNAPSHOT = re.compile(r"(auto|manual)-([0-9]{19})-([a-f0-9]{64})\.wld")
+# auto: after a clean stop. start: whatever was on disk before a start, in case it ends badly.
+KEEP = dict(auto=6, start=3)
+SNAPSHOT = re.compile(r"(auto|start|manual)-([0-9]{19})-([a-f0-9]{64})\.wld")
 WORLD_LIMIT = 256 << 20
 
 
@@ -157,10 +159,16 @@ def copy_world(src, dest, kind):
             if not size or digest.hexdigest() != SNAPSHOT.fullmatch(src.name)[3]:
                 raise ValueError("This backup changed. Choose a different backup.")
         else:
+            newest = next(iter(snapshots(folder)), "")
+            if kind in KEEP and newest and SNAPSHOT.fullmatch(newest)[3] == digest.hexdigest():
+                if kind == "auto" and newest.startswith("start-"):
+                    # The server loaded it and shut down cleanly, so it is a good save after all.
+                    os.rename(folder/newest, folder/newest.replace("start-", "auto-", 1))
+                return  # Another copy of the same save would only push older ones out.
             dest = folder/f"{kind}-{time.time_ns()}-{digest.hexdigest()}.wld"
         os.link(tmp.name, dest)  # Atomic creation, never overwrite a world.
-    if kind == "auto":
-        for old in [n for n in snapshots(folder) if n.startswith("auto-")][3:]:
+    if kind in KEEP:
+        for old in [n for n in snapshots(folder) if n.startswith(kind+"-")][KEEP[kind]:]:
             (folder/old).unlink()
 
 
@@ -361,7 +369,7 @@ class Terraria:
                         lines.append("seed="+p["seed"])
                 self._save_profile(body, starting=True)
                 if not new_world:
-                    copy_world(world, self.base/"snapshots"/name, "auto")
+                    copy_world(world, self.base/"snapshots"/name, "start")
                 cfg.write(("\n".join(lines)+"\n").encode())
                 cfg.seek(0)
                 env = dict(PATH="/usr/bin:/bin", HOME=str(self.base), LANG="C.UTF-8", TERM="xterm",
@@ -394,7 +402,11 @@ class Terraria:
         with self.lock:
             proc.stdin.close()
             if self.state == "stopping" and proc.returncode == 0 and world.is_file() and world.stat().st_size:
-                self.state, self.message = "stopped", "Server stopped. World saved."
+                self.state, self.message = "stopped", "Server stopped. World saved and backed up."
+                try:
+                    copy_world(world, self.base/"snapshots"/world.stem, "auto")
+                except (OSError, ValueError):
+                    self.message = "Server stopped. World saved, but the backup failed. Check free disk space."
             else:
                 self.state, self.message = "failed", "Terraria closed unexpectedly. Check the world and Steam installation."
             self.proc = None

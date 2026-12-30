@@ -139,7 +139,7 @@ func TestTerrariaSupervise(t *testing.T) {
 	terra.Lock()
 	terra.current = terrariaSession{terrariaState: terrariaState{Active: true}, done: done, pid: proc.Pid, ip: addr, port: port}
 	terra.Unlock()
-	go superviseTerraria(proc, root, conf, lock)
+	go superviseTerraria(proc, root, root, conf, lock)
 	a := &app{home: root}
 	deadline := time.Now().Add(8 * time.Second)
 	for {
@@ -246,14 +246,35 @@ func TestTerrariaProfilesAndBackups(t *testing.T) {
 	if _, e := run("restore"); e == nil {
 		t.Fatal("accepted traversal")
 	}
-	for range 5 {
-		if e := backupTerraWorld(dir, true); e != nil {
+	count := func(kind string) (n int) {
+		for _, name := range terraBackups(dir) {
+			if strings.HasPrefix(name, kind) {
+				n++
+			}
+		}
+		return n
+	}
+	save := func(kind, text string) {
+		t.Helper()
+		write(world, text)
+		if e := backupTerraWorld(dir, kind); e != nil {
 			t.Fatal(e)
 		}
 		time.Sleep(time.Millisecond)
 	}
-	if len(terraBackups(dir)) != 4 {
-		t.Fatal("retention")
+	for i := range 9 {
+		save("auto", "session"+strconv.Itoa(i))
+		save("auto", "session"+strconv.Itoa(i)) // Unchanged, so no second copy.
+	}
+	for i := range 9 {
+		save("start", "crash"+strconv.Itoa(i))
+	}
+	if count("auto") != 6 || count("start") != 3 || count("manual") != 1 {
+		t.Fatal("retention", terraBackups(dir))
+	}
+	save("auto", "crash8") // It loaded and stopped cleanly after all.
+	if count("auto") != 6 || count("start") != 2 {
+		t.Fatal("promotion", terraBackups(dir))
 	}
 }
 func TestTerrariaWorkshopProfiles(t *testing.T) {
@@ -317,7 +338,7 @@ func TestTerrariaMissingWorld(t *testing.T) {
 		t.Fatal(e)
 	}
 	config(false, false)
-	if e := backupTerraWorld(dir, false); e != nil {
+	if e := backupTerraWorld(dir, "manual"); e != nil {
 		t.Fatal(e)
 	}
 	if e := os.Remove(world); e != nil {

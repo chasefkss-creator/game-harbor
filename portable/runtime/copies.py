@@ -35,6 +35,11 @@ def marker(base, key):
     return base/(key+'.pinned')
 
 
+def unproven(base, key):
+    """Marks a copy of a world whose server did not shut down cleanly."""
+    return base/(key+'.unproven')
+
+
 def pinned(base, key):
     return marker(base, key).is_file()
 
