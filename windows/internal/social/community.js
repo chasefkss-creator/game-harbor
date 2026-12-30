@@ -194,6 +194,23 @@ function startCommunity(rpc, phone=null, getPrism=null){
    $(id+'Page').hidden=page!==id;return b;
   }));
   const list=$('socialFriends');list.replaceChildren();
+  if(!phone && s.LANEnabled){
+   const box=card(list,'Minecraft Java · Open to LAN');
+   const active=s.LANSession && s.Rooms?.find(r=>r.Session===s.LANSession);
+   if(active){
+    box.append(node('p',active.Version+' · '+active.Address+' · Anyone with the address can join. Invite a friend below. Keep your world open.'));
+    row(box).append(button('Stop sharing this world',()=>run('stopLAN')));
+    box.append(node('p','Stops Harbor invites and the guest address. Close the world in Minecraft to end direct LAN access.'));
+   }else if(s.MinecraftAddress || s.GuestAddress){
+    box.append(node('p','Stop the current guest address before choosing a LAN world.'));
+   }else{
+    box.append(node('p','In singleplayer, choose Open to LAN → Start LAN World. Match the port shown in chat.'));
+    row(box).append(button('Find my open world',()=>run('findLAN')));
+    if(s.LANSearched && !s.LANChoices?.length)box.append(node('p','No matching Java world answered on this PC. Check the port and try again.'));
+    if(s.LANChoices?.length)box.append(node('p','Choosing a world checks Minecraft sign-in once. Anyone with the address can join. Invites and public addresses are separate steps.'));
+    for(const world of s.LANChoices||[])row(box).append(button('Use '+world.Version+' · port '+world.Port,()=>run('selectLAN',{ID:world.ID}),true));
+   }
+  }
   if(!phone)guestServers(list,s);
   if(!phone && s.MinecraftSharing){
    const world=s.Rooms?.find(r=>r.Game==='Minecraft'&&(!s.ShareSession||r.Session===s.ShareSession));
@@ -243,7 +260,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
      const lanValheim=room.Game==='Valheim'&&!/^(?:Join code )?\d{6}$/.test(room.Address);
      if(lanValheim)c.append(node('p','This world is on your home network. Start it with Crossplay for friends elsewhere.'));
      const invite=Relay=>{
-       const msg=room.Game==='Minecraft'?'Invite '+n+' to Minecraft '+room.Version+'? On a restricted world check access for '+(friend.Minecraft||'their Java name')+'. Windows adds this player to the approved list. Verify the name before continuing.':'Send '+n+' the join details for '+room.Game+'?';
+       const msg=s.LANSession && s.LANSession===room.Session?'Invite '+n+' to your open Minecraft world? Anyone with the address can join.':room.Game==='Minecraft'?'Invite '+n+' to Minecraft '+room.Version+'? On a restricted world check access for '+(friend.Minecraft||'their Java name')+'. Windows adds this player to the approved list. Verify the name before continuing.':'Send '+n+' the join details for '+room.Game+'?';
        if(confirm(msg))run('invite',{Target:n,Room:{Session:room.Session,Relay},Minecraft:friend.Minecraft},'Invitation sent.');
      };
      const bar=row(c);

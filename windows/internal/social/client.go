@@ -18,6 +18,11 @@ import (
 const PublicCommunity = "GH7/155.138.135.102:18880/20d829e8e7e5d743d695430260c76afcfdb4d6f96b57d759f892a568f75b7249/public-register-v1"
 
 type Client struct {
+	// LANHost returns the current saved and verified home IPv4, or "" when paused.
+	LANHost func() string
+	// Exclude a managed server even before its room is ready to report.
+	LANManaged  func(pid, port int) bool
+	lan         lanDiscovery
 	GameRunning func(Room) bool
 	// MinecraftRunning must check the live local session, address and requested access mode.
 	MinecraftRunning func(room Room, anyone bool) bool
@@ -35,6 +40,10 @@ type Client struct {
 	beat      context.CancelFunc
 }
 type Screen struct {
+	LANEnabled        bool           `json:",omitempty"`
+	LANSearched       bool           `json:",omitempty"`
+	LANChoices        []LANChoice    `json:",omitempty"`
+	LANSession        string         `json:",omitempty"`
 	GuestGames        []Room         `json:",omitempty"`
 	GuestSession      string         `json:",omitempty"`
 	GuestAnyone       bool           `json:",omitempty"`
@@ -67,6 +76,7 @@ func (c *Client) Close() {
 	}
 }
 func (c *Client) stop() {
+	c.lan.reset()
 	c.stopSharing()
 	c.outgoing = false
 	c.dropPack()
@@ -263,6 +273,13 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 		q.Key = admin.Token
 	}
 	result.LocalOnly = homeCode(l.Address)
+	if q.Op == "logout" {
+		c.lan.reset()
+	}
+	rooms, e = c.lanRooms(&q, rooms, &result)
+	if e != nil {
+		return result, e
+	}
 	local := q
 	if q.Op == "stopSharing" {
 		c.stopSharing()

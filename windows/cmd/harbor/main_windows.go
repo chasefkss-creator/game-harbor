@@ -107,6 +107,18 @@ func main() {
 	a := &app{home: home, window: window, host: minecraft.New(), packs: append([]minecraft.Pack{minecraft.Vanilla("")}, minecraft.Presets()...)}
 	defer a.stopTerraria()
 	a.community.Home = home
+	a.community.LANManaged = func(_, port int) bool {
+		conf, e := preflight.Load(a.home)
+		state := a.host.Status().State
+		return e != nil || port == conf.Port && state != "stopped" && state != "failed"
+	}
+	a.community.LANHost = func() string {
+		conf, e := preflight.Load(a.home)
+		if e != nil || preflight.ValidateNetwork(conf.Network) != nil {
+			return ""
+		}
+		return conf.Network.Address.String()
+	}
 	a.community.GameRunning = func(r social.Room) bool {
 		if r.Game == "Terraria" {
 			live, ok := a.terrariaRoom()

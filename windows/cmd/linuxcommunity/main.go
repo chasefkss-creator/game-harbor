@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"gameharbor/windows/internal/social"
 	"io"
 	"log"
@@ -275,6 +276,20 @@ func run() error {
 	}
 	defer ln.Close()
 	c := &companion{client: social.Client{Home: *data}}
+	// A dedicated world has server.properties in its working directory
+	// before Java starts listening, even during a delayed supervisor report.
+	c.client.LANManaged = func(pid, _ int) bool {
+		_, err := os.Stat(fmt.Sprintf("/proc/%d/cwd/server.properties", pid))
+		return !os.IsNotExist(err)
+	}
+	c.client.LANHost = func() string {
+		c.reportMu.Lock()
+		defer c.reportMu.Unlock()
+		if time.Since(c.seen) > inviteLife {
+			return ""
+		}
+		return c.latest.IP
+	}
 	c.client.GameRunning = func(r social.Room) bool {
 		c.reportMu.Lock()
 		defer c.reportMu.Unlock()

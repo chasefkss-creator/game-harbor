@@ -31,6 +31,7 @@ CHECK = r"""
  state.Rooms=[{...room,Version:'1.16.5',Loader:'forge',LoaderVersion:'36.2.39',Pack:'Crazy Craft'}];
  state.Rooms.push({Game:'Valheim',Session:'vh',Address:'Join code 123456'});
  state.GuestGames=['Terraria','Palworld','Project Zomboid'].map((Game,i)=>({Game,Session:'g'+i,Address:'192.168.1.5:9999'}));
+ state.LANEnabled=true;
  state.MinecraftSharing=true;state.ShareSession=room.Session;
  state.GuestUntil=Date.now()/1000+7200;
  state.GuestPackURL='https://modrinth.com/modpack/XwZZEnUI/version/3GU7BA0G';
@@ -43,6 +44,15 @@ CHECK = r"""
  const actions=[];
  startCommunity(async request=>{
   actions.push(request.Op);
+  if(request.Op==='findLAN'){
+   state.LANSearched=true;
+   state.LANChoices=[{ID:'local',Version:'<img>',Port:44444}];
+  }
+  if(request.Op==='selectLAN'){
+   assert(request.ID==='local' && !request.Room,'opaque selection only');
+   state.LANSession=state.Rooms[0].Session;
+  }
+  if(request.Op==='stopLAN')state.LANSession='';
   if(['shareMinecraft','sharePublicMinecraft'].includes(request.Op)&&request.Room.Session===room.Session)state.MinecraftAddress='sample.play.example.org';
   if(request.Op==='shareGame'){state.GuestSession=request.Room.Session;state.GuestAddress='192.0.2.1:31000'}
   if(request.Op==='stopSharing'){state.GuestAddress='';state.GuestSession='';state.MinecraftAddress='';state.GuestAnyone=true}
@@ -57,6 +67,13 @@ CHECK = r"""
  });
  await flush();
  const sharing=label=>[...document.querySelectorAll('#socialFriends button')].find(b=>b.textContent===label);
+ assert(!actions.includes('findLAN'),'no automatic discovery');
+ sharing('Find my open world').click();await flush();
+ assert(!document.querySelector('#socialFriends img'),'world version is plain text');
+ sharing('Use <img> · port 44444').click();await flush();
+ assert(sharing('Stop sharing this world') && !actions.includes('sharePublicMinecraft'),'no automatic address');
+ sharing('Stop sharing this world').click();await flush();
+ assert(sharing('Find my open world'),'removed selection');
  sharing('Create join address').click();await flush();
  assert(sharing('Copy address')&&document.querySelector('#socialFriends').textContent.includes('sample.play.example.org'),'shared address');
  let copied='';

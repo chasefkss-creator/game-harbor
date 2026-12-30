@@ -51,7 +51,15 @@ async function renderValheim(container) {
     const path=await request("backup",{Profile:profiles.find(p=>p.ID===ID)});
     await backups();
     return path;
+  },()=>{
+    if(!installed || busy || running)return;
+    field("Profile").value="";
+    choose();
+    field("Name").value=freshName();
+    field("Start").click();
   });
+  const freshName=()=>newServerName("Viking Retreat",profiles);
+  container.querySelector(".config").before(field("Feedback"),field("Status"));
   let readID=0;
   async function backups(){
     const serial=++readID, profile=profiles.find(p=>p.ID===field("Profile").value);
@@ -88,7 +96,7 @@ async function renderValheim(container) {
     field("Restore").disabled=running || busy || !field("Backup").value;
     for (const key of ["Save","Profile","Name","Network","Pass","Hours","ModPack","Preset","SaveInterval","AutoBackups"]) field(key).disabled=running || busy;
     const profile=profiles.find(p=>p.ID===(running ? current.ID : field("Profile").value));
-    draw({profile:running ? profile || {Name:current.Name} : profile,busy:running,stopping:current.Status==="Saving and stopping…",
+    draw({fresh:freshName(),working:busy,profile:running ? profile || {Name:current.Name} : profile,busy:running,stopping:current.Status==="Saving and stopping…",
           endpoint:current.Status==="Running" ? current.Join : "",started:current.Started,installed,
           hint:playerHint(running ? current.ModPack : mod)+" Ask the host privately if a password is required."});
   }

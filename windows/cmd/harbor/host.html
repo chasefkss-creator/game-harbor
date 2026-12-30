@@ -301,6 +301,15 @@ Game Harbor <small style="font-size:11px;color:#c8bee4">Preview 18</small></div>
 <section class="workArea" id="storyPanel" hidden></section>
 <section class="workArea" id="trialsPanel" hidden></section>
 <section id="editor" hidden>
+<section class="panel" id="mcQuick" hidden>
+ <h2>New survival world on this PC</h2>
+ <p id="mcQuickNote"></p>
+ <p>Only the players listed here can join. No public invite. Missing Java and server files may download.</p>
+ <label>Minecraft Java names, including yours<input id="mcQuickNames" maxlength="214" placeholder="Separate names with commas"></label>
+ <label class="consent"><input type="checkbox" id="mcQuickAccept" autocomplete="off"> I accept the Minecraft EULA for this new server.</label>
+ <div class="row"><button class="nightButton primary" id="mcRecommended" disabled>Start with recommended settings</button><button class="link" id="mcQuickEula">Read Minecraft EULA</button></div>
+ <p>For packs or custom settings, use the controls below.</p>
+</section>
 <section class="config" id="minecraft">
 <div><h2>Game settings</h2>
  <div id="newPack">
