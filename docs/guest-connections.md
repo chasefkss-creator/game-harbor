@@ -14,6 +14,28 @@ For Palworld and Project Zomboid, open the invitation's HTTP link on the gaming 
 
 Keep the host app and game running. **Stop sharing** disconnects relayed guests. Sharing also ends when the control connection drops, the server stops or two hours pass. The relay can see game traffic. Relayed players appear to the game as connections from the host app, so use game identities for moderation.
 
+## Share another game server
+
+**Share another game** in the same place shares a TCP or UDP server that already runs on the host's PC. Choose **Find servers**, pick the program and its ports, name it, confirm, and copy the invite. It appears only when the community's service has guest ports. The public service never has them.
+
+- Up to four ports in one share: TCP, UDP, neighbouring numbers, or both protocols on one number. All ports open, or none do. Neighbours stay neighbours and equal numbers stay equal, but the public numbers usually differ from the server's.
+- When a share includes UDP, guests first open its private confirmation link. TCP ports in that share also stay closed to them until then. The link ends with the share. The page is plain HTTP for now: someone who can read a guest's traffic can see the link and use it.
+- Game Harbor connects only to the program, ports and local addresses that the host confirmed. It checks every two seconds and stops sharing if the program restarts or a port changes hands. A program of another account or a container may show as unknown. The host must confirm that separately, and a restart of an unknown program may go unnoticed.
+- Ports below 1024, Game Harbor's own ports and servers, and common administration, database, remote desktop and game console ports are refused. That list cannot be complete. Share only a program you know, and set a game password.
+
+**Games that need the same port number.** Some clients accept only the number the server itself uses. Tick **Guests must use the server's own port numbers**. The relay then opens exactly those numbers or refuses. It owns only its own range, so set the server's ports inside it: with `-guest-port-base 32000`, use 32000 to 32030. No other port is ever opened. After a share ends, only the same host can take those numbers again for two hours.
+
+| Suggested settings | Ports | Same number | Tested with the real game |
+|---|---|---|---|
+| Satisfactory | TCP and UDP 7777, TCP 8888 | Required, always applied to its server program. Start it with, for example, `-Port=32002 -ReliablePort=32003`. The standard ports cannot be shared. | No |
+| Factorio | UDP 34197 | No | No |
+| Vintage Story | TCP and UDP 42420 | No | No |
+| Minecraft Bedrock | UDP 19132 | No | No |
+
+The suggestions are hints from public documentation. Any other server can be chosen, also untested. A game that announces its own address or extra ports, or that relies on a server list, may not work.
+
+A service from before this feature can carry one TCP port, one UDP port or two neighbouring UDP ports. The app says so for anything else.
+
 ## Automatic address test
 
 After creating an address, the host's app connects to it over the internet as a guest would and shows the result on the **Guest access** card. It takes up to about 10 seconds. **Copy anyway** works while it runs or after it fails. **Test again** repeats it. The result disappears when sharing stops.
@@ -25,6 +47,7 @@ After creating an address, the host's app connects to it over the internet as a 
 | Project Zomboid | Confirms the network on the `/join` page, then sends a Steam server query to the first UDP port | Your game answered |
 | Palworld | Confirms the network, then checks that one of those queries reaches the host app through the relay | The test got through. The game cannot confirm it. |
 | Valheim | Not tested. It uses its own join code. | None |
+| Another game | Opens the confirmation page when there is one, then connects to each TCP port without sending anything. UDP ports get no traffic | TCP: the test got through. UDP only: not confirmed |
 
 A failure names one cause: DNS, the relay's port or firewall, the relay losing the connection, the local game not answering, or a different server answering. The test is skipped when guests hold all four connections. Two worlds with the same version, description and player limit look alike to the Minecraft comparison. Terraria replies do not identify a world. Project Zomboid's second UDP port is not tested.
 
@@ -49,12 +72,12 @@ Use a separate data directory and a private community. This example uses a docum
   -guest-port-base 32000
 ```
 
-Keep the registration code private. Only trusted hosts should register. For this example the relay needs TCP 18881 and 25565 and a dedicated range of 32000–32031. Each pair uses the first TCP port for Terraria or the browser page, the first UDP port for Palworld, or both UDP ports for Project Zomboid. Leave home router settings unchanged. The desktop validates the relay IP against the community address and forwards only to a verified local session. A modified host app could forward elsewhere.
+Keep the registration code private. Only trusted hosts should register. For this example the relay needs TCP 18881 and 25565 and a dedicated range of 32000–32031. Each pair uses the first TCP port for Terraria or the browser page, the first UDP port for Palworld, or both UDP ports for Project Zomboid. Other games use any ports from 32000 to 32030 that no host has reserved. TCP 32031 always serves their confirmation page, and the service does not start if it is taken. Leave home router settings unchanged. The desktop validates the relay IP against the community address and forwards only to a verified local session. A modified host app could forward elsewhere.
 
-Omitting `-guest-port-base` disables these extra ports. Public signup is incompatible with them. The relay allocates pairs on demand and reserves each for two hours from allocation, even after early disconnect. These temporary reservations reset on service restart. An old IP and port can eventually point to another server. Use game passwords. The relay allows one address per host, eight active addresses and four simultaneous streams per address. Status checks count, and one player may use multiple UDP endpoints. Idle UDP endpoints expire after 90 seconds.
+Omitting `-guest-port-base` disables these extra ports. Public signup is incompatible with them. The relay allocates pairs on demand and reserves each for two hours from allocation, even after early disconnect. These temporary reservations reset on service restart. An old IP and port can eventually point to another server. Use game passwords. The relay allows one address per host, eight active addresses and four simultaneous streams per address. Other games get four for each TCP port plus four for UDP, enough for four players. The relay allows 48 streams in total, so about two Satisfactory-sized shares fit beside six small ones. One internet address can hold 32 connections to the service, so two such hosts in one home may run short. Status checks count, and one player may use multiple UDP endpoints. Idle UDP endpoints expire after 90 seconds.
 
 At most 8 of the 16 pairs can be permanent, including released pairs still on hold. The other 8 stay available for temporary use. Permanent pairs are saved in `community.json`, load before any port is allocated and are never leased to another account, even while the owner is offline. Keep the same `-guest-port-base` and relay IP. With a different base, a saved port outside the new range is unavailable until the old base returns or its owner reserves another. A different relay IP changes the address that guests need. See [backup and restore](minecraft-sharing.md#permanent-names).
 
 ## Remaining gameplay checks
 
-Use a second household for each title. Verify first join, two concurrent players, reconnect, world interaction and saves. Stop sharing and check the old invitation. For Zomboid check whether the game switches to a different advertised port or Steam relay. For Palworld use the actual game client. A UDP echo or status response alone cannot confirm a playable session.
+Use a second household for each title. No game in **Share another game** has been played through it yet: only echo servers on one PC. Verify first join, two concurrent players, reconnect, world interaction and saves. Stop sharing and check the old invitation. For Zomboid check whether the game switches to a different advertised port or Steam relay. For Palworld use the actual game client. A UDP echo or status response alone cannot confirm a playable session.

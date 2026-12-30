@@ -259,6 +259,9 @@ func (s *Service) serve(ctx context.Context) {
 	defer doors.Wait()
 	if s.gate != nil {
 		doors.Go(func() { s.acceptMinecraft(ctx) })
+		if p := s.gate.ports; p != nil {
+			doors.Go(func() { p.page.serve(ctx) })
+		}
 	}
 	if s.also != nil {
 		doors.Go(func() { s.accept(ctx, s.also, slots, &sources) })
@@ -361,7 +364,7 @@ func (s *Service) handle(ctx context.Context, c net.Conn) {
 	if read(c, &p, 8192) != nil {
 		return
 	}
-	if p.Request.Op == "mcShare" || p.Request.Op == "guestShare" {
+	if p.Request.Op == "mcShare" || p.Request.Op == "guestShare" || p.Request.Op == "guestMap" {
 		s.shareMinecraft(ctx, c, p)
 		return
 	}
@@ -380,6 +383,7 @@ func (s *Service) handle(ctx context.Context, c net.Conn) {
 	}
 	v.MinecraftSharing = s.gate != nil
 	v.GuestPorts = s.gate != nil && s.gate.ports != nil
+	v.Mappings = s.gate.mappings()
 	frame(c, v)
 }
 

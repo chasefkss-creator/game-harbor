@@ -172,7 +172,11 @@ func (g *guestPorts) pair(port int) (int, bool) {
 // unreservedPairs reads the saved accounts each time, so there is no second
 // copy to load at startup or to undo when a save fails.
 func (h *Hub) unreservedPairs(now int64) []int {
-	var held [guestPairs]bool
+	held := h.heldPairs(now)
+	return slices.DeleteFunc(rand.Perm(guestPairs), func(i int) bool { return held[i] })
+}
+
+func (h *Hub) heldPairs(now int64) (held [guestPairs]bool) {
 	for _, u := range h.db.Users {
 		if a := u.Permanent; a != nil && (a.PortHeld == 0 || a.PortHeld > now) {
 			if i, ok := h.gate.ports.pair(a.Port); ok {
@@ -180,7 +184,21 @@ func (h *Hub) unreservedPairs(now int64) []int {
 			}
 		}
 	}
-	return slices.DeleteFunc(rand.Perm(guestPairs), func(i int) bool { return held[i] })
+	return held
+}
+
+// leaseMapped opens a share of any game outside every reserved pair, except
+// the owner's own when they ask for those exact numbers.
+func (h *Hub) leaseMapped(owner string, maps []GuestMapping, same bool) (*guestLease, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	g, own := h.gate.ports, -1
+	if u := h.db.Users[owner]; u != nil && u.Permanent != nil && u.Permanent.portActive() {
+		if i, ok := g.pair(u.Permanent.Port); ok {
+			own = i
+		}
+	}
+	return g.acquireMapped(maps, same, owner, h.heldPairs(time.Now().Unix()), own)
 }
 
 // permanentName returns the only name this account may serve.

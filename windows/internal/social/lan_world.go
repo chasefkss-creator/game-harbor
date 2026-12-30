@@ -189,7 +189,7 @@ func (c *Client) lanRooms(q *Request, rooms []Room, s *Screen) ([]Room, error) {
 		return rooms, nil
 	}
 	if c.lan.list == nil {
-		c.lan.list = localListeners
+		c.lan.list = ownListeners
 	}
 	s.LANEnabled = true
 	if w := c.lan.world; w != nil && !w.check() {

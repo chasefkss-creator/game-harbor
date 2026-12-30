@@ -1,5 +1,9 @@
-//go:build android || (!linux && !windows)
+//go:build !linux && !windows
 
 package social
 
-func localListeners() ([]localListener, error) { return nil, denied }
+import "errors"
+
+func localListeners() ([]localListener, error) {
+	return nil, errors.New("Finding servers is not available on this system.")
+}

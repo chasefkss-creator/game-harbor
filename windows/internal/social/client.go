@@ -29,6 +29,7 @@ type Client struct {
 	sharing          *mcShare
 	lookup           func(ctx context.Context, network, host string) ([]netip.Addr, error) // tests only
 	checks           guestChecks
+	listeners        func() ([]localListener, error) // tests only
 	outgoing         bool
 	pack             *localPack
 	// Companion disables all local hosting, game launch and relay listeners.
@@ -46,6 +47,8 @@ type Screen struct {
 	LANSearched       bool           `json:",omitempty"`
 	LANChoices        []LANChoice    `json:",omitempty"`
 	LANSession        string         `json:",omitempty"`
+	LocalServers      []LocalServer  `json:",omitempty"` // answer to findServers
+	Custom            *CustomShare   `json:",omitempty"`
 	GuestGames        []Room         `json:",omitempty"`
 	GuestSession      string         `json:",omitempty"`
 	GuestName         string         `json:",omitempty"` // hostname form of GuestAddress
@@ -223,7 +226,7 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 		return result, nil
 	}
 
-	if q.Op == "guestShare" || q.Op == "mcShare" || q.Op == "heartbeat" || q.Op == "stream" {
+	if q.Op == "guestShare" || q.Op == "guestMap" || q.Op == "mcShare" || q.Op == "heartbeat" || q.Op == "stream" {
 		return result, denied
 	}
 	if q.Op == "register" || q.Op == "link" || q.Op == "recover" {
@@ -285,11 +288,12 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 		return result, e
 	}
 	local := q
+	q.Custom = nil
 	if q.Op == "stopSharing" {
 		c.stopSharing()
 		q = Request{Op: "poll"}
 	}
-	if q.Op == "shareGame" || q.Op == "shareMinecraft" || q.Op == "sharePublicMinecraft" || q.Op == "testGuest" {
+	if q.Op == "shareGame" || q.Op == "shareMinecraft" || q.Op == "sharePublicMinecraft" || q.Op == "testGuest" || customOp(q.Op) {
 		q = Request{Op: "poll"}
 	}
 	if local.Op == "compareInvite" || steamOp(local.Op) || local.Op == "play" || local.Op == "matches" || localPackOp(local.Op) {

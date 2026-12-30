@@ -21,6 +21,7 @@ type mcShare struct {
 	name      string
 	open      atomic.Int32 // streams in use
 	probes    probeStreams
+	custom    *customShare // any other server, see custom_share.go
 }
 
 // Only describe the local session. Never include community credentials,
@@ -52,6 +53,10 @@ func (c *Client) stopSharing() {
 func (c *Client) shareState(l login, q Request, s *Screen) error {
 	s.MinecraftAddress = ""
 	s.GuestAddress = ""
+	s.Mapped = nil
+	if err := c.customState(l, q, s); err != nil {
+		return err
+	}
 	if c.GameRunning != nil || q.Op == "shareGame" {
 		if err := c.directState(l, q, s); err != nil {
 			return err

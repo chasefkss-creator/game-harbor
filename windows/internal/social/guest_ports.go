@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -24,6 +25,8 @@ type guestPorts struct {
 	first int
 	mu    sync.Mutex
 	next  [guestPairs]time.Time
+	owner [guestPairs]string // last mapped share, see acquireMapped
+	page  *joinPage
 }
 type guestLease struct {
 	tcp      net.Listener
@@ -32,13 +35,26 @@ type guestLease struct {
 	mu       sync.Mutex
 	approved map[netip.Addr]bool
 	peers    map[netip.AddrPort]*udpPeer
+
+	// Mapped shares only. tcps and udp are then indexed by mapping, with nil
+	// for the other protocol.
+	maps    []GuestMapping
+	tcps    []net.Listener
+	page    *joinPage
+	token   string
+	confirm bool
 }
 
 func (l *guestLease) close() {
-	l.tcp.Close()
-	for _, u := range l.udp {
-		u.Close()
+	if l.tcp != nil {
+		l.tcp.Close()
 	}
+	for _, u := range l.udp {
+		if u != nil {
+			u.Close()
+		}
+	}
+	l.closeMapped()
 }
 
 // acquire tries only the given pairs, or all of them.
@@ -76,7 +92,7 @@ func (g *guestPorts) acquire(game string, pairs ...int) (*guestLease, error) {
 			l.close()
 			continue
 		}
-		g.next[i] = time.Now().Add(mcLifetime)
+		g.next[i], g.owner[i] = time.Now().Add(mcLifetime), ""
 		return l, nil
 	}
 	return nil, errPortsAll
@@ -85,12 +101,15 @@ func (g *guestPorts) acquire(game string, pairs ...int) (*guestLease, error) {
 // startGuest reserves a relay pair before any data is accepted from the player.
 // The caller owns conn until admission. The relay closes it afterwards.
 func (s *Service) startGuest(name string, c net.Conn) bool {
+	return s.startGuestCall(name, c, guestCall{})
+}
+func (s *Service) startGuestCall(name string, c net.Conn, call guestCall) bool {
 	h, g := s.hub, s.gate
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	m := g.hosts[name]
 	_, minecraft := c.(*mcSocket)
-	if m == nil || m.direct == minecraft || !m.valid(h) || m.sockets >= mcConnections || len(m.requests) == cap(m.requests) {
+	if m == nil || m.direct == minecraft || !m.valid(h) || m.sockets >= m.limit || len(m.requests) == cap(m.requests) {
 		return false
 	}
 	if sock, ok := c.(*mcSocket); ok {
@@ -106,7 +125,8 @@ func (s *Service) startGuest(name string, c net.Conn) bool {
 	}
 	m.sockets++
 	g.pending[id] = m
-	m.requests <- id
+	call.ID = id
+	m.requests <- call
 	c.SetDeadline(time.Time{})
 	s.wg.Go(func() {
 		h.relay.serve(m.ctx, place, 1, c)
@@ -123,6 +143,10 @@ func (l *guestLease) serve(ctx context.Context, s *Service, name string) {
 	defer l.close()
 	stop := context.AfterFunc(ctx, l.close)
 	defer stop()
+	if l.maps != nil {
+		l.serveMapped(ctx, s, name)
+		return
+	}
 	if len(l.udp) == 0 {
 		for {
 			c, e := l.tcp.Accept()
@@ -177,7 +201,11 @@ func (l *guestLease) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 type udpPeer struct {
 	conn  net.Conn
 	queue chan []byte
+	held  atomic.Int64 // bytes in queue
 }
+
+// One largest packet always fits. 48 full queues stay under 7 MB.
+const maxPeerBytes = 128 << 10
 
 func (l *guestLease) readPackets(ctx context.Context, s *Service, name string, index byte, u *net.UDPConn) {
 	var data [65507]byte
@@ -197,7 +225,7 @@ func (l *guestLease) readPackets(ctx context.Context, s *Service, name string, i
 		p := l.peers[addr]
 		if p == nil {
 			a, b := net.Pipe()
-			if !s.startGuest(name, a) {
+			if !s.startGuestCall(name, a, guestCall{Map: int(index), UDP: true}) {
 				a.Close()
 				b.Close()
 				l.mu.Unlock()
@@ -208,16 +236,18 @@ func (l *guestLease) readPackets(ctx context.Context, s *Service, name string, i
 			s.wg.Go(func() { l.runPeer(ctx, addr, p) })
 		}
 		l.mu.Unlock()
-		if len(p.queue) == cap(p.queue) {
+		if len(p.queue) == cap(p.queue) || p.held.Load()+int64(n+3) > maxPeerBytes {
 			continue
 		}
 		frame := make([]byte, n+3)
 		frame[0] = index
 		binary.BigEndian.PutUint16(frame[1:3], uint16(n))
 		copy(frame[3:], data[:n])
+		p.held.Add(int64(len(frame)))
 		select {
 		case p.queue <- frame:
 		default:
+			p.held.Add(-int64(len(frame)))
 		}
 	}
 }
@@ -236,6 +266,7 @@ func (l *guestLease) runPeer(parent context.Context, addr netip.AddrPort, p *udp
 			case <-idle.C:
 				return
 			case b := <-p.queue:
+				p.held.Add(-int64(len(b)))
 				idle.Reset(90 * time.Second)
 				p.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 				if _, e := p.conn.Write(b); e != nil {
@@ -252,7 +283,7 @@ func (l *guestLease) runPeer(parent context.Context, addr netip.AddrPort, p *udp
 			return
 		}
 		n := int(binary.BigEndian.Uint16(hdr[1:]))
-		if n > len(buf) || int(hdr[0]) >= len(l.udp) {
+		if n > len(buf) || int(hdr[0]) >= len(l.udp) || l.udp[hdr[0]] == nil {
 			return
 		}
 		if _, e := io.ReadFull(p.conn, buf[:n]); e != nil {

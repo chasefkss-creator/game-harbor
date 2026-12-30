@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -139,6 +140,13 @@ func (k *guestCheck) run(t *guestTarget, before chan struct{}) {
 }
 
 func newGuestTarget(m *mcShare, relay string, resolve func(context.Context, string) ([]netip.Addr, error)) *guestTarget {
+	if m.custom != nil {
+		t := &guestTarget{share: m, relay: relay, resolve: resolve}
+		for n, p := range m.custom.Ports {
+			t.ports = append(t.ports, guestPort{p.Proto, net.JoinHostPort(m.custom.IP, strconv.Itoa(p.Public)), m.custom.pin.targets[n].String()})
+		}
+		return t
+	}
 	network, address := "tcp", m.address
 	if udpGame(m.room.Game) {
 		network = "udp"
@@ -156,15 +164,17 @@ func newGuestTarget(m *mcShare, relay string, resolve func(context.Context, stri
 
 func (t *guestTarget) run(ctx context.Context) GuestCheck {
 	// A test needs a connection of its own. Leave the last ones to players.
-	if t.share.open.Load() >= mcConnections {
+	if int(t.share.open.Load()) >= t.share.places() {
 		return GuestCheck{State: checkUnverified, Reason: whyFull}
 	}
 	tester := guestTests[t.share.room.Game]
-	if tester == nil {
+	if t.share.custom != nil {
+		tester = customTest{}
+	} else if tester == nil {
 		tester = genericTest{}
 	}
 	v := tester.test(ctx, t)
-	if v.State == checkFailed && (v.Reason == whyRelay || v.Reason == whyBlocked) && t.share.open.Load() >= mcConnections {
+	if v.State == checkFailed && (v.Reason == whyRelay || v.Reason == whyBlocked) && int(t.share.open.Load()) >= t.share.places() {
 		return GuestCheck{State: checkUnverified, Reason: whyFull}
 	}
 	return v
@@ -423,7 +433,7 @@ func (d datagramTest) test(ctx context.Context, t *guestTarget) GuestCheck {
 	p := t.ports[0]
 	early, cancel := context.WithTimeout(ctx, checkRelay)
 	defer cancel()
-	if why := t.approve(early, p.address); why == whyFull {
+	if why := t.approve(early, p.address, "/join"); why == whyFull {
 		return GuestCheck{State: checkUnverified, Reason: why}
 	} else if why != "" {
 		return failedCheck(why)
@@ -462,7 +472,7 @@ func (d datagramTest) test(ctx context.Context, t *guestTarget) GuestCheck {
 
 // approve uses the same page as a guest. It allows this PC's internet address
 // until sharing stops, as it would for a guest on this network.
-func (t *guestTarget) approve(ctx context.Context, address string) string {
+func (t *guestTarget) approve(ctx context.Context, address, path string) string {
 	var connected atomic.Bool // a cancelled dial can finish after Do returns
 	client := http.Client{
 		Transport: &http.Transport{
@@ -477,7 +487,7 @@ func (t *guestTarget) approve(ctx context.Context, address string) string {
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	for _, method := range []string{"GET", "POST"} {
-		r, e := http.NewRequestWithContext(ctx, method, "http://"+address+"/join", nil)
+		r, e := http.NewRequestWithContext(ctx, method, "http://"+address+path, nil)
 		if e != nil {
 			return whyRelay
 		}
@@ -662,7 +672,7 @@ func (genericTest) test(ctx context.Context, t *guestTarget) GuestCheck {
 		}
 		// Dropped at once. A closed game port looks the same from outside.
 		late, stop := context.WithTimeout(ctx, checkLocal)
-		own, e := dialCheck(late, "tcp4", p.local)
+		own, e := dialCheck(late, "tcp", p.local)
 		if e == nil {
 			own.Close()
 		}
@@ -673,4 +683,32 @@ func (genericTest) test(ctx context.Context, t *guestTarget) GuestCheck {
 		return failedCheck(whyRelay)
 	}
 	return GuestCheck{State: state}
+}
+
+// customTest confirms the network first when the share asks guests to, because
+// its TCP ports stay closed until then. It sends the unknown game nothing.
+type customTest struct{}
+
+func (customTest) test(ctx context.Context, t *guestTarget) GuestCheck {
+	if page := t.share.custom.Page; page != "" {
+		early, cancel := context.WithTimeout(ctx, checkRelay)
+		defer cancel()
+		address, path, _ := strings.Cut(strings.TrimPrefix(page, "http://"), "/")
+		switch why := t.approve(early, address, "/"+path); why {
+		case "":
+		case whyFull:
+			return GuestCheck{State: checkUnverified, Reason: whyFull}
+		default:
+			return failedCheck(why)
+		}
+	}
+	return genericTest{}.test(ctx, t)
+}
+
+// places is how many connections guests can hold at once.
+func (m *mcShare) places() int {
+	if m.custom != nil {
+		return guestBudget(m.custom.maps)
+	}
+	return mcConnections
 }

@@ -27,12 +27,13 @@ type mcHost struct {
 	device   device
 	key      string
 	ctx      context.Context
-	requests chan string
+	requests chan guestCall
 	sockets  int
 	direct   bool
 	// permanent shares end when the owner gives up the name or port.
 	permanent bool
 	stop      context.CancelFunc
+	limit     int // streams at once
 }
 
 const mcLifetime = 2 * time.Hour
@@ -72,11 +73,20 @@ func StartGuestService(root, bind, also, advertise string, public bool, gameBind
 	if err != nil {
 		return nil, err
 	}
+	if ports != nil {
+		if ports.page, err = openJoinPage(ports.ip, first+2*guestPairs-1); err != nil {
+			ln.Close()
+			return nil, err
+		}
+	}
 	_, port, _ := net.SplitHostPort(ln.Addr().String())
 	gate := &minecraftGate{ln, domain, port, ports, make(map[string]*mcHost), make(map[string]*mcHost)}
 	s, err := startWithGate(root, bind, also, advertise, public, gate)
 	if err != nil {
 		ln.Close()
+		if ports != nil {
+			ports.page.Close()
+		}
 	}
 	return s, err
 }
@@ -180,10 +190,19 @@ func (s *Service) shareMinecraft(ctx context.Context, c net.Conn, p packet) {
 		frame(c, View{Error: "This community has not enabled Minecraft addresses."})
 		return
 	}
-	direct := p.Request.Op == "guestShare"
-	if direct && (g.ports == nil || !directGame(p.Request.Room.Game)) {
+	mapped := p.Request.Op == "guestMap"
+	direct := p.Request.Op == "guestShare" || mapped
+	if direct && !mapped && (g.ports == nil || !directGame(p.Request.Room.Game)) || mapped && g.mappings() == nil {
 		frame(c, View{Error: "Guest ports are unavailable for this game."})
 		return
+	}
+	limit := mcConnections
+	if mapped {
+		if e := checkMappings(p.Request.Mappings); e != nil {
+			frame(c, View{Error: e.Error()})
+			return
+		}
+		limit = guestBudget(p.Request.Mappings)
 	}
 	ctx, cancel := context.WithTimeout(ctx, mcLifetime)
 	defer cancel()
@@ -192,8 +211,8 @@ func (s *Service) shareMinecraft(ctx context.Context, c net.Conn, p packet) {
 	name := strings.ToLower(secret()) + "." + g.suffix
 	key := hash(p.Token)
 	h.mu.Lock()
-	m := &mcHost{direct: direct, permanent: p.Request.Permanent, stop: cancel, device: h.db.Devices[key], key: key, ctx: ctx, requests: make(chan string, mcConnections)}
-	ok := m.valid(h) && len(g.hosts) < 8
+	m := &mcHost{direct: direct, permanent: p.Request.Permanent, stop: cancel, limit: limit, device: h.db.Devices[key], key: key, ctx: ctx, requests: make(chan guestCall, limit)}
+	ok := m.valid(h) && len(g.hosts) < 8 && g.roomLocked(limit)
 	for _, other := range g.hosts {
 		if other.device.Owner == m.device.Owner {
 			ok = false
@@ -218,13 +237,22 @@ func (s *Service) shareMinecraft(ctx context.Context, c net.Conn, p packet) {
 	defer func() { h.mu.Lock(); delete(g.hosts, name); h.mu.Unlock() }()
 	v := View{MinecraftAddress: g.address(name)}
 	if direct {
-		lease, err := h.leasePair(m.device.Owner, p.Request.Room.Game, m.permanent)
+		var lease *guestLease
+		var err error
+		if mapped {
+			lease, err = h.leaseMapped(m.device.Owner, p.Request.Mappings, p.Request.SamePorts)
+		} else {
+			lease, err = h.leasePair(m.device.Owner, p.Request.Room.Game, m.permanent)
+		}
 		if err != nil {
 			frame(c, View{Error: err.Error()})
 			return
 		}
 		defer lease.close() // before the owner may share again
 		v = View{GuestAddress: lease.address}
+		if mapped {
+			v = lease.answer(g.ports.ip)
+		}
 		s.wg.Go(func() { defer cancel(); lease.serve(ctx, s, name) })
 	}
 	if frame(c, v) != nil {
@@ -235,12 +263,12 @@ func (s *Service) shareMinecraft(ctx context.Context, c net.Conn, p packet) {
 	tick := time.NewTicker(10 * time.Second)
 	defer tick.Stop()
 	for {
-		var id string
+		var call guestCall
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-		case id = <-m.requests:
+		case call = <-m.requests:
 		}
 		h.mu.Lock()
 		valid := m.valid(h)
@@ -249,7 +277,11 @@ func (s *Service) shareMinecraft(ctx context.Context, c net.Conn, p packet) {
 			return
 		}
 		c.SetWriteDeadline(time.Now().Add(5 * time.Second))
-		if frame(c, id) != nil {
+		var message any = call.ID
+		if mapped {
+			message = call
+		}
+		if frame(c, message) != nil {
 			return
 		}
 	}

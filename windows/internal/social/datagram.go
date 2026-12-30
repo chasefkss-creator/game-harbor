@@ -248,7 +248,7 @@ func (b *bridge) receive(remote net.Conn, arrived func()) bool {
 	buf := make([]byte, 65507)
 	for {
 		var header [3]byte
-		if _, e := io.ReadFull(remote, header[:]); e != nil || int(header[0]) >= len(b.ports) {
+		if _, e := io.ReadFull(remote, header[:]); e != nil || int(header[0]) >= len(b.ports) || b.ports[header[0]] == nil {
 			return false
 		}
 		n := int(binary.BigEndian.Uint16(header[1:]))

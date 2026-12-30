@@ -232,7 +232,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
     for(const line of steps)box.append(node('p',line));
     const [send,again]=guestCheck(box,steps.join('\n'),udp?'TCP and UDP':'TCP');
     row(box).append(send,copy('Copy IP',ip),copy('Copy port',port),again,button('Stop sharing',()=>run('stopSharing')));
-   }else if(s.GuestAddress||s.MinecraftAddress){
+   }else if(s.GuestAddress||s.MinecraftAddress||s.Custom){
     box.append(node('p','Stop the current guest address to share this server.'));
    }else{
     box.append(node('p','Share for up to two hours. Use a game password and send it separately.'+(udp?' Guests confirm their network in a browser before joining.':' Guests join by IP and port.')));
@@ -241,6 +241,85 @@ function startCommunity(rpc, phone=null, getPrism=null){
     else row(box).append(button('Share '+r.Game,()=>share(false),true));
    }
   }
+ }
+ // Any other game server on this PC. The card outlives refreshes, so that a
+ // half-finished choice stays. The app checks everything again when sharing.
+ let customCard=null,customKey='',customCheck=null;
+ const portName=p=>p.Proto.toUpperCase()+' '+p.Port;
+ function shareAnother(list,s){
+  if(!s.GuestPorts){customCard=null;return}
+  const other=!!(s.GuestAddress||s.MinecraftAddress);
+  const key=JSON.stringify([s.Me?.Name,s.Custom,other,s.Mappings]);
+  if(customCard&&customKey===key){list.append(customCard);if(s.Custom){checkUI=customCheck;checkUI?.()}return}
+  customKey=key;
+  customCard=card(list,s.Custom?'Guest access · '+s.Custom.Name:'Share another game');
+  if(s.Custom){customInvite(customCard,s.Custom);customCheck=checkUI}
+  else if(other)customCard.append(node('p','Stop the current guest address to share another game.'));
+  else chooseServer(customCard,s.Mappings);
+ }
+ function customInvite(box,c){
+  const byPort=new Map();
+  for(const p of c.Ports)byPort.set(p.Public,{local:p.Port,kinds:[...(byPort.get(p.Public)?.kinds||[]),p.Proto.toUpperCase()]});
+  const ports=[...byPort].map(([n,p])=>'Port '+n+' · '+p.kinds.join(' and ')+(n===p.local?'':' · instead of the server’s '+p.local));
+  const steps=[
+   [c.Name,c.Game!==c.Name&&c.Game].filter(Boolean).join(' · '),
+   'No Game Harbor account or app needed. Ask the host for the game version, mods and any password.',
+   c.Page?'On the gaming PC, open '+c.Page+' and choose Allow game connection. The page is not encrypted. Never enter a password there.':'',
+   'In the game, join by address · IP '+c.IP,...ports,
+   'Expires '+new Date(c.Until*1000).toUTCString()+' or when the host stops sharing.'
+  ].filter(Boolean);
+  for(const line of steps)box.append(node('p',line));
+  box.append(node('p','Sharing '+(c.Process||'an unknown program')+'. Keep Game Harbor open. Sharing stops if the server closes or restarts. Game Harbor has not tested this game, so try it with one friend first.'));
+  const [send,again]=guestCheck(box,steps.join('\n'),[...new Set(c.Ports.map(p=>p.Proto.toUpperCase()))].join(' and '));
+  row(box).append(send,copy('Copy IP',c.IP),copy('Copy port',String(c.Ports[0].Public)),again,button('Stop sharing',()=>run('stopSharing')));
+ }
+ function chooseServer(box,range){
+  box.append(node('p','Share a game server that is already running on this PC. Guests install nothing. The address lasts up to two hours.'));
+  const status=node('p'),form=node('div');status.setAttribute('role','status');
+  const find=button('Find servers',async()=>{
+   find.disabled=true;status.textContent='Looking for servers on this PC…';form.replaceChildren();
+   try{
+    const servers=((await rpc({Op:'findServers'})).LocalServers||[]).filter(v=>v.Ports.some(p=>!p.Refused));
+    status.textContent=servers.length?'Choose the program that runs your game.':'No servers found. Start your game’s server, then try again.';
+    if(servers.length)serverForm(form,servers,range);
+   }catch(e){status.textContent=String(e)}finally{find.disabled=false}
+  },true);
+  row(box).append(find);box.append(status,form);
+ }
+ function serverForm(form,servers,range){
+  const pick=node('select'),detail=node('div');pick.setAttribute('aria-label','Program');
+  servers.forEach((v,n)=>pick.add(new Option([v.Game,v.Process||'Unknown program',v.Ports.filter(p=>!p.Refused).slice(0,6).map(portName).join(', ')].filter(Boolean).join(' · '),n)));
+  const show=()=>{
+   const v=servers[pick.value],program=v.Process||'an unknown program';
+   detail.replaceChildren();
+   if(!v.Process)detail.append(node('p','Game Harbor can’t tell which program this is. It may belong to another account or a container. Continue only if you know what it is.'));
+   if(v.Game)detail.append(node('p','This looks like '+v.Game+'. The suggested ports come from its usual settings. Not tested with the real game.'));
+   const usable=v.Ports.filter(p=>!p.Refused),boxes=[];
+   const check=(parent,text,on)=>{const l=node('label'),c=node('input');c.type='checkbox';c.checked=on;l.append(c,' '+text);parent.append(l);return c};
+   detail.append(node('p','Choose up to four ports your game uses. Leave out anything you don’t recognise.'));
+   for(const p of usable)boxes.push([check(detail,portName(p),!!p.Hint||usable.length===1),p]);
+   const refused=v.Ports.filter(p=>p.Refused);
+   if(refused.length){
+    const more=node('details');more.append(node('summary',refused.length===1?'1 port can’t be shared':refused.length+' ports can’t be shared'));
+    for(const p of refused)more.append(node('p',portName(p)+' · '+p.Refused));
+    detail.append(more);
+   }
+   const same=check(detail,'Guests must use the server’s own port numbers',!!v.Same);
+   detail.append(node('p',range?'Some games need this. It works only when the server itself uses ports '+range.First+' to '+range.Last+'.'+(v.Game==='Satisfactory'?' Satisfactory needs it. Start the server with, for example, -Port='+(range.First+2)+' -ReliablePort='+(range.First+3)+'.':''):
+    'This community’s service can’t keep port numbers. It can share one port, or two neighbouring UDP ports.'));
+   const name=node('input');name.maxLength=40;name.placeholder='Name for the invite';name.setAttribute('aria-label','Name for the invite');name.value=v.Game||'';
+   const problem=node('p');problem.setAttribute('role','alert');
+   row(detail).append(name,button('Share',()=>{
+    const Ports=boxes.filter(([c])=>c.checked).map(([,p])=>({Proto:p.Proto,Port:p.Port}));
+    problem.textContent=!Ports.length||Ports.length>4?'Choose between one and four ports.':!name.value.trim()?'Enter a name for the invite.':'';
+    if(problem.textContent)return;
+    if(!confirm('Share '+program+' on '+Ports.map(portName).join(', ')+'?\n\nAnyone with the invite can reach it over the internet. Share only a game server, and use a game password. The relay can see its traffic.'+
+     (v.Process?'':'\n\nGame Harbor can’t tell which program this is. Continue only if you know it.')))return;
+    run('shareCustom',{Custom:{Name:name.value.trim(),PID:v.PID,Ports,Same:same.checked,Confirm:true,Unknown:!v.Process}});
+   },true));
+   detail.append(problem);
+  };
+  pick.onchange=show;row(form).append(pick);form.append(detail);show();
  }
  function render(){
   const s=state,me=s.Me?.Name,alerts=s.Alerts||0;
@@ -271,6 +350,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
    const b=button(label+(n?' · '+n:''),()=>navigate(id));b.setAttribute('aria-pressed',page===id);
    $(id+'Page').hidden=page!==id;return b;
   }));
+  const typing=customCard?.contains(document.activeElement)&&document.activeElement;
   const list=$('socialFriends');list.replaceChildren();checkUI=null;
   if(!phone && s.LANEnabled){
    const box=card(list,'Minecraft Java · Open to LAN');
@@ -279,7 +359,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
     box.append(node('p',active.Version+' · '+active.Address+' · Anyone with the address can join. Invite a friend below. Keep your world open.'));
     row(box).append(button('Stop sharing this world',()=>run('stopLAN')));
     box.append(node('p','Stops Harbor invites and the guest address. Close the world in Minecraft to end direct LAN access.'));
-   }else if(s.MinecraftAddress || s.GuestAddress){
+   }else if(s.MinecraftAddress || s.GuestAddress || s.Custom){
     box.append(node('p','Stop the current guest address before choosing a LAN world.'));
    }else{
     box.append(node('p','In singleplayer, choose Open to LAN → Start LAN World. Match the port shown in chat.'));
@@ -312,7 +392,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
      box.append(preview);
      const [send,again]=guestCheck(box,invite,'TCP');
      row(box).append(send,copy('Copy address',s.MinecraftAddress),again,button('Stop sharing',()=>run('stopSharing')));
-    }else if(s.GuestAddress){
+    }else if(s.GuestAddress||s.Custom){
      box.append(node('p','Stop the current guest address to share this world.'));
     }else if(s.ShareSession){
      box.append(node('p',access+' Guests need Minecraft Java and matching mods. No Game Harbor account or app needed. Sharing lasts up to two hours.'));
@@ -326,6 +406,8 @@ function startCommunity(rpc, phone=null, getPrism=null){
     }else box.append(node('p','Waiting for Game Harbor to verify this world’s connection and player settings.'));
    }
   }
+  if(!phone)shareAnother(list,s);
+  if(typing?.isConnected)typing.focus();
   if(s.Hosted){const admin=node('details');admin.append(node('summary','Manage home community'));list.append(admin);admin.append(button('Share community code',()=>run('code')),button('Replace code',()=>confirm('Invalidate the old registration code? Signed-in users keep access.')&&run('rotate')));}
   for(const n of s.Incoming||[])row(card(list,n+' wants to be friends')).append(action('Accept','accept',n),action('Decline','remove',n),action('Block','block',n));
   for(const n of s.Outgoing||[])row(card(list,'Waiting for '+n)).append(action('Cancel request','remove',n));
