@@ -22,6 +22,7 @@ type Client struct {
 	// MinecraftRunning must check the live local session, address and requested access mode.
 	MinecraftRunning func(room Room, anyone bool) bool
 	sharing          *mcShare
+	lookup           func(ctx context.Context, network, host string) ([]netip.Addr, error) // tests only
 	outgoing         bool
 	pack             *localPack
 	// Companion disables all local hosting, game launch and relay listeners.
@@ -37,6 +38,7 @@ type Client struct {
 type Screen struct {
 	GuestGames        []Room         `json:",omitempty"`
 	GuestSession      string         `json:",omitempty"`
+	GuestName         string         `json:",omitempty"` // hostname form of GuestAddress
 	GuestAnyone       bool           `json:",omitempty"`
 	GuestUntil        int64          `json:",omitempty"`
 	GuestPackURL      string         `json:",omitempty"`
@@ -274,6 +276,9 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 	if local.Op == "compareInvite" || steamOp(local.Op) || local.Op == "play" || local.Op == "matches" || localPackOp(local.Op) {
 		q = Request{Op: "poll"}
 	}
+	if q.Op == "claimName" {
+		q.Name = strings.ToLower(strings.TrimSpace(q.Name))
+	}
 	q.Active = nil
 	for _, r := range rooms {
 		q.Active = append(q.Active, r.Session)
@@ -354,6 +359,9 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 		if e = os.Remove(file); e != nil {
 			return result, e
 		}
+	}
+	if e = c.checkReservation(l, q, &v); e != nil {
+		return result, e
 	}
 	if v.FriendPass != "" {
 		v.FriendPass = strings.Join([]string{"GH7", l.Address, l.Pin, v.FriendPass}, "/")

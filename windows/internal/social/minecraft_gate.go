@@ -30,6 +30,9 @@ type mcHost struct {
 	requests chan string
 	sockets  int
 	direct   bool
+	// permanent shares end when the owner gives up the name or port.
+	permanent bool
+	stop      context.CancelFunc
 }
 
 const mcLifetime = 2 * time.Hour
@@ -189,33 +192,38 @@ func (s *Service) shareMinecraft(ctx context.Context, c net.Conn, p packet) {
 	name := strings.ToLower(secret()) + "." + g.suffix
 	key := hash(p.Token)
 	h.mu.Lock()
-	m := &mcHost{direct: direct, device: h.db.Devices[key], key: key, ctx: ctx, requests: make(chan string, mcConnections)}
+	m := &mcHost{direct: direct, permanent: p.Request.Permanent, stop: cancel, device: h.db.Devices[key], key: key, ctx: ctx, requests: make(chan string, mcConnections)}
 	ok := m.valid(h) && len(g.hosts) < 8
 	for _, other := range g.hosts {
 		if other.device.Owner == m.device.Owner {
 			ok = false
 		}
 	}
-	if ok {
+	var refused error
+	if ok && m.permanent && !direct {
+		name, refused = h.permanentName(m.device.Owner)
+	}
+	if ok && refused == nil {
 		g.hosts[name] = m
 	}
 	h.mu.Unlock()
+	if refused != nil {
+		frame(c, View{Error: refused.Error()})
+		return
+	}
 	if !ok {
 		frame(c, View{Error: "Cannot share. Check your login, existing addresses and community limits."})
 		return
 	}
 	defer func() { h.mu.Lock(); delete(g.hosts, name); h.mu.Unlock() }()
-	address := name
-	if g.port != "25565" {
-		address = net.JoinHostPort(name, g.port)
-	}
-	v := View{MinecraftAddress: address}
+	v := View{MinecraftAddress: g.address(name)}
 	if direct {
-		lease, err := g.ports.acquire(p.Request.Room.Game)
+		lease, err := h.leasePair(m.device.Owner, p.Request.Room.Game, m.permanent)
 		if err != nil {
 			frame(c, View{Error: err.Error()})
 			return
 		}
+		defer lease.close() // before the owner may share again
 		v = View{GuestAddress: lease.address}
 		s.wg.Go(func() { defer cancel(); lease.serve(ctx, s, name) })
 	}

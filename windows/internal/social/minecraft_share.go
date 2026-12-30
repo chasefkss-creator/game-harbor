@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -15,6 +14,10 @@ type mcShare struct {
 	address string
 	room    Room
 	anyone  bool
+	// permanent uses the reserved name or port. name is an alternative to a
+	// permanent port, already checked against DNS.
+	permanent bool
+	name      string
 }
 
 // Only describe the local session. Never include community credentials,
@@ -25,6 +28,9 @@ func (m *mcShare) describe(s *Screen) {
 	if directGame(m.room.Game) {
 		s.GuestAddress = m.address
 		s.GuestSession = m.room.Session
+		if m.name != "" && gateHost(m.name) == gateHost(s.PermanentAddress) {
+			s.GuestName = m.name
+		}
 		return
 	}
 	s.MinecraftAddress = m.address
@@ -88,6 +94,9 @@ func (c *Client) shareState(l login, q Request, s *Screen) error {
 	if r.Session == "" || r.Session != q.Room.Session || anyone != (q.Op == "sharePublicMinecraft") || !check(r) {
 		return errors.New("Check the running world and who can join, then confirm sharing again.")
 	}
+	if q.Permanent && s.PermanentAddress == "" {
+		return errNoName
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), mcLifetime)
 	remote, e := l.dial(ctx)
 	if e != nil {
@@ -95,25 +104,16 @@ func (c *Client) shareState(l login, q Request, s *Screen) error {
 		return e
 	}
 	context.AfterFunc(ctx, func() { remote.Close() })
-	v, e := l.exchange(ctx, remote, Request{Op: "mcShare"})
+	v, e := l.exchange(ctx, remote, Request{Op: "mcShare", Permanent: q.Permanent})
 	if e != nil {
 		cancel()
 		return e
 	}
-	host := v.MinecraftAddress
-	if strings.Contains(host, ":") {
-		var port string
-		host, port, e = net.SplitHostPort(host)
-		n, err := strconv.ParseUint(port, 10, 16)
-		if e != nil || err != nil || n == 0 {
-			host = ""
-		}
-	}
-	if len(host) > 220 || !mcDomain.MatchString(host) || !check(r) {
+	if gateHost(v.MinecraftAddress) == "" || !agreed(q.Permanent, v.MinecraftAddress, s.PermanentAddress) || !check(r) {
 		cancel()
 		return errors.New("Unable to share this world. Check the server and try again.")
 	}
-	m := &mcShare{ctx, cancel, v.MinecraftAddress, r, anyone}
+	m := &mcShare{ctx: ctx, cancel: cancel, address: v.MinecraftAddress, room: r, anyone: anyone, permanent: q.Permanent}
 	c.sharing = m
 	m.describe(s)
 	go m.watch(check)

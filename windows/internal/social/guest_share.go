@@ -42,6 +42,9 @@ func (c *Client) directState(l login, q Request, s *Screen) error {
 		if q.Room.Game != r.Game || q.Room.Session != r.Session {
 			continue
 		}
+		if q.Permanent && s.PermanentPort == "" {
+			return errNoPort
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), mcLifetime)
 		remote, e := l.dial(ctx)
 		if e != nil {
@@ -49,18 +52,20 @@ func (c *Client) directState(l login, q Request, s *Screen) error {
 			return e
 		}
 		context.AfterFunc(ctx, func() { remote.Close() })
-		v, e := l.exchange(ctx, remote, Request{Op: "guestShare", Room: Room{Game: r.Game}})
+		v, e := l.exchange(ctx, remote, Request{Op: "guestShare", Room: Room{Game: r.Game}, Permanent: q.Permanent})
 		if e != nil {
 			cancel()
 			return e
 		}
-		addr, e := netip.ParseAddrPort(v.GuestAddress)
-		service, err := netip.ParseAddrPort(l.Address)
-		if e != nil || err != nil || !addr.Addr().Is4() || addr.Addr() != service.Addr() || addr.Port() < 1024 || !verify(r) {
+		addr, ok := relayEndpoint(l, v.GuestAddress)
+		if !ok || !agreed(q.Permanent, addr, s.PermanentPort) || !verify(r) {
 			cancel()
 			return errors.New("Guest address or running server changed. Try again.")
 		}
-		m := &mcShare{ctx: ctx, cancel: cancel, address: addr.String(), room: r}
+		m := &mcShare{ctx: ctx, cancel: cancel, address: addr, room: r, permanent: q.Permanent}
+		if m.permanent {
+			m.name = c.nameForPort(ctx, s.PermanentAddress, addr)
+		}
 		c.sharing = m
 		m.describe(s)
 		go m.watch(verify)

@@ -128,6 +128,45 @@ function startCommunity(rpc, phone=null, getPrism=null){
    l.help.hidden=!failed;
   }
  }
+ // This box has text fields, so it stays outside the list that every update
+ // rebuilds and changes only when the address does.
+ const addressBox=node('div');let priorAddress;
+ $('socialFriends').before(addressBox);
+ const allGames='Terraria, Palworld and Project Zomboid';
+ function permanentAddress(s){
+  const show=!phone&&!!s.Me?.Name&&!!s.PermanentDomain;
+  const key=show?JSON.stringify([s.Me.Name,s.PermanentDomain,s.PermanentAddress,s.PermanentPort,s.GuestPorts]):'';
+  if(key===priorAddress)return;
+  priorAddress=key;addressBox.replaceChildren();
+  if(!show)return;
+  const box=card(addressBox,'Your permanent address'),address=s.PermanentAddress;
+  const live=' Players using it now will be disconnected.';
+  const held=' It is held for you for 30 days. After that someone else may claim it.';
+  const field=(parent,label,ask)=>{
+   const bar=row(parent),input=node('input');
+   input.maxLength=24;input.placeholder='Name';input.setAttribute('aria-label','Permanent address name');
+   const send=()=>{const Name=input.value.trim().toLowerCase();if(Name&&ask(Name))run('claimName',{Name},'Permanent address saved.')};
+   input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)send()};
+   bar.append(input,node('span','.'+s.PermanentDomain),button(label,send,!address));
+  };
+  if(address){
+   box.append(node('p',address),node('p','For Minecraft Java. It works only while you share a world with it. Anyone who learns it can try it again next time.'));
+   row(box).append(copy('Copy permanent address',address),button('Release address',()=>confirm('Release '+address+'?'+live+held)&&run('releaseName',{},'Permanent address released.')));
+   const change=node('details');change.append(node('summary','Change name'));box.append(change);
+   field(change,'Change address',n=>confirm('Change to '+n+'.'+s.PermanentDomain+'? '+address+' will stop working.'+live+held));
+  }else{
+   box.append(node('p','Keep the same Minecraft Java address every time you share. Use 3–24 letters, digits or hyphens. You can choose three new names in 30 days.'));
+   field(box,'Claim address',()=>true);
+  }
+  if(!s.GuestPorts)return;
+  if(s.PermanentPort){
+   box.append(node('p',allGames+' · '+s.PermanentPort+'. It works only while you share a server on it.'));
+   row(box).append(button('Release port',()=>confirm('Release port '+s.PermanentPort.split(':')[1]+'?'+live+held)&&run('releasePort',{},'Permanent port released.')));
+  }else{
+   box.append(node('p','Keep the same IP and port for '+allGames+'. Only a few are available.'));
+   row(box).append(button('Reserve a port',()=>run('claimPort',{},'Permanent port reserved.')));
+  }
+ }
  function guestServers(list,s){
   for(const r of s.Rooms||[]){
    if(r.Game!=='Valheim')continue;
@@ -153,7 +192,9 @@ function startCommunity(rpc, phone=null, getPrism=null){
      (udp?'Join':'Multiplayer → Join via IP')+' · IP '+ip+' · Port '+port,
      r.Game==='Project Zomboid'?'Use a separate in-game username and password.':'',
      r.Workshop?'Steam Workshop IDs: '+r.Workshop:'',
-     'Expires '+until.toUTCString()+' or when the host stops sharing.'
+     s.GuestName?'If the game accepts names, '+s.GuestName+' leads to the same server. This has not been tested in every game.':'',
+     'Expires '+until.toUTCString()+' or when the host stops sharing.',
+     s.GuestAddress===s.PermanentPort?'The host may use the same IP and port next time.':''
     ].filter(Boolean);
     for(const line of steps)box.append(node('p',line));
     row(box).append(copy('Copy guest invite',steps.join('\n')),copy('Copy IP',ip),copy('Copy port',port),button('Stop sharing',()=>run('stopSharing')));
@@ -161,7 +202,9 @@ function startCommunity(rpc, phone=null, getPrism=null){
     box.append(node('p','Stop the current guest address to share this server.'));
    }else{
     box.append(node('p','Share for up to two hours. Use a game password and send it separately.'+(udp?' Guests confirm their network in a browser before joining.':' Guests join by IP and port.')));
-    row(box).append(button('Share '+r.Game,()=>confirm('Make this '+r.Game+' server reachable over the internet? Anyone with the invite can try to join. The relay can see game traffic.')&&run('shareGame',{Room:{Game:r.Game,Session:r.Session}}),true));
+    const share=Permanent=>confirm('Make this '+r.Game+' server reachable over the internet? Anyone with the invite can try to join. The relay can see game traffic.'+(Permanent?' They can also try the same port next time you share.':''))&&run('shareGame',{Room:{Game:r.Game,Session:r.Session},...(Permanent?{Permanent}:{})});
+    if(s.PermanentPort)row(box).append(button('Share '+r.Game+' on your permanent port',()=>share(true),true),button('Use a temporary port',()=>share(false)));
+    else row(box).append(button('Share '+r.Game,()=>share(false),true));
    }
   }
  }
@@ -187,6 +230,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
   $('friendCode').hidden=!s.CanShare;
   $('revokeFriendCode').hidden=!s.PendingCode;
   $('originalCode').hidden=!!s.CanShare;
+  permanentAddress(s);
   if(!me){priorInbox=undefined;linkRows=[];$('liveInvites').replaceChildren();return;}
   const invites=(s.Invites||[]).filter(i=>i.To===me&&!i.Accepted).length;
   $('socialTabs').replaceChildren(...[['friends','Friends',s.Incoming?.length],['messages','Chat',s.Unread],['invites','Invitations',invites],['profile','Profile']].map(([id,label,n])=>{
@@ -208,7 +252,8 @@ function startCommunity(rpc, phone=null, getPrism=null){
        ['Minecraft Java '+world.Version,loaderLabel(world)].filter(Boolean).join(' · '),
        access,'Sign in to Minecraft Java. No Game Harbor account or app needed.',
        pack,'Multiplayer → Direct Connection',s.MinecraftAddress,
-       'Expires '+until.toUTCString()+' or when the host stops sharing.'
+       'Expires '+until.toUTCString()+' or when the host stops sharing.',
+       s.MinecraftAddress===s.PermanentAddress?'The host may use the same address next time.':''
      ].filter(Boolean).join('\n');
      box.append(node('p',s.MinecraftAddress),node('p','Expires '+until.toLocaleString()+'. Keep Game Harbor open. '+access));
      const preview=node('details');preview.append(node('summary','Preview guest invite'));
@@ -218,9 +263,14 @@ function startCommunity(rpc, phone=null, getPrism=null){
     }else if(s.GuestAddress){
      box.append(node('p','Stop the current guest address to share this world.'));
     }else if(s.ShareSession){
-     box.append(node('p',access+' Guests need Minecraft Java and matching mods. No Game Harbor account or app needed. The address lasts up to two hours.'));
+     box.append(node('p',access+' Guests need Minecraft Java and matching mods. No Game Harbor account or app needed. Sharing lasts up to two hours.'));
      const consent=access+' Anyone with the address can check server status. The relay operator can see game traffic. Create this address?';
-     row(box).append(button('Create join address',()=>confirm(consent)&&run(s.GuestAnyone?'sharePublicMinecraft':'shareMinecraft',{Room:{Session:s.ShareSession}}),true));
+     const again=s.GuestAnyone?' A permanent name can be guessed or passed on. Anyone who learns it can try to join next time as well.':' A permanent name can be guessed or passed on, and works again next time you share with it.';
+     const share=Permanent=>confirm(consent+(Permanent?again:''))&&run(s.GuestAnyone?'sharePublicMinecraft':'shareMinecraft',{Room:{Session:s.ShareSession},...(Permanent?{Permanent}:{})});
+     if(s.PermanentAddress){
+      box.append(node('p',again.trim()+' A one-time address is more private.'));
+      row(box).append(button('Use '+s.PermanentAddress,()=>share(true),true),button('Create one-time address',()=>share(false)));
+     }else row(box).append(button('Create join address',()=>share(false),true));
     }else box.append(node('p','Waiting for Game Harbor to verify this world’s connection and player settings.'));
    }
   }

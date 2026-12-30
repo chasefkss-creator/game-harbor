@@ -1,4 +1,4 @@
-# Temporary Minecraft Java addresses
+# Minecraft Java addresses
 
 This feature is in the development source. It requires an updated host app and a community service configured for public Minecraft connections. Existing friend invitations still work on communities without this option.
 
@@ -11,6 +11,16 @@ This feature is in the development source. It requires an updated host app and a
 5. Keep Game Harbor and the server running. Choose **Stop sharing** to disconnect players using this address. Private friend invitations are independent. The address expires after two hours or when the host loses the control connection. Create a new address to resume.
 
 Anyone with the address can check the server's Minecraft status. Minecraft authenticates players in both modes and enforces the approved list on restricted worlds. Anyone who receives a forwarded invite can join an unrestricted world. There is no public directory. A public address does not identify a friend. The relay can observe the hostname and game traffic, and the game sees connections coming from the host app. Use Minecraft account names for moderation.
+
+## Keep the same address
+
+On private communities that offer it, **Friends & chat → Friends → Your permanent address** lets an account claim one name, such as `chase.play.example.org`. Names use 3–24 lowercase letters, digits or hyphens. Some words are reserved. A name that is in use or held shows only as taken.
+
+When you share a world, choose the permanent name or a one-time random address. The permanent name works only during a share that uses it. The two-hour limit, **Stop sharing**, sign-out and the running-world checks still apply. At other times it behaves like an unknown name. Starting a share again makes it reachable again.
+
+A one-time address is the more private choice. A permanent name can be guessed or passed on. In an unrestricted world, anyone who learns it can try to join next time as well. Use **Only players I list** for a name you hand out widely.
+
+**Change address** and **Release address** disconnect players using the name. The old name is held for 30 days so an old invite cannot lead to someone else. You can take it back during that time. After that anyone in the community may claim it. An account can choose three new names in 30 days.
 
 ## Join a world
 
@@ -34,6 +44,18 @@ Both Minecraft flags are optional as a pair. Omit them to disable public game ad
 Each host opens a pinned TLS control connection. The gateway checks the first Minecraft handshake for an active hostname, then requests a separate authenticated stream for that socket. It forwards the original bytes, including Forge markers. The desktop selects the destination from the running world. The guest cannot specify a local IP or port. Stopping the server, losing the live world report or signing out ends sharing.
 
 The gateway allows eight addresses and one per host account. The desktop handles up to four simultaneous sockets, including server-list checks. Public deployments share the existing relay limits of eight active pairs overall and four per account. Both directions count toward the host's traffic allowance. Private service mode does not have public monthly metering.
+
+### Permanent names
+
+Private services with the Minecraft flags offer permanent names to every account. No extra flag is needed, and the public signup service refuses them. The wildcard DNS record already covers every name. Do not add separate records under that suffix for other services unless the label is on the reserved list in `reservations.go`.
+
+Names, held names and reserved guest ports are stored with each account in `community.json` in the data directory.
+
+- **Restart:** reservations load before the service accepts connections. Every live share ends, and each host must share again. A permanent name is unreachable until then.
+- **Back up:** copy `community.json` and `service-key.json` together and keep them private. The service replaces `community.json` in one step, so a copy taken while it runs is complete. `service-key.json` holds the identity that installed apps trust.
+- **Restore:** stop the service, put both files back with owner-only permissions and start it. Changes since the backup are lost. A name claimed after the backup becomes free, and a name released after it returns to its earlier owner. Ask hosts to check their address.
+- **Older versions:** they open the same file but drop reservations the next time they save. Back up before going back to one.
+- **Different domain:** names keep their label under the new suffix. Old invites stop working.
 
 ## Verification before rollout
 

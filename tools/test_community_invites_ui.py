@@ -40,11 +40,15 @@ CHECK = r"""
  const profiles=[received,{...received,ID:'manual',VerifiedRelease:false},
   {...received,ID:'fabric',Loader:'fabric'},{...received,ID:'wrong',LoaderVersion:'47.2.18'},
   {...received,ID:'old',Version:'1.19'},{ID:'plain',Version:room.Version,Loader:'vanilla'}];
- const actions=[];
+ const actions=[];let last;
  startCommunity(async request=>{
-  actions.push(request.Op);
-  if(['shareMinecraft','sharePublicMinecraft'].includes(request.Op)&&request.Room.Session===room.Session)state.MinecraftAddress='sample.play.example.org';
-  if(request.Op==='shareGame'){state.GuestSession=request.Room.Session;state.GuestAddress='192.0.2.1:31000'}
+  actions.push(request.Op);last=request;
+  if(request.Op==='claimName')state.PermanentAddress=request.Name+'.play.example.org';
+  if(request.Op==='releaseName')state.PermanentAddress='';
+  if(request.Op==='claimPort')state.PermanentPort='192.0.2.1:32000';
+  if(request.Op==='releasePort')state.PermanentPort='';
+  if(['shareMinecraft','sharePublicMinecraft'].includes(request.Op)&&request.Room.Session===room.Session)state.MinecraftAddress=request.Permanent?state.PermanentAddress:'sample.play.example.org';
+  if(request.Op==='shareGame'){state.GuestSession=request.Room.Session;state.GuestAddress=request.Permanent?state.PermanentPort:'192.0.2.1:31000';state.GuestName=request.Permanent?'chase.play.example.org:32000':''}
   if(request.Op==='stopSharing'){state.GuestAddress='';state.GuestSession='';state.MinecraftAddress='';state.GuestAnyone=true}
   if(request.Op==='checkSteam')return {SteamStatus:'Found 1 of 2 Workshop folders.'};
   if(request.Op==='matches')return {Profiles:profiles};
@@ -79,6 +83,50 @@ CHECK = r"""
   assert(msg.includes('http://192.0.2.1:31000/join')===(game!=='Terraria'),'network confirmation '+game);
   sharing('Stop sharing').click();await flush();
  }
+ // Permanent addresses stay hidden until the service offers them.
+ const friends=()=>document.querySelector('#friendsPage');
+ const press=async label=>{const b=[...friends().querySelectorAll('button')].find(b=>b.textContent===label);assert(b,'Missing '+label);b.click();await flush()};
+ const has=label=>[...friends().querySelectorAll('button')].some(b=>b.textContent===label);
+ const nameField=()=>friends().querySelector('[aria-label="Permanent address name"]');
+ assert(!friends().textContent.includes('permanent address')&&!nameField(),'hidden on older services');
+ state.PermanentDomain='play.example.org';
+ await press('Create join address');await press('Stop sharing');
+ assert(nameField()&&friends().textContent.includes('.play.example.org')&&!has('Reserve a port'),'claim form without guest ports');
+ nameField().value='Chase';const typed=nameField();
+ state.Friends=[{Name:'pal',Avatar:'x'}];await press('Create join address');await press('Stop sharing');
+ assert(nameField()===typed&&typed.value==='Chase','typing survives updates');
+ await press('Claim address');
+ assert(last.Op==='claimName'&&last.Name==='chase'&&friends().textContent.includes('chase.play.example.org'),'claim');
+ let question='',answer=true;window.confirm=text=>{question=text;return answer};
+ assert(has('Create one-time address')&&friends().textContent.includes('one-time address is more private'),'both choices explained');
+ await press('Use chase.play.example.org');
+ assert(last.Permanent===true&&last.Op==='sharePublicMinecraft'&&question.includes('guessed or passed on')&&question.includes('next time as well'),'permanent consent');
+ document.execCommand=op=>{copied=document.body.lastElementChild.value;return op==='copy'};
+ await press('Copy guest invite');
+ assert(copied.includes('chase.play.example.org')&&copied.includes('same address next time'),'permanent invite');
+ await press('Stop sharing');await press('Create one-time address');
+ assert(!('Permanent' in last)&&!question.includes('guessed')&&state.MinecraftAddress==='sample.play.example.org','one-time choice');
+ await press('Stop sharing');
+ state.GuestAnyone=false;state.GuestPorts=true;state.Friends=[];
+ await press('Create one-time address');await press('Stop sharing');
+ state.GuestAnyone=false;await press('Reserve a port');
+ assert(last.Op==='claimPort'&&friends().textContent.includes('192.0.2.1:32000'),'reserved port');
+ await press('Share Terraria on your permanent port');
+ assert(last.Permanent===true&&question.includes('same port next time'),'permanent port consent');
+ await press('Copy guest invite');
+ assert(copied.includes('IP 192.0.2.1 · Port 32000')&&copied.includes('chase.play.example.org:32000')&&copied.indexOf('Port 32000')<copied.indexOf('chase.play'),'IP form first');
+ document.execCommand=priorCopy;
+ await press('Stop sharing');await press('Use a temporary port');
+ assert(!('Permanent' in last)&&friends().textContent.includes('31000')&&!friends().textContent.includes('accepts names'),'temporary port');
+ await press('Stop sharing');
+ answer=false;await press('Release address');
+ assert(last.Op!=='releaseName'&&question.includes('disconnected')&&question.includes('30 days'),'release needs confirmation');
+ nameField().value='other';await press('Change address');
+ assert(last.Op!=='claimName'&&question.includes('will stop working'),'change needs confirmation');
+ answer=true;await press('Change address');
+ assert(last.Op==='claimName'&&last.Name==='other'&&friends().textContent.includes('other.play.example.org'),'change');
+ await press('Release port');assert(last.Op==='releasePort'&&has('Reserve a port'),'port released');
+ await press('Release address');assert(last.Op==='releaseName'&&has('Claim address'),'released');
  document.querySelectorAll('#socialTabs button')[2].click();
  const card=n=>document.querySelector('#liveInvites').children[n];
  const button=(n,title)=>[...card(n).querySelectorAll('button')].find(b=>b.textContent===title);

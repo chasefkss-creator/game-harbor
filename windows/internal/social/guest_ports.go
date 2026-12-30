@@ -40,10 +40,15 @@ func (l *guestLease) close() {
 		u.Close()
 	}
 }
-func (g *guestPorts) acquire(game string) (*guestLease, error) {
+
+// acquire tries only the given pairs, or all of them.
+func (g *guestPorts) acquire(game string, pairs ...int) (*guestLease, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	for _, i := range rand.Perm(guestPairs) {
+	if len(pairs) == 0 {
+		pairs = rand.Perm(guestPairs)
+	}
+	for _, i := range pairs {
 		if time.Now().Before(g.next[i]) {
 			continue
 		}
@@ -74,7 +79,7 @@ func (g *guestPorts) acquire(game string) (*guestLease, error) {
 		g.next[i] = time.Now().Add(mcLifetime)
 		return l, nil
 	}
-	return nil, fmt.Errorf("All guest ports are busy or cooling down. Use a friend invitation for now.")
+	return nil, errPortsAll
 }
 
 // startGuest reserves a relay pair before any data is accepted from the player.

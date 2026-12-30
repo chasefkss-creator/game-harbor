@@ -23,6 +23,7 @@ type Request struct {
 	Op, Key, Name, Avatar, Minecraft, Target, Text, ID, Device string
 	Visible                                                    bool
 	Reasons                                                    bool `json:",omitempty"` // stream: reply with a streamReply
+	Permanent                                                  bool `json:",omitempty"` // share: use the reserved name or port
 	Room                                                       Room
 	Active                                                     []string
 }
@@ -52,6 +53,7 @@ type account struct {
 	Until                       int64
 	Relations                   map[string]string
 	Muted                       map[string]bool
+	Permanent                   *reservation `json:",omitempty"`
 }
 type Message struct {
 	From, Text string
@@ -89,8 +91,12 @@ type Hub struct {
 	relay              Relay
 	meter              *publicMeter // nil for private communities
 	resuming           map[string]int64
+	gate               *minecraftGate // nil without guest addresses
 }
 type View struct {
+	PermanentDomain                    string `json:",omitempty"` // set when this account may reserve an address
+	PermanentAddress                   string `json:",omitempty"`
+	PermanentPort                      string `json:",omitempty"`
 	GuestPorts                         bool   `json:",omitempty"`
 	GuestAddress                       string `json:",omitempty"`
 	MinecraftSharing                   bool   `json:",omitempty"`
@@ -189,6 +195,7 @@ func (h *Hub) drop(key string) {
 	}
 	delete(h.db.Devices, key)
 	delete(h.last, key)
+	h.cutDevice(key)
 	for id, i := range h.db.Invites {
 		if d.ID != "" && (i.Source == d.ID || i.Recipient == d.ID) {
 			h.removeInvite(id)
@@ -483,6 +490,8 @@ func (h *Hub) change(d device, key string, q Request, v *View, now int64) error 
 	case "revokeFriendCode":
 		u.FriendKey = ""
 		u.FriendUntil = 0
+	case "claimName", "releaseName", "claimPort", "releasePort":
+		return h.changeReservation(me, q, now)
 	case "logout":
 		h.drop(key)
 	case "unlink":
@@ -689,6 +698,7 @@ func (h *Hub) view(key string, v *View, now int64) {
 	v.CanShare = h.registration != "" && u.RegistrationHash == hash(h.registration)
 	v.PendingCode = v.CanShare && u.FriendKey != "" && u.FriendUntil > now
 	v.Visible = u.Visible
+	h.viewReservation(me, v)
 	for k, a := range h.db.Devices {
 		if a.Owner == me {
 			if k == key {

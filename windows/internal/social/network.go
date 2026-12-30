@@ -150,6 +150,7 @@ func startWithGate(root, bind, also, advertise string, public bool, gate *minecr
 	if e != nil {
 		return nil, e
 	}
+	hub.gate = gate
 	if advertise == "" {
 		advertise = raw.Addr().String()
 	}
