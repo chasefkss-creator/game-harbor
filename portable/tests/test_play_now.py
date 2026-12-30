@@ -283,6 +283,18 @@ class PlayNow(unittest.TestCase):
         self.assertEqual(self.plan()["status"], "failed")
         self.launch.assert_not_called()
 
+    def test_builtin_launch_has_no_static_endpoint(self):
+        settings = remote_games.validated(dict(minecraft="Game Harbor", players="Alex,Jamie"))
+        with patch.dict(os.environ, settings):
+            route = self.action(None)["relay"]
+            self.assertEqual(route["address"], "Game Harbor")
+            key = self.action(self.body | {"relay": route})["night"]["id"]
+            self.n.tick()
+            with self.h._db() as db:
+                config = self.h._get(db, key)["_friend_game"]
+            self.assertEqual(friend_games.approved_players(config), ["Alex", "Jamie"])
+            self.assertIsNone(friend_games.minecraft_session(self.h.root, key))
+
     def test_invite_requires_live_supervisor_and_matching_names(self):
         key = self.action(self.body)["night"]["id"]
         self.n.tick()

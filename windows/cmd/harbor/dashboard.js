@@ -57,6 +57,8 @@ function on(id, action) {
 function selectGame(id) {
   visit("editor",games.find(game=>game[0]===id)[1]+(id==="minecraft"?" Java":""));
   selected = id;
+  el("mcQuickAccept").checked=false;
+  updateButtons();
   el("mcFoot").hidden=id!=="minecraft";
   report("");
   for (const button of document.querySelectorAll(".game")) {
@@ -106,6 +108,12 @@ function pendingDownload(){
   return el("pack").selectedIndex<0 || el("pack").value.startsWith("download:");
 }
 function updateButtons() {
+  el("mcQuick").hidden=selected!=="minecraft" || active || !!el("world").value;
+  const version=library?.versions?.[0]?.Version;
+  el("mcQuickNote").textContent=!library?.network?.Address ? "Choose your home network in Network settings." :
+    !version ? "Minecraft version unavailable. Reopen Game Harbor." :
+    "Vanilla "+version+" · Easy · 6 players · 4 GB · Until stopped.";
+  el("mcRecommended").disabled=pending || !version || !library?.network?.Address || !el("mcQuickAccept").checked || !el("mcQuickNames").value.trim();
   el("submit").disabled = pending || active || !library || pendingDownload() || (!!el("world").value && !el("accepted").checked);
   el("world").disabled = active || pending;
   el("pack").disabled = active || pending || !!el("world").value;
@@ -273,6 +281,22 @@ on("import",async () => {
   const result = await call("import");
   if(result)finishPack(result);
 });
+el("mcQuickAccept").onchange=el("mcQuickNames").oninput=updateButtons;
+on("mcQuickEula",()=>call("eula"));
+on("mcRecommended",async () => {
+  const accepted=el("mcQuickAccept").checked, names=el("mcQuickNames").value.trim();
+  if (!accepted || el("mcQuick").hidden || !library.network.Address) return;
+  const players=new Set(names.split(",").map(s=>s.trim().toLowerCase()).filter(Boolean));
+  if(!players.size || players.size>12 || [...players].some(p=>!/^\w{3,16}$/.test(p)))
+    throw Error("Enter 1 to 12 Java names of 3–16 letters, numbers or underscores.");
+  const options=library.defaults;
+  const created=await call("create",{Options:options,Name:newServerName("Survival",library.worlds),Pack:0,Version:library.versions[0].Version});
+  el("mcQuickAccept").checked=false;
+  await load(created.ID);
+  if(!created.ID || selectedWorld()?.ID!==created.ID)throw Error("Reopen your new world to start it.");
+  el("players").value=names;
+  await startMinecraft(selectedWorld(),options,names,accepted,false);
+});
 on("submit",async () => {
   const world = selectedWorld();
   if (!world) {
@@ -285,13 +309,16 @@ on("submit",async () => {
   }
   const anyone = el("joinMode").value === "anyone";
   const players = el("players").value;
-  await call("start",{Options:readSettings(),ID:world.ID,Players:players,Accepted:el("accepted").checked,Anyone:anyone});
-  world.Options=readSettings();
+  await startMinecraft(world,readSettings(),players,el("accepted").checked,anyone);
+});
+async function startMinecraft(world,options,players,accepted,anyone) {
+  await call("start",{Options:options,ID:world.ID,Players:players,Accepted:accepted,Anyone:anyone});
+  world.Options=options;
   world.Anyone = anyone;
   if (!anyone) world.Players = players.split(",").map(name => name.trim());
   await refresh();
   window.scrollTo(0,0);
-});
+}
 for (const id of ["install","launch"]) on(id,async () => {
   await call(id,{ID:selected});
   el("toolStatus").textContent = "Request sent to Steam. Finish setup and manage this game in its own window.";
@@ -309,7 +336,7 @@ function copyText(value) {
 on("copy",async () => {
   copyText(address);
   el("copy").textContent = "Copied";
-  setTimeout(() => el("copy").textContent = "Copy address",1800);
+  setTimeout(() => el("copy").textContent = "Copy LAN address",1800);
 });
 async function refresh() {
   const s = await call("status");
@@ -320,6 +347,7 @@ async function refresh() {
   el("liveBar").hidden=s.state==="stopped";
   el("nightHeading").textContent="Minecraft · "+s.state[0].toUpperCase()+s.state.slice(1);
   el("activity").textContent = [address,s.message].filter(Boolean).join(" · ");
+  el("mcOnline").hidden = !address || s.state!=="running";
   el("copy").hidden = !address || s.state==="trial";
   inviteButton(el("copy"), "Minecraft Java "+s.version, s.state==="running" ? address : "", "Choose Multiplayer → Direct Connection.");
   el("mcControls").hidden = s.state!=="running";if(el("mcPanel")?.open)updateMcPanel(s);
@@ -337,7 +365,7 @@ function inviteButton(after,game,endpoint,hint="") {
     button=document.createElement("button");
     button.type="button";
     button.className="nightButton";
-    button.textContent="Copy invite";
+    button.textContent=after.id==="copy"?"Copy LAN invite":"Copy invite";
     after.after(button);
     after.invite=button;
   }
@@ -346,7 +374,7 @@ function inviteButton(after,game,endpoint,hint="") {
     const message=[game+" is running.",endpoint.startsWith("Join code") ? endpoint : "Home network address: "+endpoint,hint].filter(Boolean).join("\n");
     try {copyText(message);button.textContent="Copied";}
     catch {button.textContent="Copy failed";report(message);}
-    setTimeout(()=>button.textContent="Copy invite",1800);
+    setTimeout(()=>button.textContent=after.id==="copy"?"Copy LAN invite":"Copy invite",1800);
   };
 }
 for(const id of ["openFriend","returnFriend"]) on(id,async()=>{
@@ -360,11 +388,16 @@ for(const id of ["openFriend","returnFriend"]) on(id,async()=>{
 });
 function initializeDashboard(){
  el('openPackHelper').onclick=async()=>{try{await call("packHelper");el("helperMsg").textContent="Check your browser. Paste the host’s code there and review the pack before importing."}catch(e){el("helperMsg").textContent=String(e)}}
-  startCommunity(communityRequest,null,()=>call("getPrism"));
+  const friendsPanel=startCommunity(communityRequest,null,()=>call("getPrism"));
+  el("mcOnline").onclick=()=>{
+    visit("paired","Friends & chat");
+    friendsPanel.navigate("friends");
+    friendsPanel.refresh();
+  };
   renderFriends(el("access"));
   setupNavigation();
   load("").then(()=>{
-    for(const init of [initNights,initStory,initTrials,initMods,initTerraria,initPrismTools,initSources,initExport]){
+    for(const init of [initNights,initStory,initTrials,initBackups,initMods,initTerraria,initPrismTools,initSources,initExport]){
       try{Promise.resolve(init()).catch(report)}catch(error){report(error)}
     }
     for(const area of document.querySelectorAll(".workArea:not([hidden])>details")) area.open=true;

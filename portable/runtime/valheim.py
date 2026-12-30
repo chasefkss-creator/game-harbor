@@ -22,6 +22,12 @@ import tempfile
 import threading
 import time
 
+try:
+    import copies
+except ModuleNotFoundError:  # The worker runs isolated, without this folder on its path.
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
+    import copies
+
 EXE = 'valheim_server.x86_64'
 PORT = 2456
 ACTIVE = ('starting','running','stopping')
@@ -254,7 +260,7 @@ def _same(world, copy):
     return names==files(copy) and all(filecmp.cmp(world/n,copy/n,shallow=False) for n in names)
 
 
-def _backup(world, dest, proven=True):
+def _backup(world, dest, proven=True, manual=False):
     """Copy a changed world. proven means a server loaded it and then shut down cleanly.
 
     Each kind keeps its own six, so failed starts cannot rotate out good backups.
@@ -282,12 +288,13 @@ def _backup(world, dest, proven=True):
         tmp.rename(latest)
     if proven:
         mark(latest).unlink(missing_ok=True)
-    # Pinned saves stay and do not use up either set of six.
-    kept=[p for p in kept_copies() if not (dest/(p.name+'.pinned')).is_file()]
+    if manual:
+        copies.manual(dest,latest.name).touch(mode=0o600)
+    # Pinned saves and those made by hand stay and do not use up either set of six.
+    kept=[p for p in kept_copies() if not copies.pinned(dest,p.name) and not copies.manual(dest,p.name).exists()]
     unproven=[p for p in kept if mark(p).exists()]
     for p in [p for p in kept if p not in unproven][:-6]+unproven[:-6]:
-        shutil.rmtree(p)
-        mark(p).unlink(missing_ok=True)
+        copies.retire(dest,p.name)
 
 
 def _command(path,door,world,room,port=PORT):

@@ -79,7 +79,9 @@ def listening(pid, address, port):
     return False
 
 
-SNAPSHOT = re.compile(r"(auto|manual)-([0-9]{19})-([a-f0-9]{64})\.wld")
+# auto: after a clean stop. start: whatever was on disk before a start, in case it ends badly.
+KEEP = dict(auto=6, start=3)
+SNAPSHOT = re.compile(r"(auto|start|manual)-([0-9]{19})-([a-f0-9]{64})\.wld")
 WORLD_LIMIT = 256 << 20
 
 
@@ -157,10 +159,22 @@ def copy_world(src, dest, kind):
             if not size or digest.hexdigest() != SNAPSHOT.fullmatch(src.name)[3]:
                 raise ValueError("This backup changed. Choose a different backup.")
         else:
+            newest = next(iter(snapshots(folder)), "")
+            if kind in KEEP and newest and SNAPSHOT.fullmatch(newest)[3] == digest.hexdigest():
+                if kind == "auto" and newest.startswith("start-"):
+                    # The server loaded it and shut down cleanly, so it is a good save after all.
+                    better = newest.replace("start-", "auto-", 1)
+                    kept = (folder/(newest+".pinned")).is_file()
+                    if kept:  # Pin the new name first, so an interruption never leaves it unprotected.
+                        (folder/(better+".pinned")).touch(mode=0o600)
+                    os.rename(folder/newest, folder/better)
+                    if kept:
+                        (folder/(newest+".pinned")).unlink()
+                return  # Another copy of the same save would only push older ones out.
             dest = folder/f"{kind}-{time.time_ns()}-{digest.hexdigest()}.wld"
         os.link(tmp.name, dest)  # Atomic creation, never overwrite a world.
-    if kind == "auto":
-        for old in [n for n in snapshots(folder) if n.startswith("auto-")][3:]:
+    if kind in KEEP:
+        for old in [n for n in snapshots(folder) if n.startswith(kind+"-") and not (folder/(n+".pinned")).is_file()][KEEP[kind]:]:
             (folder/old).unlink()
 
 
@@ -250,6 +264,8 @@ class Terraria:
             folder = self.base/"snapshots"/name
             if body["action"] == "backup":
                 copy_world(self.base/(name+".wld"), folder, "manual")
+                if (self.base/(name+".open")).is_file():
+                    (folder/(snapshots(folder)[0]+".unsure")).touch(mode=0o600)
                 return name
             backup = body.get("backup", "")
             old = self._profiles().get(name, profile({"name":name}))
@@ -361,15 +377,24 @@ class Terraria:
                         lines.append("seed="+p["seed"])
                 self._save_profile(body, starting=True)
                 if not new_world:
-                    copy_world(world, self.base/"snapshots"/name, "auto")
+                    copy_world(world, self.base/"snapshots"/name, "start")
                 cfg.write(("\n".join(lines)+"\n").encode())
                 cfg.seek(0)
                 env = dict(PATH="/usr/bin:/bin", HOME=str(self.base), LANG="C.UTF-8", TERM="xterm",
                            LD_LIBRARY_PATH=str(exe.parent/"lib64")+":"+str(exe.parent))
-                proc = subprocess.Popen([exe, "-config", f"/proc/self/fd/{cfg.fileno()}", "-ip", bind, "-noupnp"],
-                                        cwd=exe.parent, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                                        stderr=subprocess.STDOUT, env=env, start_new_session=True,
-                                        pass_fds=(cfg.fileno(), guard.fileno()))
+                # A crash or a power cut leaves this behind. A clean stop removes it.
+                marker = self.base/(name+".open")
+                interrupted = marker.exists()
+                marker.touch(mode=0o600)
+                try:
+                    proc = subprocess.Popen([exe, "-config", f"/proc/self/fd/{cfg.fileno()}", "-ip", bind, "-noupnp"],
+                                          cwd=exe.parent, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                          stderr=subprocess.STDOUT, env=env, start_new_session=True,
+                                          pass_fds=(cfg.fileno(), guard.fileno()))
+                except OSError:
+                    if not interrupted:
+                        marker.unlink(missing_ok=True)
+                    raise
         except BlockingIOError:
             raise ValueError("Another Game Harbor session is already hosting Terraria.") from None
         except OSError:
@@ -394,7 +419,12 @@ class Terraria:
         with self.lock:
             proc.stdin.close()
             if self.state == "stopping" and proc.returncode == 0 and world.is_file() and world.stat().st_size:
-                self.state, self.message = "stopped", "Server stopped. World saved."
+                self.state, self.message = "stopped", "Server stopped. World saved and backed up."
+                world.with_suffix(".open").unlink(missing_ok=True)
+                try:
+                    copy_world(world, self.base/"snapshots"/world.stem, "auto")
+                except (OSError, ValueError):
+                    self.message = "Server stopped. World saved, but the backup failed. Check free disk space."
             else:
                 self.state, self.message = "failed", "Terraria closed unexpectedly. Check the world and Steam installation."
             self.proc = None

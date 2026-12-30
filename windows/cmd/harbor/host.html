@@ -117,9 +117,14 @@ main details[open]>summary,dialog details[open]>summary{color:#f9f7ff}
 #modsPanel [data-part=all]>details:not([hidden])>summary{display:none}
 #modCentre [role=alert],.gameTools [role=alert]{color:#ffbda9}
 #modCentre form.row{margin:15px 0}
+#backupsPanel .bkTop h2{display:none}#backupsPanel summary:after{content:none}
 #modCentre .row + .panel{margin-top:14px}
 #modCentre .panel{margin-bottom:10px}
 #modCentre .panel:not(details){padding:15px;background:#141832}
+#prismTools .prActions{display:flex;flex-wrap:wrap;align-items:start;gap:10px}
+#prismTools .prActions details{margin:0;border:0;min-width:0}
+#prismTools .prActions details[open]{flex-basis:100%}
+#prismTools .prActions summary{display:inline-flex;gap:14px}
 #modCentre [data-list]{overflow-wrap:anywhere}
 #editor>.gameTools,#tools{padding:0;background:none;border:none}
 #tools #gameTitle{display:none}
@@ -220,9 +225,11 @@ Game Harbor <small style="font-size:11px;color:#c8bee4">Preview 18</small></div>
 <button id="communityNav"><svg class="chat" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 11c0 4.8-4.1 8.5-9.1 8.5a10 10 0 0 1-4.1-.8L3 20l1.25-4.5A8.2 8.2 0 0 1 3 11a9 8.5 0 0 1 18 0Z"/><path d="M8.5 11h.1m3.3 0h.1m3.3 0h.1"/></svg><span id="people">Friends &amp; chat</span></button>
 <details id="toolNav"><summary><svg class="tools" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M17.5 14v7m-3.5-3.5h7"/></svg>World tools<svg class="drop" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></summary>
 <div class="harborMenu">
+<button id="openPrism"><svg class="pack" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7ZM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5"/></svg><span>Prism instances<small>Play Minecraft and manage mods</small></span></button>
 <button data-tool="nightPanel"><svg class="calendar" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4m8-4v4m-8 8h3m2 0h3"/></svg><span>Game Night &amp; Open Door<small>Schedule play or let friends host</small></span></button>
 <button data-tool="storyPanel"><svg class="book" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg><span>World Story<small>View sessions, notes and photos</small></span></button>
-<button data-tool="trialsPanel"><svg class="backup" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5v6h6M4 10a8.5 8.5 0 1 1 .6 6M12 8v5l3 2"/></svg><span>Safe Copy &amp; backups<small>Test changes or restore a save</small></span></button>
+<button data-tool="trialsPanel"><svg class="backup" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5v6h6M4 10a8.5 8.5 0 1 1 .6 6M12 8v5l3 2"/></svg><span>Safe Copy<small>Try Minecraft mods on a copy</small></span></button>
+<button data-tool="backupsPanel"><svg class="backup" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5v6h6M4 10a8.5 8.5 0 1 1 .6 6M12 8v5l3 2"/></svg><span>Backups<small>Restore a world or save it to another drive</small></span></button>
 </div></details>
 </nav>
 <button class="net" id="network" title="Network settings" aria-label="Network settings"><i></i><span id="connection">Network settings</span><svg class="settings" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h6m4 0h8M3 17h10m4 0h4"/><circle cx="11" cy="7" r="2.4"/><circle cx="15" cy="17" r="2.4"/></svg></button></header>
@@ -232,7 +239,8 @@ Game Harbor <small style="font-size:11px;color:#c8bee4">Preview 18</small></div>
  <div><h2 id="nightHeading"></h2><p id="activity"></p></div>
  <div id="nightActions" class="row">
   <button class="nightButton primary" id="mcControls" hidden>Server controls</button>
-  <button class="nightButton" id="copy" hidden>Copy address</button>
+  <button class="nightButton" id="mcOnline" hidden>Invite online</button>
+  <button class="nightButton" id="copy" hidden>Copy LAN address</button>
   <button class="nightButton" id="save" hidden>Save now</button>
   <button class="nightButton" id="stop" hidden>Save and stop</button>
  </div>
@@ -299,7 +307,17 @@ Game Harbor <small style="font-size:11px;color:#c8bee4">Preview 18</small></div>
 <section class="workArea" id="nightPanel" hidden></section>
 <section class="workArea" id="storyPanel" hidden></section>
 <section class="workArea" id="trialsPanel" hidden></section>
+<section class="workArea" id="backupsPanel" hidden></section>
 <section id="editor" hidden>
+<section class="panel" id="mcQuick" hidden>
+ <h2>New survival world on this PC</h2>
+ <p id="mcQuickNote"></p>
+ <p>Only the players listed here can join. No public invite. Missing Java and server files may download.</p>
+ <label>Minecraft Java names, including yours<input id="mcQuickNames" maxlength="214" placeholder="Separate names with commas"></label>
+ <label class="consent"><input type="checkbox" id="mcQuickAccept" autocomplete="off"> I accept the Minecraft EULA for this new server.</label>
+ <div class="row"><button class="nightButton primary" id="mcRecommended" disabled>Start with recommended settings</button><button class="link" id="mcQuickEula">Read Minecraft EULA</button></div>
+ <p>For packs or custom settings, use the controls below.</p>
+</section>
 <section class="config" id="minecraft">
 <div><h2>Game settings</h2>
  <div id="newPack">
@@ -350,7 +368,7 @@ Game Harbor <small style="font-size:11px;color:#c8bee4">Preview 18</small></div>
   <label>Who can join?
    <select id="joinMode">
     <option value="list">Only players I list</option>
-    <option value="anyone">Anyone on my home network</option>
+    <option value="anyone">Anyone on my network or with a shared address</option>
    </select>
   </label>
   <label id="playerList">Minecraft player names<input id="players" maxlength="214" placeholder="Minecraft names, separated by commas"></label>
@@ -375,8 +393,8 @@ Game Harbor <small style="font-size:11px;color:#c8bee4">Preview 18</small></div>
 <dialog id="modCentre" aria-labelledby="modTitle">
 <div class="dialogHead"><h2 id="modTitle">Mods &amp; packs</h2><button class="closeModal" aria-label="Close" id="closeMods"><svg><use href="#closeIcon"/></svg></button></div>
 <nav class="modTabs" aria-label="Mod options">
-<button data-tab="packs">Find packs</button><button data-tab="sources">Add mods</button><button data-tab="prism">My profiles</button><button data-tab="inspect">Review mods</button><button data-tab="export">Prepare &amp; share</button><button data-tab="helper">Use a code</button>
+<button data-tab="packs">Find packs</button><button data-tab="sources">Add mods</button><button data-tab="prism">Prism instances</button><button data-tab="inspect">Review mods</button><button data-tab="export">Prepare &amp; share</button><button data-tab="helper">Use a code</button>
 </nav>
-<div id="packReady" role="status" hidden></div><div id="profileCheck" hidden></div><div id="modsPanel"></div><div id="prismTools"></div><div id="sourcesPanel"></div><div id="exportPanel"></div>
+<div id="packReady" role="status" hidden></div><div id="modsPanel"></div><div id="prismTools"></div><div id="profileCheck" hidden></div><div id="sourcesPanel"></div><div id="exportPanel"></div>
 <div id="helperPanel"><h3>Use a friend’s pack</h3><p id="helperMsg" role="status">Have a GH1 or GH2 code? Open Pack Helper to review the pack and install a copy.</p><button class="nightButton primary" id="openPackHelper">Open Pack Helper</button></div>
 </dialog>

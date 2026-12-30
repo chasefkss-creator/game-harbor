@@ -18,8 +18,20 @@ import (
 const PublicCommunity = "GH7/155.138.135.102:18880/20d829e8e7e5d743d695430260c76afcfdb4d6f96b57d759f892a568f75b7249/public-register-v1"
 
 type Client struct {
-	outgoing bool
-	pack     *localPack
+	// LANHost returns the current saved and verified home IPv4, or "" when paused.
+	LANHost func() string
+	// Exclude a managed server even before its room is ready to report.
+	LANManaged  func(pid, port int) bool
+	lan         lanDiscovery
+	GameRunning func(Room) bool
+	// MinecraftRunning must check the live local session, address and requested access mode.
+	MinecraftRunning func(room Room, anyone bool) bool
+	sharing          *mcShare
+	lookup           func(ctx context.Context, network, host string) ([]netip.Addr, error) // tests only
+	checks           guestChecks
+	listeners        func() ([]localListener, error) // tests only
+	outgoing         bool
+	pack             *localPack
 	// Companion disables all local hosting, game launch and relay listeners.
 	// Set it before the first Handle call and leave it fixed for the client's lifetime.
 	Companion bool
@@ -31,6 +43,20 @@ type Client struct {
 	beat      context.CancelFunc
 }
 type Screen struct {
+	LANEnabled        bool           `json:",omitempty"`
+	LANSearched       bool           `json:",omitempty"`
+	LANChoices        []LANChoice    `json:",omitempty"`
+	LANSession        string         `json:",omitempty"`
+	LocalServers      []LocalServer  `json:",omitempty"` // answer to findServers
+	Custom            *CustomShare   `json:",omitempty"`
+	GuestGames        []Room         `json:",omitempty"`
+	GuestSession      string         `json:",omitempty"`
+	GuestName         string         `json:",omitempty"` // hostname form of GuestAddress
+	GuestAnyone       bool           `json:",omitempty"`
+	GuestUntil        int64          `json:",omitempty"`
+	GuestCheck        *GuestCheck    `json:",omitempty"`
+	GuestPackURL      string         `json:",omitempty"`
+	ShareSession      string         `json:",omitempty"`
 	Comparison        *ModComparison `json:",omitempty"`
 	pendingComparison func() (ModComparison, error)
 
@@ -57,6 +83,8 @@ func (c *Client) Close() {
 	}
 }
 func (c *Client) stop() {
+	c.lan.reset()
+	c.stopSharing()
 	c.outgoing = false
 	c.dropPack()
 	if c.beat != nil {
@@ -113,7 +141,7 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 		if c.Companion {
 			return result, denied
 		}
-		if c.outgoing || len(c.streams) != 0 || c.pack != nil {
+		if c.sharing != nil || c.outgoing || len(c.streams) != 0 || c.pack != nil {
 			return result, errors.New("Close active invitations and pack setup before switching communities.")
 		}
 		useAlt = q.Op == "selectOnline"
@@ -198,7 +226,7 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 		return result, nil
 	}
 
-	if q.Op == "heartbeat" || q.Op == "stream" {
+	if q.Op == "guestShare" || q.Op == "guestMap" || q.Op == "mcShare" || q.Op == "heartbeat" || q.Op == "stream" {
 		return result, denied
 	}
 	if q.Op == "register" || q.Op == "link" || q.Op == "recover" {
@@ -252,9 +280,27 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 		q.Key = admin.Token
 	}
 	result.LocalOnly = homeCode(l.Address)
+	if q.Op == "logout" {
+		c.lan.reset()
+	}
+	rooms, e = c.lanRooms(&q, rooms, &result)
+	if e != nil {
+		return result, e
+	}
 	local := q
+	q.Custom = nil
+	if q.Op == "stopSharing" {
+		c.stopSharing()
+		q = Request{Op: "poll"}
+	}
+	if q.Op == "shareGame" || q.Op == "shareMinecraft" || q.Op == "sharePublicMinecraft" || q.Op == "testGuest" || customOp(q.Op) {
+		q = Request{Op: "poll"}
+	}
 	if local.Op == "compareInvite" || steamOp(local.Op) || local.Op == "play" || local.Op == "matches" || localPackOp(local.Op) {
 		q = Request{Op: "poll"}
+	}
+	if q.Op == "claimName" {
+		q.Name = strings.ToLower(strings.TrimSpace(q.Name))
 	}
 	q.Active = nil
 	for _, r := range rooms {
@@ -337,6 +383,9 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 			return result, e
 		}
 	}
+	if e = c.checkReservation(l, q, &v); e != nil {
+		return result, e
+	}
 	if v.FriendPass != "" {
 		v.FriendPass = strings.Join([]string{"GH7", l.Address, l.Pin, v.FriendPass}, "/")
 	}
@@ -368,6 +417,10 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 	}
 	result.View = v
 	result.Rooms = rooms
+	if err := c.shareState(l, local, &result); err != nil {
+		return result, err
+	}
+	c.checkGuest(l, local.Op, &result)
 	if !c.Companion {
 		c.syncBridges(l, &result, asked)
 	}

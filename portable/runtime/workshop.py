@@ -13,7 +13,10 @@ import threading
 import zipfile
 
 import custom_packs
+import installed_mods
+import mod_updates
 import prism
+import prism_worlds
 import runtimes
 
 MAX_EXPORT = 8 * 1024**2
@@ -24,7 +27,7 @@ LOCK = threading.Lock()
 
 def _instance(value):
     if (not isinstance(value, str) or not 1 <= len(value) <= 255 or not value.isprintable()
-            or value.startswith((".", "-")) or any(c in value for c in "/\\")):
+            or value.startswith((".", "-", "_")) or any(c in value for c in "/\\:")):
         raise ValueError("Choose a local instance.")
     return value
 
@@ -194,7 +197,18 @@ def handle(h, body):
                 raise ValueError("This job has expired. Review your pack again.")
             return JOBS[job][1].copy()
     name = _instance(body.get("instance"))
-    if action in ("mod", "memory", "duplicate"):
+    if action == "identify":
+        return installed_mods.identify(name, body)
+    if action in ("updates", "updateplan", "updatecopy"):
+        return mod_updates.handle(h.root, name, body)
+    if action in ("files", "picture", "icon", "pack"):
+        fields = {"files": {"section"}, "picture": {"file"}, "icon": set(),
+                  "pack": {"section", "file", "revision", "enabled", "confirm"}}
+        if set(body) != {"instance", "action"} | fields[action]:
+            raise ValueError("Check your Prism selection and try again.")
+        if action != "pack":
+            return prism.browse(name, action, body)
+    if action in ("mod", "memory", "duplicate", "pack"):
         with LOCK:
             if any(row["state"] == "preparing" for _, row in JOBS.values()):
                 raise ValueError("Wait for the pack to finish before editing.")
@@ -205,17 +219,46 @@ def handle(h, body):
     rev = body.get("revision")
     if not isinstance(rev, str) or not runtimes.REVISION.fullmatch(rev):
         raise ValueError("Refresh this profile to check its mods.")
-    if action == "play" and body.get("confirm") is True and set(body) == {"instance","action","revision","confirm"}:
+    if action == "play" and body.get("confirm") is True and (set(body) == {"instance","action","revision","confirm"} or
+                                                         (set(body) == {"instance","action","revision","confirm","skipBackup"}
+                                                          and body["skipBackup"] is True)):
         with prism.LOCK:
-            if custom_packs.inspect_instance(name)["revision"] != rev:
+            try:
+                current = prism._instance(name)
+            except (OSError, ValueError):
+                raise ValueError("Choose an available Prism instance.") from None
+            # Keep the full Fabric review when available. Other loaders have
+            # no export manifest, so pin their config, components and mod files.
+            launch_revision = current["playRevision"]
+            if launch_revision and launch_revision != rev and current["loader"] == "fabric":
+                launch_revision = custom_packs.inspect_instance(name)["revision"]
+            if launch_revision != rev:
                 raise ValueError("The profile changed. Review the mods again before playing.")
+            baseline = None
+            if body.get("skipBackup"):
+                # Consent skips the pre-launch copy only. Keep watching readable saves.
+                try:
+                    prism._idle()
+                    _, baseline = prism_worlds.live_worlds(name)
+                except (OSError, ValueError):
+                    pass
+            else:
+                try:
+                    baseline = prism_worlds.before_play(name)
+                except ValueError as error:
+                    raise ValueError(f"Prism backup unavailable. {error}") from None
+                except OSError:
+                    raise ValueError("Prism backup unavailable. Check for linked folders, disk space or file access.") from None
             try:
                 process = subprocess.Popen([LAUNCHER, "-l", name], cwd=Path.home(), start_new_session=True,
                                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                            stderr=subprocess.DEVNULL)
             except OSError:
                 raise ValueError("Install native Prism Launcher to sign in and play on this PC.") from None
-            threading.Thread(target=process.wait, daemon=True).start()
+            if baseline is not None:
+                prism_worlds.after_play(name, current, baseline, process)
+            else:
+                threading.Thread(target=process.wait, daemon=True).start()
         return dict(ok=True)
     if action not in ("prepare", "export") or set(body) != {"action", "instance", "revision", "sides"}:
         raise ValueError("Choose a workshop action.")

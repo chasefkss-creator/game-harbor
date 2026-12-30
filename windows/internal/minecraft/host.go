@@ -3,6 +3,7 @@ package minecraft
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -41,7 +42,8 @@ type session struct {
 	done                 chan struct{}
 	cancel               context.CancelFunc
 	stdin                io.WriteCloser
-	stopping             bool
+	stopping, ready      bool
+	note                 string // Replaces the usual message after a clean stop.
 	reply                string
 	emptySince, lastList time.Time
 }
@@ -238,7 +240,7 @@ func (h *Host) run(ctx context.Context, run *session, opts Launch) {
 		} else if errors.Is(result, context.Canceled) {
 			h.status = Status{Version: h.status.Version, State: "stopped", Message: "Start cancelled."}
 		} else {
-			h.status = Status{Version: h.status.Version, State: "stopped", Message: "Minecraft stopped. Your world is stored on this PC."}
+			h.status = Status{Version: h.status.Version, State: "stopped", Message: cmp.Or(run.note, "Minecraft stopped. Your world is stored on this PC.")}
 		}
 		h.current = nil
 		close(run.done)
@@ -318,6 +320,13 @@ func (h *Host) runServer(ctx context.Context, run *session, opts Launch) error {
 	}
 	opts.Port = port
 	endpoint := net.JoinHostPort(opts.Address, strconv.Itoa(port))
+	trial := opts.javaHome != "" // A disposable copy. Its original already has backups.
+	if !trial {
+		phase("Backing up this world before it starts…")
+		if err := autoBackup(opts.DataDirectory, opts.World, BackupStart); err != nil {
+			return errors.New("Couldn’t back up this world, so it was not started. Check free disk space.")
+		}
+	}
 	if err := configure(dir, opts); err != nil {
 		return err
 	}
@@ -348,6 +357,9 @@ func (h *Host) runServer(ctx context.Context, run *session, opts Launch) error {
 		}
 		run.lastList = now
 	}, ready: func() {
+		h.mu.Lock()
+		run.ready = true
+		h.mu.Unlock()
 		go h.verifyPlayers(ctx, run, dir, endpoint, opts.Players, settings, opts.World.Pack.Game)
 	}}
 	command.Stdout = lines
@@ -362,7 +374,12 @@ func (h *Host) runServer(ctx context.Context, run *session, opts Launch) error {
 		stdin.Close()
 		return context.Canceled
 	}
-	err = command.Start()
+	// Left in place by a crash or a power cut, and removed after a clean stop.
+	crashes := crashReports(dir)
+	marker, interrupted := filepath.Join(dir, openMarker), opts.World.Interrupted(opts.DataDirectory)
+	if err = os.WriteFile(marker, nil, 0600); err == nil {
+		err = command.Start()
+	}
 	if err == nil {
 		run.stdin = stdin
 		h.status = Status{Version: h.status.Version, State: "starting", Message: "Starting Minecraft. First launch can take a few minutes."}
@@ -370,16 +387,41 @@ func (h *Host) runServer(ctx context.Context, run *session, opts Launch) error {
 	h.mu.Unlock()
 	if err != nil {
 		stdin.Close()
+		if !interrupted {
+			os.Remove(marker)
+		}
 		return errors.New("Minecraft couldn’t launch. Check your Java installation.")
 	}
 	if err := command.Wait(); err != nil {
 		return errors.New("Minecraft exited with an error. Check logs/latest.log in the world folder.")
 	}
 	h.mu.Lock()
-	stopped := run.stopping
+	stopped, ready := run.stopping, run.ready
+	// Java can crash while stopping and still report success.
+	crashed := crashReports(dir) > crashes
+	if stopped && !crashed && !trial {
+		h.status.Message = "World saved. Making a backup copy…"
+	}
 	h.mu.Unlock()
 	if !stopped {
 		return errors.New("Minecraft exited unexpectedly. Check logs/latest.log in the world folder.")
+	}
+	if crashed {
+		return errors.New("Minecraft crashed while stopping. Check crash-reports in the world folder.")
+	}
+	if trial {
+		return nil
+	}
+	kind := BackupStart
+	if ready {
+		kind = BackupGood
+		os.Remove(marker)
+	} else if !interrupted {
+		os.Remove(marker) // Stopped while loading. Nothing new to worry about.
+	}
+	run.note = "Minecraft stopped. World saved and backed up."
+	if err := autoBackup(opts.DataDirectory, opts.World, kind); err != nil {
+		run.note = "Minecraft stopped. World saved, but the backup failed. Check free disk space."
 	}
 	return nil
 }
@@ -451,6 +493,11 @@ check:
 	} else {
 		h.status = Status{Version: h.status.Version, State: "needs-attention", Message: "Minecraft started, but some player names couldn’t be approved. Save and stop, then check the Minecraft Java names and your connection."}
 	}
+}
+
+func crashReports(dir string) int {
+	reports, _ := filepath.Glob(filepath.Join(dir, "crash-reports", "*.txt"))
+	return len(reports)
 }
 
 func runningStatus(version, endpoint string) Status {
@@ -586,4 +633,36 @@ func (o *serverOutput) Write(data []byte) (int, error) {
 		data = rest
 	}
 	return size, nil
+}
+
+// CanShare requires the launched world's actual Java settings and, for restricted worlds, approved
+// players. Recheck before forwarding a new connection.
+func (w World) CanShare(root string) bool {
+	if !w.Anyone && len(w.Players) == 0 {
+		return false
+	}
+	dir := w.directory(root)
+	if !w.Anyone && !whitelistContains(filepath.Join(dir, "whitelist.json"), w.Players) {
+		return false
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "server.properties"))
+	if err != nil {
+		return false
+	}
+	required := map[string]string{"online-mode": "true", "white-list": strconv.FormatBool(!w.Anyone), "enforce-whitelist": strconv.FormatBool(!w.Anyone), "enable-rcon": "false", "enable-query": "false"}
+	for _, line := range strings.Split(string(raw), "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if expected, needed := required[k]; needed {
+			if !ok || expected == "" || v != expected {
+				return false
+			}
+			required[k] = ""
+		}
+	}
+	for _, v := range required {
+		if v != "" {
+			return false
+		}
+	}
+	return true
 }

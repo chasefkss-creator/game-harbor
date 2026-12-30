@@ -33,19 +33,27 @@ class _BrowserOnly(ValueError):
     """The official API is unavailable. Offer its public site without using mirrors."""
 
 
-def _cf_read(host, path, limit, sink=None):
+def _cf_read(host, path, limit, sink=None, *, fingerprints=None):
     """Only official API and authenticated edge requests. Never follow redirects."""
     if not _KEY or not _KEY.isascii() or not _KEY.isprintable():
         raise _BrowserOnly(_BROWSER)
     headers = {"User-Agent": catalog.AGENT, "Accept-Encoding": "identity", "x-api-key": _KEY}
-    if host == _CF_API and sink is None and path.startswith("/v1/mods/"):
+    body = None
+    if fingerprints is not None:
+        if (host != _CF_API or path != "/v1/fingerprints/432" or sink is not None
+                or not 1 <= len(fingerprints) <= 50
+                or not all(type(n) is int and 0 <= n < 2**32 for n in fingerprints)):
+            raise ValueError("Invalid CurseForge fingerprint request.")
+        headers["Content-Type"] = headers["Accept"] = "application/json"
+        body = json.dumps(dict(fingerprints=fingerprints)).encode()
+    elif host == _CF_API and sink is None and path.startswith("/v1/mods/"):
         headers["Accept"] = "application/json"
     elif host != _CF_CDN or sink is None or not path.startswith("/files/"):
         raise ValueError(_BROWSER)
     conn = http.client.HTTPSConnection(host, timeout=10)
     try:
         deadline = time.monotonic() + (900 if sink else 12)
-        conn.request("GET", path, headers=headers)
+        conn.request("POST" if body else "GET", path, body=body, headers=headers)
         response = conn.getresponse()
         if response.status != 200 or (response.length is not None and response.length > limit):
             raise _BrowserOnly(_BROWSER)
@@ -58,6 +66,8 @@ def _cf_read(host, path, limit, sink=None):
                 raw.extend(chunk)
             else:
                 sink.write(chunk)
+        if body and headers["x-api-key"].encode() in raw:
+            raise _BrowserOnly(_BROWSER)
         return raw
     except (OSError, http.client.HTTPException, UnicodeError):
         raise _BrowserOnly(_BROWSER) from None

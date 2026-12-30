@@ -76,6 +76,10 @@ func TestMinecraftFixture(t *testing.T) {
 		case "stop":
 			_ = os.WriteFile("commands", []byte(received.String()), 0600)
 			_ = os.WriteFile("stopped-fixture", []byte("stop requested"), 0600)
+			if os.Getenv("GH_MINECRAFT_CRASH") == "1" { // Java can crash here and still exit 0.
+				_ = os.MkdirAll("crash-reports", 0700)
+				_ = os.WriteFile("crash-reports/crash-now-server.txt", []byte("boom"), 0600)
+			}
 			os.Exit(0)
 		}
 	}
@@ -308,5 +312,50 @@ func TestAutomaticJavaHostAndTrial(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestWorldCanShare(t *testing.T) {
+	root := t.TempDir()
+	w := World{ID: "123456789abcdef0", Players: []string{"Alex"}}
+	dir := w.directory(root)
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	props := "online-mode=true\nwhite-list=true\nenforce-whitelist=true\nenable-rcon=false\nenable-query=false\n"
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("server.properties", props)
+	if w.CanShare(root) {
+		t.Fatal("missing whitelist")
+	}
+	write("whitelist.json", `[{"name":"Alex","uuid":"11111111-1111-1111-1111-111111111111"}]`)
+	if !w.CanShare(root) {
+		t.Fatal("restricted world unavailable")
+	}
+	open := w
+	open.Anyone = true
+	open.Players = nil
+	if open.CanShare(root) {
+		t.Fatal("restricted world labeled open")
+	}
+	unrestricted := strings.NewReplacer("white-list=true", "white-list=false", "enforce-whitelist=true", "enforce-whitelist=false").Replace(props)
+	write("server.properties", unrestricted)
+	if !open.CanShare(root) || w.CanShare(root) {
+		t.Fatal("wrong access mode")
+	}
+	write("server.properties", strings.Replace(unrestricted, "online-mode=true", "online-mode=false", 1))
+	if open.CanShare(root) {
+		t.Fatal("open world without Java authentication")
+	}
+	for _, bad := range []string{"", props + "white-list=false\n", strings.Replace(props, "online-mode=true", "online-mode=false", 1), strings.Replace(props, "enable-rcon=false", "enable-rcon=true", 1)} {
+		write("server.properties", bad)
+		if w.CanShare(root) {
+			t.Fatal("accepted invalid settings", bad)
+		}
 	}
 }

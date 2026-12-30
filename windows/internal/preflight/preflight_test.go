@@ -1,7 +1,6 @@
 package preflight
 
 import (
-	"errors"
 	"net/netip"
 	"testing"
 )
@@ -39,22 +38,10 @@ func TestNetworkSetup(t *testing.T) {
 	s := Settings{Network: n, Port: 25566, Forward: true}
 	home := t.TempDir()
 	ok := func(Network) error { return nil }
-	busy := func(netip.Addr, int) error { return errors.New("busy") }
-	called := false
-	check := func(addr netip.Addr, port int) error {
-		if addr.String() != "192.168.1.125" || port != 25566 {
-			t.Fatal("checked wrong address")
-		}
-		called = true
-		return nil
-	}
-	if s.save(home, false, ok, check) == nil || called {
+	if s.save(home, false, ok) == nil {
 		t.Fatal("untrusted connection")
 	}
-	if s.save(home, true, ok, busy) == nil {
-		t.Fatal("accepted busy port")
-	}
-	if err := s.save(home, true, ok, check); err != nil || !called {
+	if err := s.save(home, true, ok); err != nil {
 		t.Fatal(err)
 	}
 	saved, err := Load(home)
@@ -68,7 +55,7 @@ func TestNetworkSetup(t *testing.T) {
 	}
 }
 
-func TestSetupPicksAndRemembersFreePort(t *testing.T) {
+func TestSetupDefersFreePortSelectionUntilHosting(t *testing.T) {
 	n, _ := homeNetwork("Ethernet", "192.168.1.125/24")
 	s := Settings{Network: n, Port: 25565}
 	dir := t.TempDir()
@@ -82,15 +69,15 @@ func TestSetupPicksAndRemembersFreePort(t *testing.T) {
 		}
 		return nil
 	}
-	if err := s.save(dir, true, validate, check); err != nil {
+	if err := s.save(dir, true, validate); err != nil {
 		t.Fatal(err)
 	}
 	saved, err := Load(dir)
-	if err != nil || saved.Port != 25566 || saved.Network != n || saved.Forward {
+	if err != nil || saved.Port != 25565 || saved.Network != n || saved.Forward {
 		t.Fatalf("unexpected settings: %+v, %v", saved, err)
 	}
-	port, err := GamePort(n.Address, saved.Port, func(netip.Addr, int) error { return nil })
-	if err != nil || port != saved.Port {
-		t.Fatalf("saved address changed unnecessarily: %d, %v", port, err)
+	port, err := GamePort(n.Address, saved.Port, check)
+	if err != nil || port != 25566 {
+		t.Fatalf("host did not pick the next free port: %d, %v", port, err)
 	}
 }

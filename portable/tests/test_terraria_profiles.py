@@ -110,9 +110,23 @@ class Profiles(unittest.TestCase):
         world.write_bytes(b"legacy")
         self.assertTrue(self.action()["profiles"][0]["generated"])
         self.action(action="profile", name="Legacy", new=False)
-        for _ in range(5):
-            terraria.copy_world(world,self.game.base/"snapshots/Legacy","auto")
-        self.assertEqual(len(self.action()["profiles"][0]["backups"]),3)
+        folder = self.game.base/"snapshots/Legacy"
+        def save(kind, text):
+            world.write_bytes(text.encode())
+            terraria.copy_world(world, folder, kind)
+        def kinds():
+            names = [n.split("-")[0] for n in self.action()["profiles"][0]["backups"]]
+            return {k: names.count(k) for k in names}
+        for n in range(9):
+            save("auto", f"session{n}")
+            save("auto", f"session{n}")  # Unchanged, so no second copy.
+        self.assertEqual(kinds(), dict(auto=6))
+        for n in range(9):
+            save("start", f"crash{n}")  # Failed starts never push out good saves.
+        self.assertEqual(kinds(), dict(auto=6, start=3))
+        save("auto", "crash8")  # It loaded and stopped cleanly after all.
+        self.assertEqual(kinds()["start"], 2)
+        self.assertEqual((folder/terraria.snapshots(folder)[0]).read_text(), "crash8")
         (self.game.base/"Link.wld").symlink_to(world)
         with self.assertRaises(ValueError):
             self.action(action="backup",name="Link")

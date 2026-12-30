@@ -1,6 +1,6 @@
-# Game Harbor for Windows · Lighthouse Preview 17
+# Game Harbor for Windows · Lighthouse Preview 18 · In testing
 
-## [Download Game Harbor for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.17/Game-Harbor-Lighthouse-Setup-x64.exe)
+## [Download Game Harbor for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.18/Game-Harbor-Lighthouse-Setup-x64.exe)
 
 Run **Game-Harbor-Lighthouse-Setup-x64.exe** on Windows 10 or 11. Choose your trusted home network and click **Install Game Harbor**. The installer opens the lighthouse dashboard and adds Game Harbor to Start. Setup installs Microsoft WebView2 if needed.
 
@@ -41,7 +41,13 @@ Game Harbor includes no game or mod binaries. Game Harbor downloads the selected
 
 **World rules & performance → Saved settings** is optional. Give the settings a name only if you want to reuse this combination of pack, rules and memory settings. Applying a preset to a saved world does not replace its pack. Player lists and worlds are separate.
 
-Install Prism Launcher separately and select an existing Fabric profile. Close Prism and Minecraft before editing mods or memory. Review files from Modrinth, an approved CurseForge key or your Downloads folder. Add mods to a new copy. Only install code from authors you trust. Windows protects the optional key for your Windows account.
+Open **World tools → Prism instances** on the host PC. Select an instance to see its version, loader and play history. **Play on this PC** starts it through Prism Launcher, which handles sign-in. Only launch instances you trust.
+
+Close Prism and Minecraft before editing. **Resource packs** and **Shaders** let you hide or show ZIP files up to 256 MiB. Harbor backs up the file before changing its name. Select packs in Minecraft to use them. **Worlds** shows local save folders and **Screenshots** previews PNGs up to 12 MiB. Both are read-only and stay on this PC.
+
+**Mods → Check for updates** looks for newer releases that fit the instance’s Minecraft version and loader, for enabled mods only. It sends their file hashes to Modrinth, and CurseForge project IDs if you saved a key. Betas are offered only for mods you already run as betas, and are never ticked for you. If an update requires one particular beta of another mod, the review labels it. Mods locked in Prism are left alone. Harbor makes no copy if an update would need to change a locked mod or clearly breaks a version rule that a mod declares. For Fabric instances, **Review** lists each replaced and newly required file before **Make updated copy** builds a separate instance. The original stays as it is. The copy gets your enabled mods, the mod settings in `config` and your game options in `options.txt`. Worlds, resource packs, shader packs and turned-off mods stay in the original. Settings files can hold private details, such as server addresses or a mod’s access key; they stay on this PC. Links and very large settings files are left behind and counted. Forge, NeoForge and Quilt instances can check for updates but not apply them yet. CurseForge updates are checked for Fabric only.
+
+To add mods, select an existing Fabric profile. Review files from Modrinth, an approved CurseForge key or your Downloads folder. Add mods to a new copy. Only install code from authors you trust. Windows protects the optional key for your Windows account.
 
 Use **Manage mods → Prepare & share** to review the player and server files. Share the published GH1 code, or send a custom GH2 code with its matching .mrpack file. A code identifies the pack and grants no server access. Only mods and loader versions are covered. Extra configuration, worlds, accounts and mod binaries stay on the host. On Windows choose **Use a friend’s pack** and follow Pack Helper. Close the helper when done. Some files require a manual download from the author.
 
@@ -54,13 +60,21 @@ Supported packs include published Fabric releases in the catalog and Fabulously 
 
 For first-time Forge setup on Linux x64, close Prism, including its tray icon, before selecting **Install & join**. On systems with zlib-ng, Game Harbor uses a verified compression library for the installer. If Prism was open, quit it and retry **Play in Prism**.
 
-Other Forge and NeoForge releases remain file downloads. The server uses default settings and omits client-only files. The player profile includes verified supported client settings. Both players should use Preview 17. Custom packs, old saves that lack a release reference, local file imports, manually added mods and packs requiring unsupported files still need manual setup. You can use **Play in Prism** to choose an existing matching profile. A Minecraft version alone cannot guarantee that mods match.
+Other Forge and NeoForge releases remain file downloads. The server uses default settings and omits client-only files. The player profile includes verified supported client settings. Both players should use Preview 18. Custom packs, old saves that lack a release reference, local file imports, manually added mods and packs requiring unsupported files still need manual setup. You can use **Play in Prism** to choose an existing matching profile. A Minecraft version alone cannot guarantee that mods match.
 
 ## Accounts and invitations
 
 Use separate **Friends & chat** accounts for internet invites, chat and recovery codes. For **Game Night** on a trusted home network, a guest can save a profile in their browser, choose whether others see them online, mark favorite worlds or move to a different device. Give the new browser the transfer link and the six digits separately within two minutes. A successful move signs out the original browser. Invitations and transfers on the local network use HTTP. Keep those links private. The host can re-invite a player or revoke access.
 
 Discord sign-in for saved home profiles is optional. For experienced hosts, configure a Discord public client, an HTTPS origin and its `/discord/callback` redirect. Put `{"origin":"https://harbor.example.org","client_id":"YOUR_NUMERIC_ID"}` in `%LOCALAPPDATA%\Game Harbor Host\discord.json` with your own values. On the same machine proxy that origin to `127.0.0.1:8799`, preserve Host and set X-Forwarded-Proto to https. Keep the dashboard private. Restart home sharing. No client secret is needed.
+
+## Backups
+
+Open **World tools → Backups** to see each world's last good save and its copies. Restore one as a new world, keep it forever, or save it to a different disk and bring it back later. Restoring never changes the original world.
+
+Game Harbor copies a world when its server starts or stops. It keeps the six newest good saves of each world, plus any you keep forever and any you made by hand. Minecraft, Project Zomboid and Palworld copies made before this version are never cleaned up. Copies on another drive leave out Harbor's passwords and invitations. A game's own save files can still contain player names, and a Project Zomboid save includes its player accounts, so keep that drive private.
+
+Prism singleplayer worlds appear here too. Close Prism and Minecraft before choosing **Back up now** or starting a new session with **Play on this PC**. Playing through Game Harbor makes a copy before launch, then copies changed saves after Minecraft exits if Game Harbor is still running and Prism recorded the play time. The Prism panel shows the date of a Minecraft crash report from the latest recorded session. To restore a copy, set up the original Prism instance first and give the new save folder a different name. Minecraft may still display the original world name.
 
 ## Files and removal
 

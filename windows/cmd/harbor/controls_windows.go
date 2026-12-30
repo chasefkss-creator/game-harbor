@@ -30,7 +30,7 @@ func (a *app) controls(session, action string) (any, error) {
 			}
 		}
 		if at.IsZero() {
-			return "No Safe Copy backup found. Stop the server to create one.", nil
+			return "No backup found. Stop the server to create one.", nil
 		}
 		return "Last backup: " + at.Local().Format("Jan 2 2006, 3:04 PM"), nil
 	case "stop":
@@ -56,9 +56,6 @@ func (a *app) restartWorld(id, sig string) {
 	w, e := a.nightWorld(id)
 	if e == nil && nightHash(w) != sig {
 		e = errors.New("Settings changed. Start the server manually.")
-	}
-	if e == nil {
-		e = a.backupWorld(w)
 	}
 	if e == nil {
 		e = a.startApproved(w, strings.Join(w.Players, ","), w.Anyone, true)

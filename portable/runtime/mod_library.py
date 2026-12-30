@@ -10,6 +10,7 @@ import secrets
 import tempfile
 import threading
 import time
+import tomllib
 
 import custom_packs
 import mod_sources
@@ -86,6 +87,63 @@ def _check_version(mod, game):
     rules = required if isinstance(required,list) else [required]
     if rules and all(isinstance(r,str) and any(test(t) is False for t in r.split()) for r in rules):
         raise ValueError("This mod requires a different Minecraft version. Choose a file for "+game+".")
+
+
+def _number(text):
+    """A plain release number, ignoring build metadata. Anything else is left to Fabric."""
+    match = re.fullmatch(r"(\d+(?:\.\d+){0,5})(?:\+\S*)?", text) if isinstance(text, str) else None
+    if not match:
+        return None
+    parts = tuple(map(int, match[1].split(".")))
+    return parts + (0,)*(6-len(parts))
+
+
+def _term(term, actual):
+    if term == "*":
+        return True
+    match = re.fullmatch(r"(>=|<=|=|>|<|~|\^)?(\d+(?:\.\d+){0,5})(\.[xX*])?(?:\+\S*)?", term)
+    if not match:
+        return None
+    op, value, wildcard = match.groups()
+    parts = tuple(map(int, value.split(".")))
+    if wildcard:
+        return None if op else actual[:len(parts)] == parts
+    parts += (0,)*(6-len(parts))
+    if op in ("~", "^"):
+        same = 2 if op == "~" else 1
+        return actual >= parts and actual[:same] == parts[:same]
+    return {None: actual == parts, "=": actual == parts, "<": actual < parts, ">": actual > parts,
+            "<=": actual <= parts, ">=": actual >= parts}[op]
+
+
+def _judge(rules, version):
+    """True or False only when a Fabric version rule is clearly met or clearly not."""
+    actual = _number(version)
+    rules = rules if isinstance(rules, list) else [rules]
+    if actual is None or not rules or not all(isinstance(r, str) and r.split() for r in rules):
+        return None
+    answers = []
+    for rule in rules:
+        terms = [_term(t, actual) for t in rule.split()]
+        answers.append(False if False in terms else None if None in terms else True)
+    return True if True in answers else None if None in answers else False
+
+
+def _check_set(kept, added, loader):
+    """Refuse definite conflicts that involve a new JAR. Fabric judges everything else."""
+    mods = [*kept, *added]
+    versions = {d["id"]: d.get("version") for d in mods}
+    versions["fabricloader"] = loader
+    new = {d["id"] for d in added}
+    for mod in mods:
+        for field, broken in (("depends", False), ("breaks", True)):
+            rules = mod.get(field)
+            for other, rule in (rules.items() if isinstance(rules, dict) else ()):
+                if (other == "minecraft" or other not in versions or (mod["id"] not in new and other not in new)
+                        or _judge(rule, versions[other]) is not broken):
+                    continue
+                raise ValueError(f"{mod['id']} doesn’t work with {other} {versions[other]}. "
+                                 "Change your selection, or update these in Prism.")
 
 
 def _known(details):
@@ -171,6 +229,7 @@ def _metadata(item, sha512):
 def _extend(path, rows, game, details):
     installed = {desc["id"] for _,_,desc in details.values()}
     seen = set(installed)
+    added = []
     with prism._directory(path) as dest, prism._directory(path/".index",create=True) as index:
         for item in rows:
             filename = item["file"]
@@ -205,27 +264,73 @@ def _extend(path, rows, game, details):
             if mod["id"] in seen:
                 raise ValueError("This selection duplicates an installed mod. Turn off the older copy first.")
             seen.add(mod["id"])
+            added.append((item,mod,sha1))
             if item["source"] != "local":
                 record = "harbor-" + sha512[:32] + ".pw.toml"
                 prism._new_file(index, record, _metadata(item,sha512))
+    return added
 
 
-def _add(root, name, profile, details, body):
+def _verify(path, expected):
+    """The unpublished copy must hold exactly the reviewed JARs, byte for byte."""
+    with prism._directory(path) as folder:
+        if {n for n in os.listdir(folder) if n.lower().endswith(".jar")} != expected.keys():
+            raise ValueError("The new profile didn’t match the review and was discarded.")
+        for filename, sha1 in expected.items():
+            with os.fdopen(os.open(filename,prism.READ_FLAGS,dir_fd=folder),"rb") as jar:
+                if not prism._regular(os.fstat(jar.fileno())) or _hashes(jar)[0] != sha1:
+                    raise ValueError("A file did not match the review. The new profile was discarded.")
+
+
+def _remove(path, drop):
+    """Only ever called on the unpublished copy."""
+    with prism._directory(path) as folder:
+        for filename in drop:
+            os.unlink(filename,dir_fd=folder)
+    if not (path/".index").exists():
+        return
+    with prism._directory(path/".index") as index:
+        for record in os.listdir(index):
+            if tomllib.loads(prism._read(index,record,65536)[0].decode()).get("filename") in drop:
+                os.unlink(record,dir_fd=index)
+
+
+def _add(root, name, profile, details, body, *, update=False):
     token = body["plan"]
     if not isinstance(token,str) or body["confirm"] is not True:
         raise ValueError("Review and approve your new profile.")
     with LOCK:
         saved = PLANS.pop(token,None)
-    if not saved or saved[:3] != (root,name,profile["revision"]) or time.monotonic()>saved[3]:
+    # An approval only works for the kind of change that was reviewed.
+    if (not saved or saved[:3] != (root,name,profile["revision"]) or time.monotonic()>saved[3]
+            or bool(saved[5]) is not update):
         raise ValueError("This selection expired or changed. Review it again.")
-    rows = saved[4]
+    rows, drop = saved[4], saved[5]
+    # Replaced JARs stay in the original and are left out of the copy.
+    files = {m["id"]: m["file"] for m in profile["mods"]}
+    replaced = {files[key]: value[2]["id"] for key, value in details.items() if files[key] in drop}
+    details = {key: value for key, value in details.items() if files[key] not in drop}
     # No launcher lock during network access. Unverified bytes never enter a profile.
     with prism._directory(root,create=True):
         pass
     with tempfile.TemporaryDirectory(dir=root,prefix=".mod-download-") as tmp:
-        _extend(Path(tmp),rows,profile["minecraft"],details)
+        added = _extend(Path(tmp),rows,profile["minecraft"],details)
+        if drop:
+            for item, mod, _ in added:
+                if item["replaces"] and mod["id"] != replaced[item["replaces"]]:
+                    raise ValueError(f"{item['file']} is a different mod from {item['replaces']}. Update it in Prism.")
+            _check_set([value[2] for value in details.values()],[mod for _,mod,_ in added],profile["loader"])
+        expected = {files[key]: value[0]["sha1"] for key, value in details.items()}
+        expected.update({item["file"]: sha1 for item, _, sha1 in added})
+        skipped = 0
         def extend(path):
+            nonlocal skipped
+            if drop:
+                # Updates keep how the instance is set up. Adding mods starts fresh.
+                _remove(path,drop)
+                skipped = prism._copy_settings(prism.game_folder(prism.INSTANCES/name),path.parent)
             prism._copy_mods(Path(tmp),path)
+            _verify(path,expected)
             if custom_packs.inspect_instance(name)["revision"] != profile["revision"]:
                 raise ValueError(custom_packs.CHANGED)
         with prism.LOCK, prism._directory(prism.INSTANCES/name) as source:
@@ -235,7 +340,7 @@ def _add(root, name, profile, details, body):
                 raise ValueError(custom_packs.CHANGED)
             raw, _ = prism._read(source,"instance.cfg")
             result = prism._duplicate(name,source,raw,body["name"],extend=extend)
-    return dict(ok=True, instance=result["instance"])
+    return dict(ok=True, instance=result["instance"], **({"skipped": skipped} if drop else {}))
 
 
 def handle(h, body):
@@ -290,6 +395,6 @@ def handle(h, body):
         with LOCK:
             while len(PLANS)>=32:
                 PLANS.pop(next(iter(PLANS)))
-            PLANS[token] = (h.root,name,profile["revision"],time.monotonic()+600,items)
+            PLANS[token] = (h.root,name,profile["revision"],time.monotonic()+600,items,set())
     return dict(plan=token, message=message,
                 mods=[{k:row[k] for k in ("title","file","url","manual","size")} for row in items])

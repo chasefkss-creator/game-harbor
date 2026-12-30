@@ -2,7 +2,7 @@
 
 Host a game on your Linux PC. Use the dashboard in a browser on a trusted home network. For friends elsewhere, use Friends & chat in Game Harbor and a compatible copy of the game.
 
-## Lighthouse Preview 18 · Linux x64
+## Lighthouse Preview 18 · In testing · Linux x64
 
 Choose **Minecraft → Find a modpack** and search by name across Minecraft versions and loaders. Select a supported pack and choose **Download and add to Game settings**. The pack chooses its Minecraft version. For unsupported releases, **Download file only** saves the verified archive to Downloads/Game Harbor. For previously saved Game Harbor archives, use **Review download** to check a supported release and add it to Game settings.
 
@@ -23,7 +23,7 @@ Supported packs include published Fabric releases in the catalog and Fabulously 
 
 For first-time Forge setup on Linux x64, close Prism, including its tray icon, before selecting **Install & join**. On systems with zlib-ng, Game Harbor uses a verified compression library for the installer. If Prism was open, quit it and retry **Play in Prism**.
 
-Other Forge and NeoForge releases remain file downloads. The server uses default settings and omits client-only files. The player profile includes verified supported client settings. Both players should use Preview 17. Custom packs, old saves that lack a release reference, local file imports, manually added mods and packs requiring unsupported files still need manual setup. You can use **Play in Prism** to choose an existing matching profile. A Minecraft version alone cannot guarantee that mods match.
+Other Forge and NeoForge releases remain file downloads. The server uses default settings and omits client-only files. The player profile includes verified supported client settings. Both players should use Preview 18. Custom packs, old saves that lack a release reference, local file imports, manually added mods and packs requiring unsupported files still need manual setup. You can use **Play in Prism** to choose an existing matching profile. A Minecraft version alone cannot guarantee that mods match.
 
 This preview includes Terraria dedicated hosting, Minecraft server controls, and alternate game ports when the usual ones are busy. An explicitly configured external forward still needs its original port. Home invitations, Game Night, Open Door and shared photos remain separate from the online community. No router changes are made. Keep compatible game versions and mods on both devices.
 
@@ -75,6 +75,18 @@ Open Door sessions stay together through a rename or a new permission grant. Man
 
 **Limits.** Each world holds up to 300 memories. A friend can have eight new submissions awaiting review per world. Captions allow up to 400 characters. Choose screenshots up to 16 MiB. Harbor stores a cleaned PNG up to 1,280 pixels per side. All worlds share 512 MiB of photo space. If space is low, save a text note instead.
 
+## Backups
+
+Open **World tools → Backups**. Each world shows its last good save, how much space its copies use and a warning if the last session ended unexpectedly.
+
+- **Restore as a new copy** makes a new world from that save. The original stays as it is.
+- **Keep forever** protects a save from clean-up. Each world can have up to ten. For Valheim, Project Zomboid and Palworld, Harbor otherwise keeps the six newest good saves and the six newest copies made before a start or after a crash. Terraria keeps six and three. Copies you make by hand and Minecraft sessions are always kept.
+- **Save to another drive** writes the world into a **Game Harbor Backups** folder on a different disk. It leaves out Harbor's passwords and invitations. A game's own save files can still contain player names, and a Project Zomboid save includes its player accounts, so keep that drive private. Use **Check my drives**, then **Bring back**, to make a new world from it. Harbor checks every file first and refuses a damaged copy.
+
+A copy made on Linux comes back on Linux, and one made on Windows comes back on Windows. World Story photos and notes are not part of these copies.
+
+Prism singleplayer worlds appear here too. Close Prism and Minecraft before choosing **Back up now** or starting a new session with **Play on this PC**. Playing through Game Harbor makes a copy before launch, then copies changed saves after Minecraft exits if Game Harbor is still running and Prism recorded the play time. The Prism panel shows the date of a Minecraft crash report from the latest recorded session. To restore a copy, set up the original Prism instance first and give the new save folder a different name. Minecraft may still display the original world name.
+
 ## Safe Copy
 
 Open **Safe Copy** from the host shortcuts. Select a saved Minecraft Java world and keep its original pack or choose a prepared pack for the same Minecraft version. **Compare mods** counts added and removed server files when the original manifest is available. **Start trial** stages a separate world copy and shows the local address when ready. Join from Minecraft on the host PC. Save and stop the trial there, or let its one-hour timer end it.
@@ -100,9 +112,15 @@ For **Project Zomboid**, open **Steam Workshop mods** under server settings and 
 
 ## Play with the same mods
 
-**Manage mods** opens Mod workshop. This Linux preview works with native Prism Launcher profiles for Minecraft Java with Fabric. Use it for customized profiles. **Java modpacks** finds published Modrinth releases, including the original version behind an installed profile. A published client-only pack gets a matching plain server. Supported releases include 1.20.1, 1.20.5, 1.20.6, 1.21.x and 26.x.
+Open **World tools → Prism instances** on the host PC. Select an instance to see its version, loader and play history. **Play on this PC** starts it through Prism Launcher, which handles sign-in. Only launch instances you trust.
+
+Close Prism and Minecraft before editing. **Resource packs** and **Shaders** let you hide or show ZIP files up to 256 MiB. Harbor backs up the file before changing its name. Select packs in Minecraft to use them. **Worlds** shows local save folders and **Screenshots** previews PNGs up to 12 MiB. Both are read-only and stay on this PC.
+
+**Manage mods** opens the same page. On Linux, use native Prism Launcher. Adding mods and sharing custom packs require Fabric. **Java modpacks** finds published Modrinth releases, including the original version behind an installed profile. A published client-only pack gets a matching plain server. Supported releases include 1.20.1, 1.20.5, 1.20.6, 1.21.x and 26.x.
 
 For a supported published pack, start the server and choose **Friends & chat → Invite to Minecraft**. On their gaming PC, friends sign in to Prism Launcher, open **Invitations → Accept & check pack** in Game Harbor, review the release and choose **Install & join** if they trust it. A copied address or Discord message alone uses manual setup.
+
+**Mods → Check for updates** looks for newer releases that fit the instance’s Minecraft version and loader, for enabled mods only. It sends their file hashes to Modrinth, and CurseForge project IDs if you saved a key. Betas are offered only for mods you already run as betas, and are never ticked for you. If an update requires one particular beta of another mod, the review labels it. Mods locked in Prism are left alone. Harbor makes no copy if an update would need to change a locked mod or clearly breaks a version rule that a mod declares. For Fabric instances, **Review** lists each replaced and newly required file before **Make updated copy** builds a separate instance. The original stays as it is. The copy gets your enabled mods, the mod settings in `config` and your game options in `options.txt`. Worlds, resource packs, shader packs and turned-off mods stay in the original. Settings files can hold private details, such as server addresses or a mod’s access key; they stay on this PC. Links and very large settings files are left behind and counted. Forge, NeoForge and Quilt instances can check for updates but not apply them yet. CurseForge updates are checked for Fabric only.
 
 ### Share a custom pack manually
 

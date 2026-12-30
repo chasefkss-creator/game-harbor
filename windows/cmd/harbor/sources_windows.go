@@ -65,6 +65,7 @@ var (
 
 	// Tests replace these two functions. downloadsFolder is in export_windows.go.
 	sourcesCopy     = copyPrismForMods
+	sourcesReplace  = copyPrismReplacing
 	sourceDownloads = downloadsFolder
 
 	// Read once at startup and removed so the game and other tools never inherit it.
@@ -112,7 +113,8 @@ type sourceItem struct {
 	sha1, sha512, link                    string
 	published                             time.Time
 	size                                  int64
-	reuse                                 bool // An installed copy of this library is acceptable.
+	reuse                                 bool   // An installed copy of this library is acceptable.
+	replaces                              string // Lowercase name of the JAR an update takes over from.
 	deps                                  []sourceDep
 }
 
@@ -123,6 +125,8 @@ type sourcePlan struct {
 	instance, revision string
 	expires            time.Time
 	items              []sourceItem
+	drop               map[string]bool // Lowercase names of JARs an update leaves out.
+	reviewed           string          // Prism's revision of the profile an update was reviewed against.
 }
 
 type sourceClient struct{ key string }
@@ -178,7 +182,8 @@ func (a *app) sources(op, raw string) (any, error) {
 		plan, ok := sourcePlans[q.Plan]
 		delete(sourcePlans, q.Plan)
 		sourcePlansMu.Unlock()
-		if !ok || plan.instance != q.Instance || time.Now().After(plan.expires) {
+		// An update approval only works through the update step.
+		if !ok || len(plan.drop) > 0 || plan.instance != q.Instance || time.Now().After(plan.expires) {
 			return nil, errors.New("This review expired. Choose the mod and review it again.")
 		}
 		c := sourceClient{a.curseKey()}
@@ -785,6 +790,8 @@ type sourceMeta struct {
 	id, environment string
 	minecraft       json.RawMessage
 	sha1, sha512    string
+	version         string
+	depends, breaks map[string]json.RawMessage
 }
 
 // readSourceJar hashes a JAR and reads its Fabric descriptor. It never extracts or runs it.
@@ -843,6 +850,12 @@ func readSourceJar(in io.ReaderAt, size int64) (sourceMeta, error) {
 		return m, errSourceJar
 	}
 	m.minecraft = depends["minecraft"]
+	// Unreadable versions and rules are left to Fabric.
+	_ = json.Unmarshal(fields["version"], &m.version)
+	m.depends = depends
+	if json.Unmarshal(fields["breaks"], &m.breaks) != nil {
+		m.breaks = nil
+	}
 	return m, nil
 }
 
@@ -968,7 +981,7 @@ func sourceRecords(mods *os.Root) map[string]map[string]string {
 		if !strings.HasSuffix(entry.Name(), ".pw.toml") {
 			continue
 		}
-		raw, err := readPrism(folder, entry.Name(), 65536)
+		raw, _, err := readPrismToken(folder, entry.Name(), 65536)
 		if err != nil {
 			continue
 		}
@@ -1015,6 +1028,35 @@ type sourceProfile struct {
 	hashes   map[string]bool   // SHA-1 and SHA-512.
 	projects map[string]string // "provider/project" to release.
 	total    int64
+	jars     map[string]sourceJar // Enabled JARs by lowercase filename.
+	drop     map[string]bool
+	reviewed string
+}
+
+type sourceJar struct {
+	meta             sourceMeta
+	size             int64
+	project, release string
+	file             string // Original spelling.
+}
+
+// without forgets the JARs that an update will leave out of the new copy.
+func (s sourceProfile) without(drop map[string]bool) sourceProfile {
+	out := s
+	out.drop = drop
+	out.files, out.ids, out.hashes, out.projects, out.total = map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]string{}, 0
+	for name, jar := range s.jars {
+		if drop[name] {
+			continue
+		}
+		out.files[name] = true
+		out.ids[jar.meta.id], out.hashes[jar.meta.sha1], out.hashes[jar.meta.sha512] = true, true, true
+		out.total += jar.size
+		if jar.project != "" {
+			out.projects[jar.project] = jar.release
+		}
+	}
+	return out
 }
 
 func openSourceProfile(id string) (*os.Root, prismProfile, error) {
@@ -1060,7 +1102,7 @@ func sourceProfileOnly(id string) (prismProfile, error) {
 
 // inspectSources reads every enabled mod. Its revision changes with any of them.
 func inspectSources(ctx context.Context, id string) (sourceProfile, error) {
-	s := sourceProfile{files: map[string]bool{}, ids: map[string]bool{}, hashes: map[string]bool{}, projects: map[string]string{}}
+	s := sourceProfile{files: map[string]bool{}, ids: map[string]bool{}, hashes: map[string]bool{}, projects: map[string]string{}, jars: map[string]sourceJar{}}
 	instance, p, err := openSourceProfile(id)
 	if err != nil {
 		return s, err
@@ -1114,7 +1156,7 @@ func inspectSources(ctx context.Context, id string) (sourceProfile, error) {
 		if disabled {
 			continue
 		}
-		file, size, err := openPrism(mods, entry.Name(), maxPrismJar)
+		file, size, _, err := openPrismToken(mods, entry.Name(), maxPrismJar)
 		if err != nil {
 			return s, errors.New("An enabled mod is a link, is unreadable or exceeds 256 MB: " + modText(name, 160))
 		}
@@ -1136,6 +1178,7 @@ func inspectSources(ctx context.Context, id string) (sourceProfile, error) {
 		if project != "" {
 			s.projects[project] = release
 		}
+		s.jars[strings.ToLower(name)] = sourceJar{meta, size, project, release, name}
 		fmt.Fprintf(mark, "%s %q %q\n", meta.sha512, project, release)
 	}
 	s.revision = fmt.Sprintf("%x", mark.Sum(nil))
@@ -1252,7 +1295,7 @@ func savePlan(s sourceProfile, items []sourceItem, message string) (any, error) 
 			}
 			delete(sourcePlans, oldest)
 		}
-		sourcePlans[token] = sourcePlan{s.ID, s.revision, time.Now().Add(10 * time.Minute), items}
+		sourcePlans[token] = sourcePlan{s.ID, s.revision, time.Now().Add(10 * time.Minute), items, s.drop, s.reviewed}
 	}
 	return map[string]any{"plan": token, "message": message, "mods": rows, "profile": s.Name, "game": s.Minecraft}, nil
 }
@@ -1405,7 +1448,11 @@ func (c sourceClient) add(ctx context.Context, plan sourcePlan, name string) (an
 	if s.revision != plan.revision {
 		return nil, errSourceChanged
 	}
+	if len(plan.drop) > 0 {
+		s = s.without(plan.drop)
+	}
 	extras, seen := map[string][]byte{}, map[string]bool{}
+	var added []sourceMeta
 	for _, i := range plan.items {
 		data, err := c.fetch(ctx, i)
 		if err != nil {
@@ -1427,6 +1474,9 @@ func (c sourceClient) add(ctx context.Context, plan sourcePlan, name string) (an
 		if (i.side == "client" && meta.environment == "server") || (i.side == "server" && meta.environment == "client") {
 			return nil, errors.New("The mod conflicts with its published client or server settings. Choose a different release.")
 		}
+		if i.replaces != "" && meta.id != s.jars[i.replaces].meta.id {
+			return nil, errors.New(i.file + " is a different mod from " + s.jars[i.replaces].file + ". Update it in Prism.")
+		}
 		if s.ids[meta.id] && i.reuse {
 			continue // The installed library already provides this mod.
 		}
@@ -1434,9 +1484,22 @@ func (c sourceClient) add(ctx context.Context, plan sourcePlan, name string) (an
 			return nil, errors.New("This selection duplicates an installed mod. Turn off the older copy first.")
 		}
 		seen[meta.id] = true
+		added = append(added, meta)
 		extras[i.file] = data
 		if i.source != "local" {
 			extras[".index/harbor-"+meta.sha512[:32]+".pw.toml"] = packwizRecord(i, meta)
+		}
+	}
+	if len(plan.drop) > 0 {
+		var kept []sourceMeta
+		for name, jar := range s.jars {
+			if !plan.drop[name] {
+				kept = append(kept, jar.meta)
+			}
+		}
+		_, loader, _ := strings.Cut(s.Loader, " ")
+		if err := checkFabricSet(kept, added, loader); err != nil {
+			return nil, err
 		}
 	}
 	// Downloads can take minutes. Check that the reviewed profile is still the same.
@@ -1446,9 +1509,15 @@ func (c sourceClient) add(ctx context.Context, plan sourcePlan, name string) (an
 	if s.revision != plan.revision {
 		return nil, errSourceChanged
 	}
-	id, err := sourcesCopy(plan.instance, name, extras)
+	var id string
+	skipped := 0
+	if len(plan.drop) > 0 {
+		id, skipped, err = sourcesReplace(ctx, plan.instance, name, plan.reviewed, extras, plan.drop)
+	} else {
+		id, err = sourcesCopy(plan.instance, name, extras)
+	}
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"instance": id, "added": len(seen)}, nil
+	return map[string]any{"instance": id, "added": len(seen), "skipped": skipped}, nil
 }

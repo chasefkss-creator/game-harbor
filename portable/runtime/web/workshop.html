@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>Mod workshop · Game Harbor</title>
+<title>Prism instances · Game Harbor</title>
 <style>
 :root{color-scheme:dark;font:16px/1.46 Inter,system-ui,sans-serif;background:#0d1020;color:#f8f7ff;--lavender:#c8adff;--soft:#c1c7e1;--mint:#8de7ca;--line:#3c4261}
 *{box-sizing:border-box}
@@ -109,8 +109,8 @@ dialog input[type=checkbox]{vertical-align:middle;min-height:0;height:20px;width
 @media(max-width:570px){
   header{min-height:64px;font-size:.88rem;flex-wrap:wrap;padding-block:9px}
   .brand{font-size:1.07rem;gap:5px}
-  .hero{padding-bottom:24vw}
-  canvas{width:81%;height:28vw;mask-image:linear-gradient(0deg,black 60%,transparent),linear-gradient(90deg,transparent,black 32%);mask-composite:intersect}
+  .hero{padding-bottom:16vw}
+  canvas{width:81%;height:22vw;mask-image:linear-gradient(0deg,black 60%,transparent),linear-gradient(90deg,transparent,black 32%);mask-composite:intersect}
   .hero p{max-width:none;font-size:.93rem}
   #controls button{flex:auto}
   #play{width:100%}
@@ -140,30 +140,31 @@ dialog input[type=checkbox]{vertical-align:middle;min-height:0;height:20px;width
   <div class="hero">
     <canvas id="scene" aria-hidden="true"></canvas>
     <span class="eyebrow">Minecraft Java · Preview</span>
-    <h1>Mod workshop</h1>
-    <p>Choose a Prism Launcher instance on this PC. Tweak the mods you play with or build a matching pack for friends.</p>
+    <h1>Prism instances</h1>
+    <p>Play Minecraft on this PC, manage your mods or make a pack for friends. Sign in through Prism Launcher.</p>
   </div>
   <div class="content">
     <noscript>Enable JavaScript to see your local instances.</noscript>
-    <div id="profileCheck"></div>
     <fieldset id="tools">
       <label for="instance">Your Prism instance</label>
       <div id="pick"><select id="instance" disabled></select><button id="reload">Refresh</button></div>
       <div class="spread">
         <p class="note" id="stats"></p><p class="note" id="skipped"></p>
       </div>
+      <div id="prismHero" hidden></div>
       <p id="locked" class="notice" role="status"></p>
       <div class="row" id="controls" hidden>
         <button id="play" class="primary">Play on this PC</button>
-        <button id="addMods" disabled>Add mods</button>
         <button id="duplicate">Make a copy</button>
         <button id="memory">Memory</button>
       </div>
       <p id="feedback" role="status" class="notice"></p>
       <p id="error" role="alert" class="problem"></p>
+      <div id="prismPanels" hidden></div>
       <div id="workspace" class="grid" hidden>
         <section>
-          <div class="spread"><h2>Installed mods</h2><span id="counts" role="status"></span></div>
+          <div class="spread"><h2>Installed mods</h2><span id="counts" role="status"></span><button id="addMods" disabled>Add mods</button></div>
+          <div class="prIdentify" hidden></div>
           <div id="filter">
             <input type="search" id="search" aria-label="Find a mod" placeholder="Find a mod" autocomplete="off" spellcheck="false">
             <select aria-label="Filter mods" id="filterBy">
@@ -216,6 +217,7 @@ dialog input[type=checkbox]{vertical-align:middle;min-height:0;height:20px;width
         </aside>
       </div>
     </fieldset>
+    <div id="profileCheck"></div>
   </div>
 </main>
 <dialog id="catalog" aria-labelledby="catalogTitle">
@@ -293,6 +295,7 @@ dialog input[type=checkbox]{vertical-align:middle;min-height:0;height:20px;width
     <div class="row"><button type="button" id="cancel">Cancel</button><button id="proceed" class="primary">Confirm</button></div>
   </form>
 </dialog>
+<script src="/prism-library.js"></script>
 <script src="/profile-check.js"></script>
 <script>
 (() => {
@@ -307,6 +310,8 @@ dialog input[type=checkbox]{vertical-align:middle;min-height:0;height:20px;width
   let instances = [], current, inspected, pending, result, locked, busy = false;
   let items = [], overrides = new Map();
 
+  const library = window.harborPrism($('prismHero'), $('prismPanels'), $('workspace'), $('play'),
+    (action,fields)=>api({action,...fields}), run);
   window.harborProfileCheck?.($('profileCheck'), data => api(data, '/api/profile-check'));
 
   async function api(body, url = '/api/workshop') {
@@ -374,18 +379,25 @@ dialog input[type=checkbox]{vertical-align:middle;min-height:0;height:20px;width
     const list = $('mods');
     list.replaceChildren();
     for (const item of items) {
-      if (find && ![item.name,item.file,item.version].join(' ').toLowerCase().includes(find)) continue;
+      const display = library.describe(item);
+      if (find && ![display.name,item.file,display.version,display.detail].join(' ').toLowerCase().includes(find)) continue;
       if (filter === 'enabled' ? !item.enabled : filter === 'disabled' ? item.enabled :
           filter === 'manual' ? !needsJar(item) :
           filter !== 'all' && (!item.enabled || side(item) !== filter)) continue;
       const line = document.createElement('div'), label = document.createElement('div');
       line.className = 'mod';
       const title = document.createElement('b'), note = document.createElement('small');
-      title.textContent = item.name || item.file;
+      title.textContent = display.name || item.file;
       title.dir = 'auto';
-      note.textContent = [item.enabled?'Enabled':'Disabled',item.version].filter(Boolean).join(' · ');
+      note.textContent = [item.enabled?'Enabled':'Disabled',display.version].filter(Boolean).join(' · ');
       label.className = item.enabled ? '' : 'off';
       label.append(title,note);
+      if (display.detail) {
+        const source = document.createElement('small');
+        source.className = 'prIdentity';
+        source.textContent = display.detail;
+        label.append(source);
+      }
       const select = document.createElement('select');
       select.setAttribute('aria-label','Where to use '+title.textContent);
       const detail = item.detail;
@@ -423,6 +435,7 @@ dialog input[type=checkbox]{vertical-align:middle;min-height:0;height:20px;width
 
   async function choose(id, retain=false) {
     const previous = current;
+    library.select(null);
     current = instances.find(item=>item.id===id);
     inspected = null;
     clearResult();
@@ -442,9 +455,7 @@ dialog input[type=checkbox]{vertical-align:middle;min-height:0;height:20px;width
       say('feedback','');
       return;
     }
-    const loader = current.loader === 'fabric' ? 'Fabric' : current.loader;
-    say('stats',[current.minecraft && 'Minecraft '+current.minecraft,loader,current.loader_version,
-      current.override ? current.maximum+' MiB max' : 'Prism memory defaults'].filter(Boolean).join(' · '));
+    say('stats',current.linked ? 'Linked or unreadable mods prevent play. Check this instance in Prism.' : '');
     let reason = 'Choose a Fabric instance to prepare a server or share a custom pack.';
     items = current.mods.map(mod=>({...mod}));
     if (current.loader === 'fabric') {
@@ -475,11 +486,11 @@ dialog input[type=checkbox]{vertical-align:middle;min-height:0;height:20px;width
         reason = err.message || 'Can’t read this instance. Refresh and try again.';
       }
     }
-    $('play').disabled = !inspected;
+    $('play').disabled = !!current.linked || !(inspected || current.playRevision);
     $('addMods').disabled = !!locked || !inspected || !!inspected.duplicate || !!inspected.conflict;
     say('unavailable',reason);
     say('feedback','');
-    show('workspace',true);
+    library.select(current,locked,renderMods);
     show('draft',!!inspected);
     summary();
     renderMods();
@@ -492,10 +503,7 @@ dialog input[type=checkbox]{vertical-align:middle;min-height:0;height:20px;width
     locked = data.locked;
     say('locked',locked ? locked+' Refresh when you’re ready to edit.' : '');
     say('skipped',data.skipped ? data.skipped+' unreadable or unsupported' : '');
-    picker.replaceChildren(...instances.map(i=>new Option(i.name,i.id)));
-    picker.disabled = !instances.length;
-    if (!instances.length) picker.add(new Option('No local instances',''));
-    picker.value = instances.find(i=>i.id===id)?.id ?? instances.find(i=>i.loader==='fabric')?.id ?? instances[0]?.id ?? '';
+    library.choices(picker,instances,id);
     await choose(picker.value,retain);
   }
   picker.onchange = () => run(()=>choose(picker.value));
@@ -747,6 +755,7 @@ dialog input[type=checkbox]{vertical-align:middle;min-height:0;height:20px;width
         clearResult();
         show('controls',false);
         show('workspace',false);
+        library.select(null);
         try { await reload(data.instance); }
         catch { throw Error('Created '+data.instance+', but the list couldn’t refresh. Select Refresh to see the copy.'); }
         say('feedback',current?.id===data.instance ?
@@ -761,9 +770,10 @@ dialog input[type=checkbox]{vertical-align:middle;min-height:0;height:20px;width
   }
   $('override').onchange = memoryMode;
   function ask(action,mod) {
-    const snapshot = action==='play' || action==='prepare';
-    if (busy || !current || (snapshot ? !inspected : !!locked)) return;
-    pending = {action,instance:current.id,revision:snapshot?inspected.revision:current.revision,confirm:true};
+    if (busy || !current || (action==='play' ? $('play').disabled : action==='prepare' ? !inspected : !!locked)) return;
+    const revision = action==='play' ? inspected?.revision || current.playRevision :
+      action==='prepare' ? inspected.revision : current.revision;
+    pending = {action,instance:current.id,revision,confirm:true};
     show('copyFields',action==='duplicate');
     show('memoryFields',action==='memory');
     $('newName').disabled = action!=='duplicate';
@@ -783,7 +793,7 @@ dialog input[type=checkbox]{vertical-align:middle;min-height:0;height:20px;width
       accept = 'Prepare pack';
     } else if (action === 'play') {
       title = 'Open '+current.name+' in Prism?';
-      note = 'This runs the installed mods on your PC. Only continue if you trust them. Sign in through Prism Launcher. Your draft choices won’t change the game.';
+      note = 'Close Prism and Minecraft first. Game Harbor backs up singleplayer worlds before opening Prism. Only continue if you trust the installed mods and launch commands.';
       accept = 'Trust and play';
     } else if (action === 'duplicate') {
       title = 'Copy '+current.name;
@@ -822,16 +832,23 @@ dialog input[type=checkbox]{vertical-align:middle;min-height:0;height:20px;width
     dialog.close();
     if (body.action==='prepare') return build('prepare');
     run(async()=>{
-      say('feedback',body.action==='play' ? 'Opening Prism Launcher…' : 'Saving your change…');
-      const response = await api(body);
+      say('feedback',body.action==='play' ? 'Backing up worlds and opening Prism…' : 'Saving your change…');
+      let response;
+      try {response = await api(body);}
+      catch (error) {
+        if (body.action !== 'play' || !String(error).includes('Prism backup unavailable.') ||
+            !confirm(error.message + '\n\nPlay without retrying the missing backups? Game Harbor can still back up changed saves after play if Prism and Minecraft are closed now and the saves are readable.')) throw error;
+        response = await api({...body,skipBackup:true});
+      }
       if (!response.ok) throw Error('Couldn’t confirm the change. Refresh and check your instance.');
       if (body.action==='play') {
-        say('feedback','Sent to Prism Launcher. Continue there to play.');
+        say('feedback','Sent to Prism Launcher.');
       } else {
         inspected = null;
         clearResult();
         show('workspace',false);
         show('controls',false);
+        library.select(null);
         await reload(body.name || body.instance,true);
         say('feedback',body.action==='duplicate' ? 'Copy created. Check the selected instance before editing.' : 'Saved in Prism.');
       }

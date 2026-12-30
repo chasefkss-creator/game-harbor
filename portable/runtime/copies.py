@@ -6,6 +6,7 @@ the world folder. Pinned copies are never rotated out.
 import functools
 import os
 import re
+import shutil
 
 MAX_PINNED = 10
 STAMP = re.compile('[0-9]{15,21}')
@@ -35,6 +36,31 @@ def marker(base, key):
     return base/(key+'.pinned')
 
 
+def unproven(base, key):
+    """Marks a copy of a world whose server did not shut down cleanly."""
+    return base/(key+'.unproven')
+
+
+def manual(base, key):
+    """Marks a copy someone asked for. Clean-up never removes it."""
+    return base/(key+'.manual')
+
+
+def retire(base, key):
+    """Remove an old copy, unless it was pinned while we were deciding.
+
+    Moving it out first means a half-removed copy is never listed, and a pin made
+    from another process in between brings it back.
+    """
+    gone = base/('.removed-'+key)
+    (base/key).rename(gone)
+    if pinned(base, key) or manual(base, key).exists():
+        gone.rename(base/key)
+        return
+    shutil.rmtree(gone)
+    unproven(base, key).unlink(missing_ok=True)
+
+
 def pinned(base, key):
     return marker(base, key).is_file()
 
@@ -49,6 +75,9 @@ def pin(base, key, on):
     if len(others) >= MAX_PINNED:
         raise ValueError(f'Unpin a save first. Each world keeps up to {MAX_PINNED} pinned saves.')
     marker(base, key).touch(mode=0o600)
+    if not (base/key).is_dir():  # Cleaned up a moment ago.
+        marker(base, key).unlink(missing_ok=True)
+        raise ValueError('Backup unavailable.')
 
 
 def describe(base, keys):

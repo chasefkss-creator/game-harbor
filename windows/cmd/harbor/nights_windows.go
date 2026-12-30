@@ -375,9 +375,6 @@ func (a *app) launchNight(p *nightPlan) error {
 	if nightHash(w) != p.Signature || w.Anyone {
 		return errors.New("Settings changed. Ask the host to make a new plan.")
 	}
-	if e = a.backupWorld(w); e != nil {
-		return errors.New("Could not back up the world. Ask the host to check storage.")
-	}
 	if e = a.startApproved(w, strings.Join(w.Players, ","), false, true); e != nil {
 		return e
 	}

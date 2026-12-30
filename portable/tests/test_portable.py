@@ -332,7 +332,7 @@ class Household(unittest.TestCase):
         self.assertEqual(http(guest,'/api/pair',token)[0],400)
         self.assertFalse(http(guest,'/api/harbor',None,key)[1]['owner'])
         self.assertEqual(http(guest,'/help',None,key)[0],403)
-        for route in ('/packs', '/workshop', '/bedrock', '/integrations', '/api/integrations', '/api/packs'):
+        for route in ('/packs', '/workshop', '/prism-library.js', '/bedrock', '/integrations', '/api/integrations', '/api/packs'):
             self.assertEqual(http(guest, route, None, key)[0], 403)
             self.assertEqual(http(local, route, None, admin)[0], 200)
         self.assertEqual(http(guest,'/api/packs',dict(action='search',query='test'),key)[0],403)

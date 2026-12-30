@@ -26,15 +26,16 @@ access.html access.py account_links.py account_portal.py accounts.py app.py cata
 dedicated.py dedicated_games.py dedicated_hosts.py dedicated_status.py
 terraria.py terraria_install.py terraria.html fabric.py friend_games.py friends.py game_night.py games.html harbor.py
 harbor_lan.py harbor_vault.py home_network.py host.py minecraft.html
-managed_java.py minecraft_versions.py open.html platform_tools.py preview/art.js prism.py
+managed_java.py minecraft_versions.py open.html platform_tools.py preview/art.js prism.py prism_worlds.py
 profile_session.py forge_server.py remote_games.py runtimes.py server_options.py share.py
 valheim.py valheim_mods.py valheim_rooms.py web.py web/approvals.html
 troubleshoot.py web/troubleshoot.js web/profile-check.js web/gale.js
 web/dedicated.js web/game-night.js web/harbor.js web/host.html web/play.html
 web/share.js web/valheim.js pack_choice.py web/packs.html bedrock.html client_packs.py
-web/workshop.html custom_packs.py workshop.py mod_library.py mod_sources.py steam_workshop.py
+web/workshop.html web/prism-library.js custom_packs.py workshop.py installed_mods.py mod_library.py mod_sources.py mod_updates.py steam_workshop.py
 web/integrations.html integrations.py web/people.html open_door.py discord_login.py
 web/story.html world_story.py story_photos.py story_sessions.py safe_copy.py web/safe-copy.html
+backups.py web/backups.html web/backups.js
 """.split()
 REQUIRED = {
     LAUNCHER, "install.py", "setup.html", "README.md", "Connection guide.md", "Discord sign-in.md",

@@ -21,8 +21,8 @@ const mods = [
   {id:'mod3', name:'Fast lighting', file:'fast.jar',version:'3.0', enabled:false}
 ];
 const instance = {id:'hills', name:'My hills', minecraft:'26.3', loader:'fabric',loader_version:'0.20.1',
-  revision:cfg, minimum:'512', maximum:'4096', override:false, mods};
-const listing = {instances:[{...instance, id:'old', name:'Old world',loader:'forge'},instance],
+  revision:cfg, inventoryRevision:'f'.repeat(64), playRevision:'f'.repeat(64), lastPlayed:1735700400000, playTime:8190, minimum:'512', maximum:'4096', override:false, mods};
+const listing = {instances:[{...instance, id:'old', name:'Old world',loader:'forge',lastPlayed:0},instance],
   skipped:1,locked:''};
 const inspected = {name:'My hills', minecraft:'26.3', loader:'0.20.1', revision, mods:[
   {...mods[0], id:'side1', side:'both',fixed:false,sharedDependency:true,available:false},
@@ -34,7 +34,7 @@ let advance, copied, exporting, fail, waiting;
 window.setTimeout = (fn,ms) => {if(ms===1000) advance=fn;else return delay(fn,ms)};
 Object.defineProperty(navigator, 'clipboard', {value:{writeText:async s=>copied=s}});
 const planId = '7'.repeat(64);
-let keyless=false, later, delayed=false, manual=false;
+let keyless=false, later, delayed=false, manual=false, finishLookup, secondOpinion=false;
 function modReply(data,ok) {
   if (data.instance!=='hills' || data.revision!==revision) throw Error('Wrong instance or revision');
   const site = data.source==='curseforge' ? 'https://www.curseforge.com' : 'https://modrinth.com';
@@ -78,6 +78,35 @@ window.fetch = async (path, options) => {
   if (path!=='/api/workshop') throw Error('unexpected endpoint');
   if (!data.action) return ok(listing);
   if (data.action==='inspect') return ok(inspected);
+  if (data.action==='updates') {
+    const rows = {mod1:{state:'update',number:'1.5',to:'<img> 2.0',type:'release'},
+      mod2:{state:'update',number:'2.0',to:'3.0-beta',type:'beta'}};
+    return ok({updates:data.ids.map(id=>({id,...rows[id]})),apply:data.instance==='hills'});
+  }
+  if (data.action==='updateplan') return ok({plan:planId,message:'Worlds stay in the original.',mods:data.ids.map(id=>
+    ({title:id,old:id+'.jar',file:id+'-new.jar',why:id==='mod2'?'Needed by <img>':'',size:1048576,manual:false}))});
+  if (data.action==='updatecopy') return ok({ok:true,instance:data.name,skipped:2});
+  if (data.action==='identify') {
+    const local = data.source==='local';
+    if (secondOpinion) {
+      // CurseForge is unsure about every file; Modrinth then finds only mod2, archived.
+      const matches = data.ids.map(id=>local ?
+        (id==='mod1' ? {id,state:'matched',source:'modrinth',via:'prism',project:'Project1',release:'Release1'} : {id,state:'unknown'}) :
+        data.source==='curseforge' ? {id,state:'ambiguous'} :
+        id==='mod2' ? {id,state:'matched',source:'modrinth',via:'online',project:'Project2',release:'Release2',archived:true} :
+        {id,state:'unknown'});
+      return ok({matches,curseforge:true});
+    }
+    const matches = data.ids.map(id=>id==='mod1'||!local ?
+      {id,state:'matched',source:'modrinth',via:local?'prism':'online',project:'Project1',release:'Release1',number:'<img>'} :
+      {id,state:'unknown'});
+    if (local) return ok({matches,curseforge:false});
+    return new Promise(resolve=>finishLookup=()=>resolve(ok({matches,curseforge:false})));
+  }
+  if (data.action==='files') return ok({files:data.section==='worlds'?[]:[
+    {id:'token',name:'<img> Night.zip',enabled:true,size:123456,modified:1711000000}
+  ],skipped:1});
+  if (data.action==='pack') return ok({ok:true});
   if (['memory','mod','duplicate','play'].includes(data.action)) {
     if (data.action==='play' && fail) return {ok:false,json:async()=>({error:'Install native Prism Launcher.'})};
     return ok({ok:true});
@@ -117,6 +146,26 @@ CHECK = r"""
   const last = action=>calls.filter(c=>c.action===action).at(-1);
   await flush();
   assert(get('instance').value==='hills' && calls.length===2 && last('inspect').instance==='hills','initial load');
+  const panel = async key=>{document.querySelector('[data-section='+key+']').click();await flush();};
+  assert(get('prismHero').textContent.includes('Last played') && get('prismHero').textContent.includes('16'),'play history');
+  await panel('worlds');
+  assert(get('workspace').hidden && get('prismPanels').textContent.includes('No worlds found'),'empty panel');
+  await panel('resources');
+  assert(!document.querySelector('.prRows img') && document.querySelector('.prRow b').textContent.includes('<img>'),'file name as text');
+  const search=document.querySelector('.prFiles input');
+  await change(search,'not there','input');
+  assert(!document.querySelector('.prRow'),'filter packs');
+  await change(search,'Night','input');
+  window.confirm=()=>false;
+  document.querySelector('.prRow button').click();
+  assert(!last('pack'),'pack requires confirmation');
+  window.confirm=()=>true;
+  document.querySelector('.prRow button').click();
+  await flush();
+  assert(last('pack')?.confirm && last('pack').file==='token' && last('pack').revision===cfg &&
+    !last('pack').enabled && last('pack').section==='resources' && !last('pack').name,'opaque file and revision');
+  fits();
+  await panel('mods');
   assert(rows().length===3 && !document.querySelector('.mod img'),'display mod labels as text');
   assert(rows()[1].querySelector('select').disabled && rows()[2].querySelector('select').disabled,'fixed sides');
   assert(get('needed').textContent.includes('1') && rows()[0].textContent.includes('Shared library'),'local metadata');
@@ -130,8 +179,79 @@ CHECK = r"""
   await change(get('filterBy'),'manual');
   assert(rows().length===1 && rows()[0].textContent.includes('Core'),'needs JAR');
   await change(get('filterBy'),'all');
+  const [identify,mr,cf] = document.querySelectorAll('.prIdentify button');
+  assert(!last('identify') && mr.hidden && cf.hidden,'no automatic identification');
+  identify.click();
+  await flush();
+  assert(last('identify').source==='local' && !last('identify').confirm &&
+    last('identify').ids.join(',')==='mod1,mod2,mod3' && last('identify').revision===instance.inventoryRevision,'local scan');
+  assert(!mr.hidden && !mr.disabled && cf.disabled && !document.querySelector('.mod img') &&
+    rows()[0].textContent.includes('Project1') && rows()[2].textContent.includes('Review manually'),'identification details');
+  fits();
+  mr.click();
+  await flush();
+  assert(last('identify').confirm && last('identify').source==='modrinth' &&
+    last('identify').ids.join(',')==='mod2,mod3','online opt-in only for unmatched files');
   await change(get('instance'),'old');
-  assert(get('draft').hidden && get('play').disabled && get('addMods').disabled,'unsupported loader');
+  finishLookup();
+  await flush();
+  assert(!document.querySelector('.prIdentity') && mr.hidden,'discard stale lookup');
+  identify.click();
+  await flush();
+  assert(last('identify').instance==='old' && !last('identify').confirm &&
+    document.querySelector('.prIdentity'),'read-only Forge identification');
+  secondOpinion = true;
+  identify.click();
+  await flush();
+  cf.click();
+  await flush();
+  assert(rows()[2].textContent.includes('Ambiguous match'),'ambiguous after CurseForge');
+  mr.click();
+  await flush();
+  assert(rows()[1].textContent.includes('Archived release') && !rows()[0].textContent.includes('Archived'),
+    'label only the archived release');
+  assert(rows()[2].textContent.includes('Ambiguous match'),'a later miss keeps the ambiguous warning');
+  secondOpinion = false;
+  const updates = document.querySelector('.prUpdate'), look = updates.querySelector('button');
+  const ticks = () => [...updates.querySelectorAll('input[type=checkbox]')];
+  const button = text => [...updates.querySelectorAll('button')].find(b=>b.textContent===text);
+  assert(!last('updates') && !updates.hidden,'no automatic update check');
+  look.click();
+  await flush();
+  assert(last('updates').confirm && last('updates').ids.join(',')==='mod1,mod2' &&
+    last('updates').revision===instance.inventoryRevision,'check enabled mods only');
+  assert(ticks().length===2 && ticks().every(t=>t.disabled) && updates.textContent.includes('Fabric for now') &&
+    !updates.querySelector('img'),'other loaders can look but not apply');
+  await change(get('instance'),'hills');
+  assert(!ticks().length,'update results belong to one instance');
+  look.click();
+  await flush();
+  assert(ticks()[0].checked && !ticks()[1].checked && button('Review 1 update'),'betas are opt-in');
+  ticks()[1].click();
+  assert(button('Review 2 updates'),'count the selection');
+  button('Review 2 updates').click();
+  await flush();
+  assert(last('updateplan').ids.join(',')==='mod1,mod2' && updates.textContent.includes('Replace mod1.jar with mod1-new.jar') &&
+    updates.textContent.includes('Needed by <img>') && updates.textContent.includes('2.0 MB') &&
+    !updates.querySelector('img') && !last('updatecopy'),'review before copying');
+  fits();
+  ticks()[1].click();
+  assert(!button('Make updated copy'),'changing the selection discards the review');
+  button('Review 1 update').click();
+  await flush();
+  const name = updates.querySelector('input[type=text]');
+  assert(name.value==='My hills updated','suggest a name');
+  button('Make updated copy').click();
+  await flush();
+  assert(last('updatecopy').plan===planId && last('updatecopy').name==='My hills updated' &&
+    last('updatecopy').confirm && updates.textContent.includes('original is unchanged') &&
+    updates.textContent.includes('2 settings items stayed behind'),'make the copy');
+  fits();
+  await change(get('instance'),'old');
+  assert(get('draft').hidden && !get('play').disabled && get('addMods').disabled,'play without export');
+  await click('play');
+  assert(get('confirm').open && get('confirmTitle').textContent.includes('Old world'),'confirm other loader');
+  await click('cancel');
   await change(get('instance'),'hills');
   await click('play');
   assert(!last('play') && get('confirm').open && get('confirmText').textContent.includes('trust'),'confirm play');
@@ -326,6 +446,8 @@ class WorkshopBrowser(unittest.TestCase):
                 art = (RUNTIME / 'preview/art.js').read_text()
                 html = PAGE.read_text().replace('<script src="/art.js"></script>',
                                                 f"<script>{art}\n{FIXTURE}</script>")
+                library = (RUNTIME / 'web/prism-library.js').read_text()
+                html = html.replace('<script src="/prism-library.js"></script>', f"<script>{library}</script>")
                 html = html.replace("</body>", f"<script>{CHECK}</script></body>")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")

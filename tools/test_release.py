@@ -25,6 +25,10 @@ class ReleaseTests(unittest.TestCase):
         for name in ("profile-check.js", "gale.js"):
             self.assertEqual((release.ROOT / "windows/internal/social" / name).read_bytes(),
                              (self.source / "runtime/web" / name).read_bytes())
+        self.assertEqual((release.ROOT / "windows/cmd/harbor/prism-library.js").read_bytes(),
+                         (self.source / "runtime/web/prism-library.js").read_bytes())
+        self.assertEqual((release.ROOT / "windows/cmd/harbor/backups.js").read_bytes(),
+                         (self.source / "runtime/web/backups.js").read_bytes())
 
     def test_no_partial_release_without_companion(self):
         os.environ.pop("HARBOR_LINUX_CLIENT", None)

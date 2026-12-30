@@ -38,7 +38,7 @@ func Load(dir string) (Settings, error) {
 func ValidPort(p int) bool {
 	return p >= 1024 && p <= 65535 && p != 8798 && p != 8799 && p != 8808 && p != 8818
 }
-func (s Settings) save(dir string, trusted bool, validate func(Network) error, check func(netip.Addr, int) error) error {
+func (s Settings) save(dir string, trusted bool, validate func(Network) error) error {
 	if !trusted {
 		return errors.New("Confirm that you trust this home connection first.")
 	}
@@ -48,15 +48,8 @@ func (s Settings) save(dir string, trusted bool, validate func(Network) error, c
 	if validate(s.Network) != nil {
 		return errors.New("Your network changed. Refresh and choose a home connection.")
 	}
-	port, err := GamePort(s.Network.Address, s.Port, check)
-	if err != nil {
-		return err
-	}
-	if port != s.Port {
-		s.Port = port
-		s.Forward = false
-	}
-
+	// Persist the preferred port without opening a socket. The host chooses
+	// an available port when the player starts a server.
 	s.Format = 2
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
@@ -97,5 +90,5 @@ func GamePort(addr netip.Addr, preferred int, check func(netip.Addr, int) error)
 }
 
 func (s Settings) SaveConnection(dir string, trusted bool) error {
-	return s.save(dir, trusted, ValidateNetwork, CheckPort)
+	return s.save(dir, trusted, ValidateNetwork)
 }

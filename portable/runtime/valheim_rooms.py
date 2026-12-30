@@ -324,7 +324,7 @@ class Rooms:
                 folder=self.runtime.base/'rooms'/key
                 if folder.resolve()!=folder or not (folder/'saves').is_dir() or not any((folder/'saves').iterdir()):
                     raise ValueError('Start and save this world first.')
-                valheim._backup(folder/'saves',folder/'backups',proven=False)
+                valheim._backup(folder/'saves',folder/'backups',proven=False,manual=True)
                 return
             if op in ('pin','unpin','restore'):
                 if r['location']!='local':

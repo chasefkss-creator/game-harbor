@@ -1,19 +1,24 @@
 """Exercise both halves of custom preparation in a disposable household."""
+import base64
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import time
 import unittest
 from unittest.mock import patch
 import zipfile
+import zlib
 
+import app
 import harbor
 import pack_choice
 import prism
 import runtimes
 import share
+import story_photos
 import workshop
 
 
@@ -111,6 +116,16 @@ class Workshop(unittest.TestCase):
             self.assertTrue(self.call("play",revision=self.rev,confirm=True)["ok"])
             self.assertEqual(process.call_args.args[0],[workshop.LAUNCHER,"-l",self.name])
 
+    def test_play_without_backup_requires_explicit_confirmation(self):
+        with patch.object(prism, "_busy", return_value="Close Prism first."), patch.object(workshop.subprocess, "Popen") as process:
+            with self.assertRaisesRegex(ValueError, "Prism backup unavailable"):
+                self.call("play", revision=self.rev, confirm=True)
+            with self.assertRaises(ValueError):
+                self.call("play", revision=self.rev, skipBackup=True)
+            process.assert_not_called()
+            self.assertTrue(self.call("play", revision=self.rev, confirm=True, skipBackup=True)["ok"])
+            process.assert_called_once()
+
     def test_no_user_paths_or_fixed_side_override(self):
         for invalid in ("../file","-I",".hidden","a/b"):
             with self.assertRaises(ValueError):
@@ -119,3 +134,124 @@ class Workshop(unittest.TestCase):
         self.assertEqual(self.finish("prepare",{item["id"]:"both"})["state"],"failed")
         self.launcher.assert_not_called()
         self.launch.assert_not_called()
+
+    def test_prism_history_memory_and_other_loaders(self):
+        cfg = self.path/"instance.cfg"
+        before = (b"[General]\r\n; keep this\r\nname=Hills\r\nlastLaunchTime=1700000000123\r\n"
+                  b"totalTimePlayed=3723\r\nUnknown=keep\\nthis\r\n[UI]\r\nMaxMemAlloc=7\r\n")
+        cfg.write_bytes(before)
+        manifest = self.path/"mmc-pack.json"
+        manifest.write_text(json.dumps(dict(components=[dict(uid="net.minecraft",version="1.21"),
+            dict(uid="net.fabricmc.fabric-loader", version="0.1",disabled=True),
+            dict(uid="net.neoforged.neoforge",version="21.1")])))
+        item = prism.listing()["instances"][0]
+        self.assertEqual((item["lastPlayed"], item["playTime"], item["loader"]), (1700000000123,3723,"neoforge"))
+        self.assertNotIn("Unknown", json.dumps(item))
+        with patch.object(workshop.subprocess, "Popen") as process:
+            self.call("play", confirm=True, revision=item["playRevision"])
+            self.assertEqual(process.call_args.args[0], [workshop.LAUNCHER,"-l",self.name])
+            (self.mods/"new.jar").write_bytes(b"new")
+            with self.assertRaises(ValueError):
+                self.call("play", confirm=True, revision=item["playRevision"])
+            self.assertEqual(process.call_count, 1)
+        self.call("memory", revision=item["revision"], confirm=True, override=True, minimum=512, maximum=4096)
+        self.assertEqual(cfg.read_bytes(),before.replace(b"[UI]",b"OverrideMemory=true\r\nMinMemAlloc=512\r\nMaxMemAlloc=4096\r\n[UI]"))
+
+    def test_prism_packs_backups_locks_and_conflicts(self):
+        rev = prism.listing()["instances"][0]["revision"]
+        for section, folder in (("resources","resourcepacks"),("shaders","shaderpacks")):
+            packs = self.mods.parent/folder
+            packs.mkdir()
+            original = packs/"Night sky.zip"
+            original.write_bytes(b"keep")
+            hidden = packs/(original.name+".disabled")
+            (packs/"link.zip").symlink_to(original)
+            (packs/"options.txt").write_text("ignored")
+            def select():
+                result = self.call("files",section=section)
+                self.assertEqual(result["skipped"], 1)
+                self.assertEqual(len(result["files"]), 1)
+                return result["files"][0]
+            row = select()
+            change = dict(section=section, file=row["id"], revision=rev, confirm=True, enabled=False)
+            for invalid in (dict(confirm=False), dict(file=original.name), dict(section="worlds"),
+                            dict(revision="old"), dict(path="other")):
+                with self.assertRaises(ValueError):
+                    self.call("pack", **(change | invalid))
+            with patch.object(prism, "_busy", side_effect=["","Running"]):
+                with self.assertRaisesRegex(ValueError, "Running"):
+                    self.call("pack", **change)
+            self.assertTrue(original.exists())
+            hidden.write_bytes(b"other")
+            with self.assertRaises(ValueError):
+                self.call("pack", **change)
+            self.assertEqual(hidden.read_bytes(),b"other")
+            hidden.unlink()
+            change["file"] = select()["id"]
+            self.call("pack", **change)
+            self.assertEqual(hidden.read_bytes(),b"keep")
+            self.assertFalse(select()["enabled"])
+            self.assertTrue(any(f.read_bytes()==b"keep" for f in prism.BACKUPS.rglob(original.name)))
+            change.update(file=select()["id"],enabled=True)
+            hidden.write_bytes(b"changed")
+            with self.assertRaises(ValueError):
+                self.call("pack", **change)
+            self.call("pack", **(change | dict(file=select()["id"])))
+            self.assertEqual(original.read_bytes(),b"changed")
+
+    def test_prism_read_only_previews_and_worlds(self):
+        game = self.mods.parent
+        game.rename(self.path/".minecraft")
+        game = self.path/".minecraft"
+        saves = game/"saves"
+        (saves/"First").mkdir(parents=True)
+        (saves/"First/level.dat").write_bytes(b"private world")
+        (saves/"Incomplete").mkdir()
+        (saves/"Alias").symlink_to(saves/"First")
+        (saves/"Incomplete/level.dat").symlink_to(saves/"First/level.dat")
+        self.assertEqual([f["name"] for f in self.call("files",section="worlds")["files"]], ["First"])
+        chunk = story_photos._chunk
+        png = (story_photos.SIGNATURE + chunk(b"IHDR", bytes.fromhex("00000001000000010802000000"))
+               + chunk(b"tEXt",b"private") + chunk(b"IDAT", zlib.compress(bytes(4))) + chunk(b"IEND",b""))
+        shots = game/"screenshots"
+        shots.mkdir()
+        pic = shots/"Dawn.png"
+        pic.write_bytes(png)
+        (shots/"link.png").symlink_to(pic)
+        (shots/"bad.png").write_text("<svg>")
+        os.link(shots/"bad.png",shots/"hard.png")
+        files = self.call("files", section="screenshots")["files"]
+        self.assertEqual([f["name"] for f in files], ["Dawn.png"])
+        image = self.call("picture",file=files[0]["id"])
+        self.assertNotIn(b"private",base64.b64decode(image["png"]))
+        icons = prism.INSTANCES.parent/"icons"
+        icons.mkdir()
+        (icons/"custom.png").write_bytes(png)
+        cfg = self.path/"instance.cfg"
+        cfg.write_text("[General]\niconKey=custom\n")
+        self.assertEqual(self.call("icon"),image)
+        cfg.write_text("[General]\niconKey=../icons/custom\n")
+        self.assertEqual(self.call("icon"),{"png":""})
+        pic.write_bytes(b"changed")
+        for file in (files[0]["id"],pic.name,"../other"):
+            with self.assertRaises(ValueError):
+                self.call("picture",file=file)
+        (game/"shaderpacks").symlink_to(shots)
+        for section in ("shaders","../mods","logs",None):
+            with self.assertRaises(ValueError):
+                self.call("files",section=section)
+        self.assertEqual((saves/"First/level.dat").read_bytes(),b"private world")
+
+    def test_prism_owner_only(self):
+        self.harbor = self.h
+        for actor, scope in (("guest","guest"),("guest","local"),(app.OWNER,"relay")):
+            with self.assertRaises(PermissionError):
+                app.GameHarbor.api(self,"/api/workshop",actor,dict(action="files", instance=self.name,
+                                    section="worlds"),scope,"")
+
+    def test_skip_prelaunch_retry_still_watches_readable_worlds(self):
+        with patch.object(prism,"_busy",return_value=""), patch.object(workshop.subprocess,"Popen"), \
+             patch.object(workshop.prism_worlds,"after_play") as watch:
+            self.assertTrue(self.call("play", revision=self.rev, confirm=True, skipBackup=True)["ok"])
+            watch.assert_called_once()
+            self.assertIsInstance(watch.call_args.args[2],dict)

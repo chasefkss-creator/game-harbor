@@ -1072,7 +1072,8 @@ class Harbor:
                     except sqlite3.OperationalError:
                         pass  # Saving matters more than the label.
             finally:
-                clean = _finish(proc)
+                # Java can crash while stopping and still report success.
+                clean = _finish(proc) and not any((directory / "crash-reports").glob("*.txt"))
             if ready and clean and story is not None:
                 story.stop(stream)
         if timed_out and names and initialized:

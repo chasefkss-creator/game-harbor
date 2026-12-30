@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -89,6 +91,101 @@ func valheimBackup(home, dir, id, source string) (string, error) {
 	return out, nil
 }
 
+// valheimSavedWorld returns the folder with a complete save, or "".
+func valheimSavedWorld(dir string) string {
+	for _, folder := range []string{"worlds_local", "worlds"} {
+		if source := filepath.Join(dir, folder); valheimWorldComplete(source) {
+			return source
+		}
+	}
+	return ""
+}
+
+func sameFolder(a, b string) bool {
+	sizes := func(root string) map[string]int64 {
+		files := map[string]int64{}
+		if filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			rel, err := filepath.Rel(root, path)
+			files[rel] = info.Size()
+			return err
+		}) != nil {
+			return nil
+		}
+		return files
+	}
+	x, y := sizes(a), sizes(b)
+	if x == nil || y == nil || !maps.Equal(x, y) {
+		return false
+	}
+	for name := range x {
+		if !sameFile(filepath.Join(a, name), filepath.Join(b, name)) {
+			return false
+		}
+	}
+	return true
+}
+
+const valheimKeep = 6
+
+// valheimAutoBackup copies a changed world. kind is auto after a clean stop, or
+// start for whatever was on disk before a start, in case it ends badly. A marker
+// beside the copy holds the kind. Each kind keeps its own six, so failed starts
+// cannot push out good backups, and copies made by hand are never removed.
+func valheimAutoBackup(home, dir, id, kind string) error {
+	source := valheimSavedWorld(dir)
+	if source == "" {
+		return nil // A new world, or nothing complete to keep.
+	}
+	base := filepath.Join(home, "Backups", "valheim", id)
+	if made := valheimBackups(home, id); len(made) > 0 && sameFolder(source, filepath.Join(base, made[0])) {
+		newest := filepath.Join(base, made[0])
+		if kind == "auto" && regularFile(newest+".start") {
+			// The server loaded it and shut down cleanly, so it is a good save after all.
+			return os.Rename(newest+".start", newest+".auto")
+		}
+		return nil
+	}
+	out, err := valheimBackup(home, dir, id, source)
+	if err != nil {
+		return err
+	}
+	if err = os.WriteFile(out+"."+kind, []byte(kind), 0600); err != nil {
+		return err
+	}
+	n := 0
+	for _, stamp := range valheimBackups(home, id) {
+		old := filepath.Join(base, stamp)
+		if !regularFile(old+"."+kind) || regularFile(old+pinSuffix) {
+			continue
+		}
+		if n++; n <= valheimKeep {
+			continue
+		}
+		// The dashboard pins from another process. Move the copy out first, then
+		// look again, so a pin made in between brings it back.
+		gone := filepath.Join(base, ".removed-"+stamp)
+		if os.Rename(old, gone) != nil {
+			continue
+		}
+		if regularFile(old + pinSuffix) {
+			_ = os.Rename(gone, old)
+			continue
+		}
+		if os.RemoveAll(gone) == nil {
+			os.Remove(old + ".json")
+			os.Remove(old + "." + kind)
+		}
+	}
+	return nil
+}
+
 var valheimStamp = regexp.MustCompile("^[0-9]{8}-[0-9]{6}-[A-Z2-7]{8}$")
 
 func valheimBackups(home, id string) []string {
@@ -130,6 +227,12 @@ func valheimRestore(home string, req valheimRequest) (*valheimProfile, error) {
 			return nil, errInvalid
 		}
 	}
+	return placeValheim(home, p, path, name)
+}
+
+// placeValheim copies a complete save in under a fresh profile.
+func placeValheim(home string, p valheimProfile, path, name string) (*valheimProfile, error) {
+	root := filepath.Join(home, "Valheim")
 	tmp, e := os.MkdirTemp(root, ".restore-")
 	if e != nil {
 		return nil, e

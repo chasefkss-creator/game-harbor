@@ -46,7 +46,7 @@ var savedJS string
 //go:embed navigation.js
 var navigationJS string
 
-var extras = savedJS + "\n;" + navigationJS + "\n;" + prismJS + "\n;" + sourcesJS + "\n;" + exportJS + "\n;" + terrariaJS + "\n;" + nightsJS + "\n;" + modsJS + "\n;" + trialsJS + "\n;" + storyJS + "\n;"
+var extras = savedJS + "\n;" + navigationJS + "\n;" + prismLibraryJS + "\n;" + prismJS + "\n;" + sourcesJS + "\n;" + exportJS + "\n;" + terrariaJS + "\n;" + nightsJS + "\n;" + modsJS + "\n;" + trialsJS + "\n;" + backupsJS + "\n;" + storyJS + "\n;"
 
 type app struct {
 	gate      sync.Mutex
@@ -106,7 +106,42 @@ func main() {
 	window.Handle = uintptr(view.Window())
 	a := &app{home: home, window: window, host: minecraft.New(), packs: append([]minecraft.Pack{minecraft.Vanilla("")}, minecraft.Presets()...)}
 	defer a.stopTerraria()
+	defer stopBackups()
 	a.community.Home = home
+	a.community.LANManaged = func(_, port int) bool {
+		conf, e := preflight.Load(a.home)
+		state := a.host.Status().State
+		return e != nil || port == conf.Port && state != "stopped" && state != "failed"
+	}
+	a.community.LANHost = func() string {
+		conf, e := preflight.Load(a.home)
+		if e != nil || preflight.ValidateNetwork(conf.Network) != nil {
+			return ""
+		}
+		return conf.Network.Address.String()
+	}
+	a.community.GameRunning = func(r social.Room) bool {
+		if r.Game == "Terraria" {
+			live, ok := a.terrariaRoom()
+			return ok && live.Session == r.Session && live.Address == r.Address
+		}
+		game := Palworld
+		if r.Game == "Project Zomboid" {
+			game = Zomboid
+		} else if r.Game != "Palworld" {
+			return false
+		}
+		dedicatedMu.Lock()
+		defer dedicatedMu.Unlock()
+		live := dedicatedRuns[game]
+		return live != nil && live.cancel != nil && live.Session == r.Session && live.Endpoint == r.Address && strings.HasPrefix(live.Status, "Running ")
+	}
+	a.community.MinecraftRunning = func(r social.Room, anyone bool) bool {
+		a.gate.Lock()
+		defer a.gate.Unlock()
+		state := a.host.Status()
+		return state.State == "running" && state.Address == r.Address && a.live.Session == r.Session && !a.trialActive() && a.world.Anyone == anyone && a.world.CanShare(a.home)
+	}
 	defer a.community.Close()
 	// Only the embedded document knows this per-launch capability.
 	var nonce [24]byte
@@ -196,6 +231,8 @@ func (a *app) handle(r request) (any, error) {
 		return a.story(r.ID, r.Players)
 	case "trials":
 		return a.trials(r.ID, r.Players)
+	case "backups":
+		return a.backups(r.ID, r.Players)
 	case "valheim":
 		return handleValheim(a.home, r.ID, r.Players)
 	case "dedicated":

@@ -2,13 +2,13 @@
 
 Host and join game servers with friends. Game Harbor is a standalone tool for hosting on your own PC. Downloads are public and require no GitHub account.
 
-## Download Game Harbor · Preview 17
+## Download Game Harbor · Preview 18 · In testing
 
-Use the same preview on both gaming PCs. This is a test release. A full game between two separate households still needs confirmation. [Release notes and checksums](https://github.com/chasefkss-creator/game-harbor/releases/tag/windows-host-v0.1.0-preview.17) · [Previous Preview 16](https://github.com/chasefkss-creator/game-harbor/releases/tag/windows-host-v0.1.0-preview.16)
+Use the same preview on both gaming PCs. This is a test release. A full game between two separate households still needs confirmation. [Release notes and checksums](https://github.com/chasefkss-creator/game-harbor/releases/tag/windows-host-v0.1.0-preview.18) · [Previous Preview 17](https://github.com/chasefkss-creator/game-harbor/releases/tag/windows-host-v0.1.0-preview.17)
 
 Choose a game under the lighthouse or open a saved server. For Minecraft, use **Find a modpack** and search by name. Game Harbor sets the Minecraft version from the pack. Search covers all versions and loaders by default. Some results are available only as files for a separate launcher.
 
-### [Download Game Harbor for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.17/Game-Harbor-Lighthouse-Setup-x64.exe)
+### [Download Game Harbor for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.18/Game-Harbor-Lighthouse-Setup-x64.exe)
 
 Run **Game-Harbor-Lighthouse-Setup-x64.exe** on Windows 10 or 11. Choose your trusted home network and click **Install Game Harbor**. The installer opens the lighthouse dashboard and adds Game Harbor to Start. Setup installs Microsoft WebView2 if needed. This preview is unsigned. If Windows displays a SmartScreen warning, check the download source and compare the SHA-256 checksum with the release before deciding whether to install.
 
@@ -28,13 +28,19 @@ Windows joined Iron’s Magic hosted on Linux, and Linux joined Magic and ritual
 
 [Windows setup and supported packs](windows/README.md) · [Connection help](docs/windows-host.md)
 
-### [Download Game Harbor for Linux (.zip)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.17/Game-Harbor-Lighthouse-Preview-17-linux-x64.zip)
+### [Download Game Harbor for Linux (.zip)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.18/Game-Harbor-Lighthouse-Preview-18-linux-x64.zip)
 
-Extract the ZIP and run `Install Game Harbor.sh`. [Pack Helper for Linux](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.17/Game-Harbor-Pack-Helper-linux-amd64) is optional. Windows includes Pack Helper.
+Extract the ZIP and run `Install Game Harbor.sh`. [Pack Helper for Linux](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.18/Game-Harbor-Pack-Helper-linux-amd64) is optional. Windows includes Pack Helper.
 
-**Optional Linux diagnostics** · [Game Harbor Troubleshooter](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.17/Game-Harbor-Troubleshooter-linux.tar.gz) compares Steam and Faugus launches with a time you confirmed the game worked. Extract it and run `install.sh`. [Setup and privacy](troubleshooter/README.md).
+**Optional Linux diagnostics** · [Game Harbor Troubleshooter](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.18/Game-Harbor-Troubleshooter-linux.tar.gz) compares Steam and Faugus launches with a time you confirmed the game worked. Extract it and run `install.sh`. [Setup and privacy](troubleshooter/README.md).
 
-### New in Preview 17
+### New in Preview 18
+
+- Open **World tools → Prism instances** to review your profiles, see recent crash notices and back up singleplayer saves. Restore a backup into its own save folder.
+- In **Mods**, identify installed files and review available updates. For supported Fabric profiles, make an updated copy with enabled mods, mod settings and game options. Worlds stay in the original.
+- Use [guest connections](docs/guest-connections.md) and [Minecraft sharing](docs/minecraft-sharing.md) to choose how friends join. Game Night links work on a trusted home network. Use Friends & chat invitations for internet play.
+
+### Also available
 
 - In **Friends & chat**, open **Connection help → Test my connection**. The result tells you whether you can reach Game Harbor. Your friend still needs a running server.
 - In Minecraft mod settings, select **Check a Prism profile** to inspect a profile or compare it with a local .mrpack. In a reviewed invitation choose **Compare my mods**. The check reads your files without changing them.
@@ -55,7 +61,7 @@ Supported packs include published Fabric releases in the catalog and Fabulously 
 
 For first-time Forge setup on Linux x64, close Prism, including its tray icon, before selecting **Install & join**. On systems with zlib-ng, Game Harbor uses a verified compression library for the installer. If Prism was open, quit it and retry **Play in Prism**.
 
-Other Forge and NeoForge releases remain file downloads. The server uses default settings and omits client-only files. The player profile includes verified supported client settings. Both players should use Preview 17. Custom packs, old saves that lack a release reference, local file imports, manually added mods and packs requiring unsupported files still need manual setup. You can use **Play in Prism** to choose an existing matching profile. A Minecraft version alone cannot guarantee that mods match.
+Other Forge and NeoForge releases remain file downloads. The server uses default settings and omits client-only files. The player profile includes verified supported client settings. Both players should use Preview 18. Custom packs, old saves that lack a release reference, local file imports, manually added mods and packs requiring unsupported files still need manual setup. You can use **Play in Prism** to choose an existing matching profile. A Minecraft version alone cannot guarantee that mods match.
 
 Older Fabric versions can generate files that Game Harbor cannot verify for reuse. In that case another installation may create a full second profile. Settings, screenshots and saves remain in the original.
 
@@ -66,7 +72,7 @@ Older Fabric versions can generate files that Game Harbor cannot verify for reus
 - Friends, optional profiles and Open Door for saved Minecraft Java worlds on the home network
 - Safe Copy trials for saved Minecraft Java worlds
 - Private World Story timelines with local session summaries and moderated photos
-- World backups you can restore
+- A Backups page for every world: restore one as a new copy, keep a save forever, or save it to another drive and bring it back
 - Mods come straight from Modrinth, CurseForge or the Steam Workshop. Game Harbor never hosts or re-uploads mod files, credits each author with a link, and sends you to the official page when an author does not allow third-party downloads. CurseForge needs your own approved API key; none is included.
 
 Online signup contacts the public Game Harbor endpoint only when selected. No private registration codes or credentials are included.

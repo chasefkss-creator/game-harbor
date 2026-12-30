@@ -671,12 +671,12 @@ func prismInstances() (string, error) {
 	}
 	base := filepath.Join(data, "PrismLauncher")
 	dir := filepath.Join(base, "instances")
-	root, err := os.OpenRoot(base)
+	root, err := openPrismDir(base)
 	if err != nil {
 		return dir, nil
 	}
 	defer root.Close()
-	raw, err := readPrism(root, "prismlauncher.cfg", 1<<20)
+	raw, _, err := readPrismToken(root, "prismlauncher.cfg", 1<<20)
 	if err != nil {
 		return dir, nil
 	}
@@ -733,23 +733,30 @@ func readPrism(root *os.Root, name string, limit int64) ([]byte, error) {
 }
 
 type prismProfile struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Minecraft string `json:"minecraft"`
-	Loader    string `json:"loader"`
-	Fabric    bool   `json:"fabric"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Minecraft  string `json:"minecraft"`
+	Loader     string `json:"loader"`
+	Fabric     bool   `json:"fabric"`
+	LastPlayed int64  `json:"lastPlayed"`
+	PlayTime   int64  `json:"playTime"`
+	HasIcon    bool   `json:"hasIcon"`
 }
 
 func readPrismProfile(root *os.Root, id string) (prismProfile, error) {
 	p := prismProfile{ID: id, Name: id, Loader: "No mod loader"}
-	cfg, err := readPrism(root, "instance.cfg", 1<<20)
+	cfg, _, err := readPrismToken(root, "instance.cfg", 1<<20)
 	if err != nil {
 		return p, err
 	}
 	if name := modText(prismSetting(cfg, "name"), 100); name != "" {
 		p.Name = name
 	}
-	raw, err := readPrism(root, "mmc-pack.json", 2<<20)
+	values, _, _ := prismConfig(cfg, nil)
+	p.LastPlayed = prismNumber(values["lastLaunchTime"])
+	p.PlayTime = prismNumber(values["totalTimePlayed"])
+	p.HasIcon = values["iconKey"] != ""
+	raw, _, err := readPrismToken(root, "mmc-pack.json", 2<<20)
 	if err != nil {
 		return p, err
 	}
@@ -800,7 +807,7 @@ func prismProfiles() (any, error) {
 		return nil, err
 	}
 	profiles, skipped := []prismProfile{}, 0
-	root, err := os.OpenRoot(dir)
+	root, err := openPrismDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return map[string]any{"profiles": profiles, "skipped": 0}, nil
 	}
@@ -813,7 +820,7 @@ func prismProfiles() (any, error) {
 		return nil, errors.New("Could not read the Prism Launcher instance folder.")
 	}
 	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), ".") || strings.HasPrefix(entry.Name(), "_") {
+		if !validPrismID(entry.Name()) {
 			continue
 		}
 		if !entry.IsDir() {
@@ -823,7 +830,7 @@ func prismProfiles() (any, error) {
 			}
 			continue
 		}
-		folder, err := root.OpenRoot(entry.Name())
+		folder, err := openPrismChild(root, entry.Name())
 		if err != nil {
 			skipped++
 			continue

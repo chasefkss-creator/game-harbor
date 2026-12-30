@@ -113,7 +113,7 @@ func valheimStatus(root string) valheimState {
 	json.Unmarshal(data, &state)
 	if lock, err := valheimLock(root); err == nil {
 		lock.Close()
-		if state.Status != "Stopped" && !strings.HasPrefix(state.Status, "Could") {
+		if !strings.HasPrefix(state.Status, "Stopped") && !strings.HasPrefix(state.Status, "Could") {
 			return valheimState{}
 		}
 	}
@@ -218,11 +218,12 @@ func handleValheim(home, action, payload string) (any, error) {
 		if action == "restore" {
 			return valheimRestore(home, req)
 		}
-		for _, folder := range []string{"worlds_local", "worlds"} {
-			source := filepath.Join(dir, folder)
-			if valheimWorldComplete(source) {
-				return valheimBackup(home, dir, p.ID, source)
+		if source := valheimSavedWorld(dir); source != "" {
+			out, err := valheimBackup(home, dir, p.ID, source)
+			if err == nil && interruptedSession(dir) {
+				err = os.WriteFile(out+unsureSuffix, []byte("1"), 0600)
 			}
+			return out, err
 		}
 		return nil, errors.New("No saved Valheim world found. Start the server and save it first.")
 	}
@@ -393,13 +394,24 @@ func valheimWorker() bool {
 			return true
 		}
 	}
+	if valheimAutoBackup(home, dir, req.Profile.ID, "start") != nil {
+		status("Could not back up this world, so it was not started. Check free disk space.", "")
+		return true
+	}
 	cmd := exec.Command(path, valheimArgs(dir, req, port)...)
 	cmd.Dir = filepath.Dir(path)
 	cmd.Env = append(os.Environ(), "SteamAppId=892970")
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	stdout, err := cmd.StdoutPipe()
 	cmd.Stderr = cmd.Stdout
-	if err != nil || startWithWorldLock(cmd, lock) != nil {
+	if err == nil {
+		interrupted := interruptedSession(dir)
+		openSession(dir)
+		if err = startWithWorldLock(cmd, lock); err != nil && !interrupted {
+			closeSession(dir) // It never ran, so nothing was interrupted.
+		}
+	}
+	if err != nil {
 		status("Could not start Valheim Dedicated Server. Verify its Steam installation.", "")
 		return true
 	}
@@ -461,6 +473,16 @@ func valheimWorker() bool {
 			}
 			if err != nil && !stopping {
 				status("Could not run Valheim. Check Steam and this world’s settings.", "")
+				return true
+			}
+			kind := "auto"
+			if err == nil {
+				closeSession(dir)
+			} else {
+				kind = "start" // It may not have saved everything. Do not count this as a good copy.
+			}
+			if valheimAutoBackup(home, dir, req.Profile.ID, kind) != nil {
+				status("Stopped. The automatic backup failed. Check free disk space.", "")
 			} else {
 				status("Stopped", "")
 			}

@@ -17,7 +17,7 @@ var (
 	terraSeed     = regexp.MustCompile(`^[a-zA-Z0-9 ._-]{0,40}$`)
 	terraMessage  = regexp.MustCompile(`^[\p{L}\p{N} !.,?'_-]{0,100}$`)
 	terraWorkshop = regexp.MustCompile(`^[1-9][0-9]{0,17}$`)
-	terraSnapshot = regexp.MustCompile(`^(manual|auto)-([0-9]{19})-([a-f0-9]{64})\.wld$`)
+	terraSnapshot = regexp.MustCompile(`^(manual|auto|start)-([0-9]{19})-([a-f0-9]{64})\.wld$`)
 )
 
 func validTerraMods(ids string) bool {
@@ -140,28 +140,50 @@ func copyTerraWorld(src, dest, purpose string) error {
 		}
 		return os.Rename(tmp.Name(), filepath.Join(dest, "harbor.wld"))
 	}
+	if newest := terraBackups(filepath.Dir(dest)); terraKeep[purpose] > 0 && len(newest) > 0 && terraSnapshot.FindStringSubmatch(newest[0])[3] == digest {
+		// Another copy of the same save would only push older ones out.
+		if rest, ok := strings.CutPrefix(newest[0], "start-"); ok && purpose == "auto" {
+			// The server loaded it and shut down cleanly, so it is a good save after all.
+			from, to := filepath.Join(dest, newest[0]), filepath.Join(dest, "auto-"+rest)
+			// Pin the new name first, so an interruption never leaves it unprotected.
+			pinned := regularFile(from + pinSuffix)
+			if pinned {
+				if e := os.WriteFile(to+pinSuffix, []byte("1"), 0600); e != nil {
+					return e
+				}
+			}
+			if e := os.Rename(from, to); e != nil {
+				return e
+			}
+			if pinned {
+				os.Remove(from + pinSuffix)
+			}
+			return nil
+		}
+		return nil
+	}
 	filename := fmt.Sprintf("%s-%d-%s.wld", purpose, time.Now().UnixNano(), digest)
 	return os.Rename(tmp.Name(), filepath.Join(dest, filename))
 }
 
-func backupTerraWorld(dir string, automatic bool) error {
+// Automatic copies by kind, and how many of each to keep. auto follows a clean
+// stop. start is whatever was on disk before a start, in case it ends badly.
+var terraKeep = map[string]int{"auto": 6, "start": 3}
+
+func backupTerraWorld(dir, kind string) error {
 	folder := filepath.Join(dir, "snapshots")
 	if e := os.Mkdir(folder, 0700); e != nil && !os.IsExist(e) {
 		return e
 	}
-	kind := "manual"
-	if automatic {
-		kind = "auto"
-	}
 	if e := copyTerraWorld(filepath.Join(dir, "harbor.wld"), folder, kind); e != nil {
 		return e
 	}
-	if automatic {
+	if keep := terraKeep[kind]; keep > 0 {
 		n := 0
 		for _, file := range terraBackups(dir) {
-			if strings.HasPrefix(file, "auto-") {
+			if strings.HasPrefix(file, kind+"-") && !regularFile(filepath.Join(folder, file+pinSuffix)) {
 				n++
-				if n > 3 {
+				if n > keep {
 					os.Remove(filepath.Join(folder, file))
 				}
 			}

@@ -544,6 +544,11 @@ main .game:focus-visible{outline:3px solid #c7aeff;outline-offset:3px}
 #owner #hostTools:not([hidden]){display:block}
 #owner #hostTools a{padding:11px 12px;font-size:15px;text-align:left}
 #change{vertical-align:middle}
+.recommended{margin:16px 0;padding:18px;border:1px solid #53628c;background:linear-gradient(115deg,#14283e,#231c43);border-radius:16px;overflow-wrap:anywhere}
+.recommended p,.recommended small{display:block;margin:8px 0;line-height:1.45}
+.recommended p[role=status]{color:#afe5ff}
+.recommended button{max-width:100%;white-space:normal;height:auto}
+#create:not(.settings) .recommended{display:none}
 #create .host{margin-top:18px}
 #create .config .pick{width:calc(100% - 118px);min-width:0}
 #create .config select{padding-left:12px}
@@ -646,9 +651,11 @@ Game Harbor</div>
 <details id="owner"><summary><svg class="tools" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M17.5 14v7m-3.5-3.5h7"/></svg>World tools<svg class="drop" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></summary>
 <div class="harborMenu">
 <div id="hostTools" hidden>
+<a href="/workshop"><svg class="pack" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7ZM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5"/></svg><span>Prism instances<small>Play Minecraft and manage mods</small></span></a>
 <button id="openGameNight"><svg class="calendar" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4m8-4v4m-8 8h3m2 0h3"/></svg><span>Game Night<small>Play now or plan a session</small></span></button>
 <a href="/friends"><svg class="chat" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 11c0 4.8-4.1 8.5-9.1 8.5a10 10 0 0 1-4.1-.8L3 20l1.25-4.5A8.2 8.2 0 0 1 3 11a9 8.5 0 0 1 18 0Z"/><path d="M8.5 11h.1m3.3 0h.1m3.3 0h.1"/></svg><span>Friends &amp; Open Door<small>Invite people and manage access</small></span></a>
-<a href="/safe-copy"><svg class="backup" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5v6h6M4 10a8.5 8.5 0 1 1 .6 6M12 8v5l3 2"/></svg>Safe Copy &amp; backups</a>
+<a href="/backups"><svg class="backup" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5v6h6M4 10a8.5 8.5 0 1 1 .6 6M12 8v5l3 2"/></svg><span>Backups<small>Restore a world or save it to another drive</small></span></a>
+<a href="/safe-copy"><svg class="tools" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="13" height="13" rx="2"/><path d="M8 20h10a3 3 0 0 0 3-3V8"/></svg><span>Safe Copy<small>Try Minecraft mods on a copy</small></span></a>
 </div>
 <a href="/story"><svg class="book" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>World Story</a>
 <button id="showJoinGuide"><svg class="servers" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.2M7 17h.2"/></svg>How to join</button>
@@ -718,11 +725,27 @@ Game Harbor</div>
 <div class="games" role="group" aria-label="Game"></div>
 <section id="savedServers"><div class="line"><h2>My servers</h2><button class="history" id="history" aria-label="My requests" title="My requests" hidden><svg viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 1.5 7M12 7v5l4 2"/></svg><b>My requests</b></button>
 </div><div id="recent"></div></section>
+<div class="recommended" id="mcQuick" hidden>
+<h2>New world on this PC</h2>
+<p>Vanilla survival · Easy · 6 players · 4 GB · Until stopped. Missing Java may download automatically. Anyone on your network with the address and a Minecraft account can join. No public invite.</p>
+<p id="mcQuickNote" role="status"></p>
+<a id="mcQuickSetup" class="nightButton" href="/minecraft" hidden>Set up Minecraft</a>
+<button type="button" class="nightButton primary" id="mcRecommended" disabled>Start with recommended settings</button>
+<small>For saved worlds or custom settings, use the controls below.</small>
+</div>
 <p id="reason" role="status"></p><a class="nightButton" id="setUpJava" hidden href="/minecraft">Set up Minecraft</a>
 <button id="next" class="submit mobile">Continue<svg viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
 <section id="valheim" hidden aria-label="Valheim worlds">
 <p id="vhLoading" role="status">Checking Valheim servers…</p>
 <p id="vhProblem" role="alert" hidden></p>
+<div class="recommended" id="vhQuick" hidden>
+<h2>New world on this PC</h2>
+<p>Vanilla · Automatic saves every 30 minutes. Home network · Until stopped. No password. Anyone who can reach the game ports can join. Keep port forwarding off.</p>
+<p id="vhQuickNote" role="status"></p>
+<button type="button" class="nightButton primary" id="vhRecommended" disabled>Start with recommended settings</button>
+<button type="button" class="nightButton primary" id="vhInviteStep" hidden>Show invite options</button>
+<small>For saved worlds or custom settings, use the controls below.</small>
+</div>
 <div class="vh-grid">
 <form id="vhCreate" hidden>
 <h2>Host a world</h2>
@@ -777,6 +800,14 @@ Game Harbor</div>
 <p id="dsLoading" role="status">Checking dedicated servers…</p>
 <p id="dsProblem" role="alert" hidden></p>
 <button type="button" id="dsRetry" hidden>Retry</button>
+<div class="recommended" id="dsQuick" hidden>
+<h2>New world on this PC</h2>
+<p>Standard · 8 players · No mods. Home network · Until stopped. No password. Anyone who can reach the game ports can join. Keep port forwarding off.</p>
+<p id="dsQuickNote" role="status"></p>
+<button type="button" class="nightButton primary" id="dsRecommended" disabled>Start with recommended settings</button>
+<button type="button" class="nightButton primary" id="dsInviteStep" hidden>Show invite options</button>
+<small>For saved worlds or custom settings, use the controls below.</small>
+</div>
 <div class="ds-grid" id="dsContent" hidden>
 <div>
 <h2 id="dsHeading">Host a world</h2>
@@ -1044,6 +1075,13 @@ function selectGame(id) {
     button.setAttribute('aria-pressed', active);
   }
   $('setupTitle').textContent = gameName[id] || game?.name || '';
+  $('mcQuick').hidden = !(ownerMinecraft() && state.directStart);
+  const live = state.requests.some(r=>r.game==='minecraft' && ['starting','running','stopping'].includes(r.status));
+  $('mcQuickSetup').hidden=!!game?.available || !!state.homePaused || live;
+  $('mcRecommended').disabled = !game?.available || live || !!state.homePaused || document.body.hasAttribute('aria-busy');
+  $('mcQuickNote').textContent = live ? 'Stop the active Minecraft server first.' :
+    state.homePaused ? 'Resume home hosting first.' : game?.available ? 'Minecraft Java ' + game.version :
+    game?.reason && !game.reason.startsWith('Ask the host') ? game.reason : 'Review the EULA and prepare the default server.';
   const vanilla = game?.version ? 'Vanilla ' + game.version : 'Vanilla';
   $('guestPack').textContent = vanilla;
   configurePacks(id);
@@ -1398,6 +1436,7 @@ function requestCard(r, index) {
       ${saved && !resumable ? '<p>To resume this modded world, use Game Harbor on a Windows PC with direct start.</p>' : ''}
       ${r.status === 'running' ? '<div class="join">' + (r.address ?
         '<span>Home network</span><code>' + esc(r.address) + '</code><button class="copy">Copy address</button>' : '') +
+        (state.owner && r.game === 'minecraft' && r.address ? '<a href="/games#community">Invite online</a>' : '') +
         (state.owner ? inviteActions(true, !!r.share) : '') + '</div>' : ''}
     </div>
     ${active && r.status !== 'stopping' ? '<button class="stop">' + (r.status === 'pending' ? 'Cancel request' : 'Stop server') + '</button>' : ''}
@@ -1550,6 +1589,10 @@ document.addEventListener('click', event => {
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape') $('owner').open = false;
 });
+$('mcRecommended').onclick = () => {
+  if (!ownerMinecraft() || !state.directStart || $('mcRecommended').disabled) return;
+  launchWorld($('mcRecommended'), {game:'minecraft',world:'new',hours:0});
+};
 $('submit').onclick = () => {
   if (selected === 'valheim' || isDedicatedGame(selected)) return;
   const body = {game:selected, world:$('world').value, ...serverSettings()};
@@ -1562,7 +1605,10 @@ $('submit').onclick = () => {
       body.version = javaRelease;
     }
   }
-  send($('submit'), '/api/harbor', body, result => {
+  launchWorld($('submit'), body);
+};
+function launchWorld(button, body) {
+  send(button, '/api/harbor', body, result => {
     state.requests.unshift(result);
     renderRecent(state);
     showView(true);

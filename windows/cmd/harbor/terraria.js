@@ -64,7 +64,7 @@ function initTerraria(){
     <button class="nightButton" id="terraStop" hidden>Save and stop</button>
    </div>
    <div id="terraHistory" hidden>
-    <h2>Backups</h2><p>Game Harbor keeps three automatic backups before restarting a saved world. Manual backups stay until removed from disk.</p>
+    <h2>Backups</h2><p>Game Harbor backs up the world each time you stop it, and keeps the last six. It also keeps three copies made before a start, in case one ends badly. Manual backups stay until removed from disk.</p>
     <button id="terraBackup" class="nightButton">Back up world</button>
     <div id="terraRecover" hidden>
      <label>Restore point<select id="terraSnapshot"></select></label>
@@ -76,12 +76,44 @@ function initTerraria(){
  </div>`;
  const f=k=>el("terra"+k);
  let profiles=[],state={},installed=false,busy=false,installing=false,files={},selection=0;
+ const quick=document.createElement("section"), title=document.createElement("h2"), note=document.createElement("p");
+ const go=document.createElement("button"), reveal=document.createElement("details"), summary=document.createElement("summary"), secret=document.createElement("code");
+ quick.className="panel";
+ go.className="nightButton primary";
+ go.type="button";
+ go.id="terraRecommended";
+ go.textContent="Start with recommended settings";
+ summary.textContent="Show session password";
+ secret.style.userSelect="text";
+ reveal.append(summary,secret);
+ quick.append(title,note,go,reveal,f("Error"));
+ panel.before(quick);
+ function freshName(){
+  const used=new Set(profiles.map(p=>p.Name.toLowerCase()));
+  let name="Coral Cove", n=1;
+  while(used.has(name.toLowerCase()))name="Coral Cove "+(++n);
+  return name;
+ }
+ go.onclick=()=>{
+  if(busy||state.Active||!installed||installing)return;
+  const password=Array.from(crypto.getRandomValues(new Uint8Array(10)),n=>n.toString(16).padStart(2,"0")).join("");
+  update("start",{Profile:{ID:"",Name:freshName(),Size:1,Difficulty:0,Players:8,Seed:"",Message:"",Modded:false,Mods:""},Password:password});
+ };
  const modded=()=>f("Type").value==="mods";
  const profile=()=>({ID:f("World").value,Name:f("Name").value.trim(),Players:+f("Players").value,
   Size:+f("Size").value,Difficulty:+f("Mode").value,Seed:f("Seed").value.trim(),Message:f("Message").value.trim(),
   Modded:modded(),Mods:modded()?ids().join(","):""});
  function draw(){
   const locked=busy||state.Active,mods=modded();
+  title.textContent=state.Active ? state.Name+" · "+state.Status : "New world · "+freshName();
+  note.textContent=state.Ready ? "Choose Copy invite below. Send the password separately." :
+   state.Active ? "Keep Game Harbor open." : installing ? "Wait for installation to finish." :
+   !installed ? "Get the dedicated server below, then refresh." :
+   "Small · Classic · 8 players · Until stopped. Starts on your network with a random password. Save it here before leaving this page. Custom settings are below.";
+  go.hidden=!!state.Active;
+  go.disabled=locked||!installed||installing;
+  if(!state.Active || secret.dataset.world!==state.ID){secret.textContent="";reveal.open=false}
+  reveal.hidden=!secret.textContent;
   for(const key of ["World","Name","Players","Mode","Size","Type","Seed","Message","Pass","IDs","Profile","Restore","Backup"])
    f(key).disabled=locked||!!f("World").value&&["Name","Mode","Size","Type","Seed"].includes(key);
   f("Guide").hidden=f("Mods").hidden=!mods;
@@ -135,7 +167,7 @@ function initTerraria(){
    f("Recover").hidden=!data.backups.length;
    f("Snapshot").replaceChildren(...data.backups.map(file=>{
     const [kind,stamp]=file.split("-");
-    return new Option((kind==="auto"?"Automatic":"Manual")+" · "+new Date(Number(stamp.slice(0,13))).toLocaleString(),file);
+    return new Option(({auto:"Automatic",start:"Before a start"}[kind]||"Manual")+" · "+new Date(Number(stamp.slice(0,13))).toLocaleString(),file);
    }));
   }catch(error){f("Error").textContent=String(error)}
  }
@@ -144,7 +176,7 @@ function initTerraria(){
   f("Runtime").hidden=!/Visual C\+\+|XNA/.test(message);
   for(const key of ["2010","2015","xna"])f(key).hidden=!message.toLowerCase().includes(key);
  }
- async function update(action){
+ async function update(action,recommended){
   if(busy)return;
   busy=true;draw();f("Runtime").hidden=true;
   if(action!=="status")f("Error").textContent=f("Notice").textContent="";
@@ -155,9 +187,14 @@ function initTerraria(){
     state=await ask(action);
     if(!before||state.Active)return;
    }else if(action!=="list"){
-    const result=await ask(action,{Profile:profile(),Password:action==="start"?f("Pass").value:"",Backup:f("Snapshot").value,CopyName:f("CopyName").value.trim()});
+    const result=await ask(action,recommended||{Profile:profile(),Password:action==="start"?f("Pass").value:"",Backup:f("Snapshot").value,CopyName:f("CopyName").value.trim()});
     chosen=result.ID;
-    if(action==="start"){state=result;f("Pass").value=""}
+    if(action==="start"){
+     state=result;f("Pass").value="";
+     secret.dataset.world=state.ID;
+     secret.textContent=recommended?.Password||"";
+     if(recommended)f("Type").value="vanilla";
+    }
     else f("Notice").textContent=({profile:"Settings saved.",backup:"Backup created.",restore:"New copy restored. The original is unchanged."})[action];
    }
    const data=await ask("list");
@@ -208,6 +245,7 @@ function initTerraria(){
   f("Privacy").textContent="Without a password anyone who can reach the server can join. Share passwords privately.";
  }
  new MutationObserver(()=>{if(!host.hidden)update("list")}).observe(host,{attributes:true,attributeFilter:["hidden"]});
+ draw();
  if(!host.hidden)update("list");
  if(!linux)setup(false).then(job=>{if(job.Busy)install(false)}).catch(()=>{});
  setInterval(()=>{if(!host.hidden&&state.Active)update("status")},1500);

@@ -68,8 +68,7 @@ window.valheimPanel = (() => {
   }
   function renderMods(win){
     const select=$('vhProfile'), chosen=data.profiles.find(p=>p.id===select.value);
-    const base=data.profiles.find(p=>p.steam && p.label.endsWith('Vanilla') && !p.mods?.length) ||
-      data.profiles.find(p=>/^stable(?: build \d+)? \u00b7 Vanilla$/.test(p.label) && !p.mods?.length);
+    const base=vanillaProfile();
     const items=catalog();
     const operation=data.owner ? data.modInstall : null;
     const view=JSON.stringify([win,select.value,sending,data.owner,data.profiles,data.modCatalog,operation]);
@@ -185,6 +184,21 @@ window.valheimPanel = (() => {
     $('vhProblem').textContent=message;
     $('vhProblem').hidden=!message;
   }
+  function vanillaProfile(){
+    return data.profiles.find(p=>p.id && !p.mods?.length && p.label.endsWith(' · Vanilla') &&
+      (p.steam || /^stable(?: build \d+)? · Vanilla$/.test(p.label)));
+  }
+  let lastRecommended='';
+  function newName(){
+    let name='Viking Retreat', n=1;
+    while(data.rooms.some(r=>r.name?.toLowerCase()===name.toLowerCase()))name='Viking Retreat '+(++n);
+    return name;
+  }
+  $('vhRecommended').onclick=()=>{
+    if(!data?.owner || $('vhRecommended').disabled || $('vhQuick').hidden || !vanillaProfile())return;
+    lastRecommended=newName();
+    update({action:'start',name:lastRecommended,profile:vanillaProfile().id,hours:0,network:'lan',preset:'',saveInterval:1800,autoBackups:4});
+  };
   function syncControls(){
     if(!data)return;
     const win=!!$('vhHost').value;
@@ -195,6 +209,23 @@ window.valheimPanel = (() => {
     const installingHere=!!pendingMod && data.modInstall?.status==='installing';
     if(win){$('vhNetwork').value='crossplay';$('vhNetwork').onchange();}
 
+    const base=vanillaProfile(), live=data.rooms.find(r=>r.location==='local' && ['starting','running','stopping'].includes(r.status));
+    const failed=data.rooms.find(r=>r.name===lastRecommended && r.status==='failed');
+    $('vhQuick').hidden=!data.owner || win || !!editing;
+    $('vhRecommended').disabled=sending || !base || !!data.busy || !!live || installingHere;
+    $('vhQuick').querySelector('h2').textContent=live ? 'Current server' : 'New world on this PC';
+    $('vhQuick').querySelector('p').hidden=!!live;
+    $('vhRecommended').hidden = !!live;
+    $('vhInviteStep').hidden = live?.status !== 'running';
+    $('vhInviteStep').onclick = () => {
+      const card = [...$('vhRooms').querySelectorAll('article')].find(a=>a.dataset.id===live.id);
+      card?.scrollIntoView({block:'center'});
+      card?.querySelector('[data-invite],summary')?.focus({preventScroll:true});
+    };
+    $('vhQuickNote').textContent=live ? live.name+' · '+(live.status==='running'?'Running. Open Your worlds to copy an invite.':live.message || live.status) :
+      failed ? 'Could not start '+failed.name+'. '+(failed.message || 'Check Your worlds below.') :
+      data.busy || installingHere ? 'Wait for the current operation to finish.' : base ? newName()+' · '+base.label :
+      'Install vanilla Valheim Dedicated Server in Steam → Library → Tools first.';
     $('vhStart').disabled=(win && !data.hosts?.some(h=>h.id===$('vhHost').value)) || sending || missing || (!win && (data.busy || installingHere));
     $('vhHint').textContent=win ? 'Approve a private vanilla server. The Windows user must confirm locally.' : missing ? 'On Linux, install Valheim Dedicated Server from Steam → Library → Tools. Available profiles appear here automatically.' :
       installingHere ? 'Wait for the mod to finish or choose another profile.' :

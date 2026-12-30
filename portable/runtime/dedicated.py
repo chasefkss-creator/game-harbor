@@ -86,7 +86,11 @@ def wait_for_pal_save(world,proc,timeout=65):
         time.sleep(1)
     return False
 
-def backup(folder):
+def backup(folder, proven=True, manual=False):
+    """Copy a changed world. proven means a server loaded it and then shut down cleanly.
+
+    Each kind keeps its own six, so failed starts cannot rotate out good backups.
+    """
     base = folder/'backups'
     base.mkdir(exist_ok=True)
     data = folder/'world'
@@ -97,14 +101,40 @@ def backup(folder):
     newest = max((p.name for p in base.iterdir() if p.name.isdecimal()), default='')
     links = any(p.is_symlink() for p in data.rglob('*'))  # copy_world refuses these below.
     if newest and not links and _same(data, base/newest):
+        if proven:
+            copies.unproven(base, newest).unlink(missing_ok=True)
+        if manual:
+            copies.manual(base, newest).touch(mode=0o600)
         return newest
     key = str(time.time_ns())
-    copy_world(data, base/key, game)
-    # Pinned saves stay and do not use up any of the six.
-    spare = sorted(p for p in base.iterdir() if p.name.isdecimal() and not copies.pinned(base, p.name))
-    for old in spare[:-6]:
-        shutil.rmtree(old)
+    if not proven:
+        copies.unproven(base, key).touch(mode=0o600)
+    if manual:
+        copies.manual(base, key).touch(mode=0o600)
+    try:
+        copy_world(data, base/key, game)
+    except BaseException:
+        copies.unproven(base, key).unlink(missing_ok=True)
+        copies.manual(base, key).unlink(missing_ok=True)
+        raise
+    # Pinned saves and those made by hand stay and do not use up either set of six.
+    spare = sorted(p for p in base.iterdir() if p.name.isdecimal() and not copies.pinned(base, p.name)
+                   and not copies.manual(base, p.name).exists())
+    doubtful = [p for p in spare if copies.unproven(base, p.name).exists()]
+    for old in [p for p in spare if p not in doubtful][:-6]+doubtful[:-6]:
+        copies.retire(base, old.name)
     return key
+
+def backup_before_start(folder, game):
+    """Keep what is on disk before a server touches it. After a crash, it is the only copy."""
+    if not has_save(folder/'world', game):
+        return
+    try:
+        backup(folder, proven=False)
+    except (OSError, subprocess.SubprocessError):
+        raise ValueError('Could not back up this world, so it was not started. Check free disk space.') from None
+    except ValueError:
+        pass  # A world that cannot be copied is damaged or has links. The checks before a start decide.
 
 def install(root,game):
     spec = games.GAMES[game]
@@ -239,7 +269,8 @@ class Dedicated:
                     backups=sorted((p.name for p in (folder/'backups').glob('*')
                                     if p.name.isdecimal() and has_save(p,row['game'])),reverse=True) if owner else [])
                 if owner:
-                    item['copies'] = copies.describe(folder/'backups', item['backups'])
+                    item['copies'] = [dict(c, unproven=copies.unproven(folder/'backups', c['id']).exists())
+                                      for c in copies.describe(folder/'backups', item['backups'])]
                 if remote and owner and row['status'] in ('stopped','failed'):
                     item['resumeHost'] = next(iter(sorted(
                         (offers := self.windows.available(row['game'],row['hostDevice'])),
@@ -376,8 +407,8 @@ class Dedicated:
                 # Owner only: the permission check above lets nobody else this far.
                 copies.pin(folder/'backups', b.get('backup'), action=='pin')
                 return
-            if action=='backup' and state=='stopped':
-                backup(folder)
+            if action=='backup' and state in ('stopped','failed'):
+                backup(folder, proven=state=='stopped', manual=True)
                 return
             if action=='restore':
                 stamp=b.get('backup')
@@ -523,6 +554,7 @@ def worker(folder):
         else:
             os.killpg(proc.pid,signal.SIGINT)
     try:
+        backup_before_start(folder,game)
         args,cwd,extra=games.prepare(folder.parents[1]/'server',world,row)
         env=dict(HOME=str(folder),PATH='/usr/bin:/bin',LANG='C.UTF-8',**extra)
         proc=subprocess.Popen(args,env=env,cwd=cwd,start_new_session=True,stdin=subprocess.PIPE,

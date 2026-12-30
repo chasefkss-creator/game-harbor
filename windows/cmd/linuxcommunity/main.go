@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"gameharbor/windows/internal/social"
 	"io"
 	"log"
@@ -32,7 +33,9 @@ const (
 type world struct {
 	social.Room
 	SyncCode   string
+	Stale      bool
 	Restricted bool
+	Verified   bool
 	Players    []string
 }
 type report struct {
@@ -273,6 +276,46 @@ func run() error {
 	}
 	defer ln.Close()
 	c := &companion{client: social.Client{Home: *data}}
+	// A dedicated world has server.properties in its working directory
+	// before Java starts listening, even during a delayed supervisor report.
+	c.client.LANManaged = func(pid, _ int) bool {
+		_, err := os.Stat(fmt.Sprintf("/proc/%d/cwd/server.properties", pid))
+		return !os.IsNotExist(err)
+	}
+	c.client.LANHost = func() string {
+		c.reportMu.Lock()
+		defer c.reportMu.Unlock()
+		if time.Since(c.seen) > inviteLife {
+			return ""
+		}
+		return c.latest.IP
+	}
+	c.client.GameRunning = func(r social.Room) bool {
+		c.reportMu.Lock()
+		defer c.reportMu.Unlock()
+		if time.Since(c.seen) > inviteLife || c.latest.IP == "" {
+			return false
+		}
+		for _, w := range c.latest.Rooms {
+			if !w.Stale && w.Game == r.Game && w.Session == r.Session && w.Address == r.Address && r.Address != "" && strings.HasPrefix(r.Address, c.latest.IP+":") {
+				return true
+			}
+		}
+		return false
+	}
+	c.client.MinecraftRunning = func(r social.Room, anyone bool) bool {
+		c.reportMu.Lock()
+		defer c.reportMu.Unlock()
+		if time.Since(c.seen) > inviteLife || c.latest.IP == "" {
+			return false
+		}
+		for _, w := range c.latest.Rooms {
+			if w.Game == "Minecraft" && w.Session == r.Session && w.Address == r.Address && w.Restricted != anyone && (anyone || len(w.Players) > 0) && w.Verified {
+				return true
+			}
+		}
+		return false
+	}
 	authority := ln.Addr().String()
 	key := rand.Text()
 	srv := &http.Server{

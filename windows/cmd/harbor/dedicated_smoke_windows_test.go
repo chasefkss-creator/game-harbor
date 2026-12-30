@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"gameharbor/windows/internal/preflight"
 )
 
 // Requires the installed Build 42 tool and room for two private engine
@@ -186,4 +188,99 @@ func TestPalworldIsolatedSmoke(t *testing.T) {
 		t.Fatal("unclean shutdown", err)
 	}
 	t.Log("verified saved world", filepath.Base(prior))
+}
+
+// The app's own Valheim worker, as a child of the test below.
+func TestValheimWorkerChild(t *testing.T) {
+	if os.Getenv("GH_VALHEIM_WORKER") != "1" {
+		return
+	}
+	os.Args = []string{os.Args[0], "--valheim-worker"}
+	valheimWorker()
+}
+
+// Runs the installed Valheim server on the home network with a private folder:
+// start, stop, copy, bring the copy back, and start the restored world.
+func TestValheimIsolatedSmoke(t *testing.T) {
+	if os.Getenv("GH_VALHEIM_SMOKE") != "1" {
+		t.Skip("opt-in real Valheim server test")
+	}
+	f := newBackupsFixture(t)
+	t.Setenv("LOCALAPPDATA", f.home)
+	f.home = filepath.Join(f.home, "Game Harbor Host")
+	nets, err := preflight.Networks()
+	if err != nil || len(nets) == 0 {
+		t.Fatal("no home network", err)
+	}
+	if err = os.MkdirAll(f.home, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = (preflight.Settings{Format: 2, Network: nets[0], Port: 25565}).SaveConnection(f.home, true); err != nil {
+		t.Fatal(err)
+	}
+	made, err := handleValheim(f.home, "save", trialText(t, valheimRequest{Profile: valheimProfile{Name: "Harbor QA", Network: "lan"}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(f.home, "Valheim")
+	session := func(p valheimProfile) {
+		t.Helper()
+		cmd := exec.Command(os.Args[0], "-test.run=^TestValheimWorkerChild$")
+		cmd.Env = append(os.Environ(), "GH_VALHEIM_WORKER=1")
+		cmd.Stdin = strings.NewReader(trialText(t, valheimRequest{Profile: p, Password: rand.Text()[:12]}))
+		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NEW_CONSOLE}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		until := func(what string) {
+			t.Helper()
+			for range 300 {
+				if s := valheimStatus(root); s.ID == p.ID && s.Status == what {
+					return
+				} else if strings.HasPrefix(s.Status, "Could") {
+					t.Fatal(s.Status)
+				}
+				time.Sleep(time.Second)
+			}
+			t.Fatal("no ", what, valheimStatus(root))
+		}
+		// Whatever goes wrong, the server is asked to stop.
+		defer func() { os.WriteFile(filepath.Join(root, "stop"), nil, 0600); cmd.Wait() }()
+		until("Running")
+		if w := f.worldNamed("valheim", p.Name); w.Status != "running" {
+			t.Fatal("status while running", w.Status)
+		}
+		t.Log("running", p.Name)
+		os.WriteFile(filepath.Join(root, "stop"), nil, 0600)
+		until("Stopped")
+		t.Log("stopped", p.Name)
+	}
+	session(*made.(*valheimProfile))
+	w := f.worldNamed("valheim", "Harbor QA")
+	if w.Status != "" || len(w.Copies) != 1 || w.Copies[0].Kind != "good" {
+		t.Fatal("no good copy after a clean stop", w)
+	}
+	q := backupsRequest{Game: "valheim", World: w.ID, Copy: w.Copies[0].ID, Drive: "X:"}
+	if err = f.call("export", q); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.RemoveAll(filepath.Join(root, w.ID)); err != nil { // The original is lost.
+		t.Fatal(err)
+	}
+	saved, _ := os.ReadDir(filepath.Join(f.drive, driveFolder))
+	if err = f.call("import", backupsRequest{Drive: "X:", Folder: saved[0].Name(), Name: "Harbor QA restored"}); err != nil {
+		t.Fatal(err)
+	}
+	session(f.worldNamed("valheim", "Harbor QA restored").profile.(valheimProfile))
+}
+
+// Lists the real drives this PC would offer. Reads only.
+func TestRealDrives(t *testing.T) {
+	home, err := preflight.Home()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range listDrives(home) {
+		t.Log(d.ID, d.Label, d.Free>>30, "GB free")
+	}
 }
