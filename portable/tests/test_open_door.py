@@ -334,9 +334,34 @@ class Door(unittest.TestCase):
         self.assertEqual(self.reply.call_count, 2)
         self.assertEqual(self.row(key)["status"], "stopping")
 
+    def test_legacy_empty_world_still_needs_two_final_answers(self):
+        key = self.watch_until_final()
+        self.reply.side_effect = ["There are 0/6 players online:"] * 2
+        self.assertTrue(self.check(open_door.GRACE + open_door.EMPTY))
+        self.assertEqual(self.row(key)["status"], "stopping")
+
+    def test_game_night_handoff_requires_an_unambiguous_empty_world(self):
+        key = self.watch()
+        now = int(time.time())
+        with self.h._db() as db:
+            db.execute("""INSERT INTO game_night
+                (slot,id,starts,world,label,version,status,message,updated,grace_until,previous)
+                VALUES(1,'night',?,'new','Night','1.12.2','checking','Plan',?,0,?)""",
+                       (now + game_night.LEAD, now, key))
+        zero, busy = "There are 0/6 players online:", "There are 2/6 players online:"
+        for responses in ([busy], [zero + " Alex"], ["There are 0/0 players online:"], [zero, busy], [zero, zero]):
+            with self.h._db() as db:
+                game_night.transition(db, "checking", "Checking", key)
+            self.reply.side_effect = responses
+            stopped = game_night.empty_check(self.h, key, "night", self.proc, self.stream, self.reply,
+                                              retry=len(responses) == 2)
+            self.assertEqual(stopped, responses == [zero, zero])
+            self.assertEqual(self.row(key)["status"], "stopping" if stopped else "running")
+
     def test_missed_poll_ambiguous_count_or_join_resets_idle(self):
         key = self.watch()
-        for step, response in enumerate((None, "", ONE, "There are 0 of a max of 6 players online: Taylor")):
+        for step, response in enumerate((None, "", ONE, "There are 0 of a max of 6 players online: Taylor",
+                                         "There are 2/6 players online:", "There are 0/6 players online: Taylor")):
             at = open_door.GRACE + step * open_door.INTERVAL * 2
             self.reply.return_value = ZERO
             self.assertFalse(self.check(at))
@@ -383,6 +408,30 @@ class Door(unittest.TestCase):
         self.reply.side_effect = trailing
         self.assertFalse(self.check(open_door.GRACE + open_door.EMPTY))
         self.assertEqual(self.row(key)["status"], "running")
+
+    def test_shutdown_thread_failure_is_not_a_clean_save(self):
+        key = self.start()
+        directory = self.root / key / "fixture"
+        (directory / "world").mkdir(parents=True)
+        (directory / "world/level.dat").write_bytes(b"unverified")
+        proc = Mock()
+        proc.poll.return_value = None
+        def run_java(*args, **kwargs):
+            console = kwargs["stdout"]
+            console.write(b"[21:45:00] [Server thread/INFO]: Done (0.10s)\n")
+            console.flush()
+            def exit_java(timeout):
+                console.write(b'Exception in thread "Server Shutdown Thread" ')
+                console.flush()
+                return 0
+            proc.wait.side_effect = exit_java
+            return proc
+        with patch.object(harbor.subprocess, "Popen", run_java), patch.object(self.h, "_prepare", return_value=directory), \
+                patch.object(harbor.time, "sleep"):
+            status, message, saved = self.h._serve(self.row(key), Mock(side_effect=[False, False, True, True]))
+        self.assertEqual((status, saved), ("failed", False))
+        self.assertIn("shutdown error", message)
+        self.assertFalse((directory / "backup").exists())
 
     def test_worker_only_watches_delegated_sessions_and_saves(self):
         # A simulated Java console exercises the real worker loop and final save.

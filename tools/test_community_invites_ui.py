@@ -48,9 +48,13 @@ CHECK = r"""
   {PID:0,Ports:[{Proto:'udp',Port:19132}]},
   {PID:9,Process:'<img src=x onerror=alert(1)>',Ports:[{Proto:'tcp',Port:5000}]},
   {PID:10,Process:'postgres',Ports:[{Proto:'tcp',Port:5432,Refused:'This port is commonly a database.'}]}];
- const actions=[];let last;
+ const actions=[];let last,outage=false;
  const ui=startCommunity(async request=>{
   actions.push(request.Op);last=request;
+  if(outage&&request.Op==='poll')throw 'offline';
+  if(request.Op==='statusDirect')return {Direct:{State:'ready',Approval:'local',Player:'Solo'}};
+  if(request.Op==='versionsDirect')return {LocalVersions:['1.21.4','26.4.1']};
+  if(request.Op==='read')state.Threads[0].Unread.guest=0;
   if(request.Op==='claimName')state.PermanentAddress=request.Name+'.play.example.org';
   if(request.Op==='releaseName')state.PermanentAddress='';
   if(request.Op==='claimPort')state.PermanentPort='192.0.2.1:32000';
@@ -72,15 +76,54 @@ CHECK = r"""
    Page:'http://192.0.2.1:32031/join/SECRETPATH',Until:state.GuestUntil,Ports:custom.Ports.map(p=>({...p,Public:p.Port===7777?32004:32005}))}}
   if(request.Op==='stopSharing'){delete state.GuestCheck;delete state.Custom;state.GuestAddress='';state.GuestSession='';state.MinecraftAddress='';state.GuestAnyone=true}
   if(request.Op==='checkSteam')return {SteamStatus:'Found 1 of 2 Workshop folders.'};
-  if(request.Op==='matches')return {Profiles:profiles};
+  if(request.Op==='matches')return {Profiles:profiles,NeedPrism:state.NeedPrism};
+  if(request.Op==='gameStatus')return {Connection:'online',PlayerCount:'2 / 8 players'};
+  if(request.Op==='play')state.PrismLaunch={ID:request.ID,Instance:request.Name,Player:request.PrismPlayer};
   if(request.Op==='join')state.Invites.find(i=>i.ID===request.ID).Accepted=true;
-  if(request.Op==='reviewPack')state.PackJob=request.ID==='crazy'
+  if(request.Op==='reviewPack'&&request.ID==='gt1')state.PackJob={ID:'gt1',State:'review',Title:'Tekkit 2',Version:'1.2.6',
+    Loader:'forge',LoaderVersion:'14.23.5.2860',Approval:'approved-local-check',Paths:['mods/a.jar','config/<img>'],Total:2,Bytes:500};
+  else if(request.Op==='reviewPack')state.PackJob=request.ID==='crazy'
    ?{ID:'crazy',State:'manual',Note:'Import the original Crazy Craft release into Prism Launcher.',
      ManualURL:'https://modrinth.com/modpack/XwZZEnUI/version/3GU7BA0G'}
-   :{ID:request.ID,State:'review',...forge,Total:4,Bytes:128,Title:'Release',Version:'1'};
+   :{ID:request.ID,State:'review',...forge,Total:4,Bytes:128,Title:'Release',Version:'1',Approval:'review-local'};
   return structuredClone(state);
  });
  await flush();
+ const el=id=>document.getElementById(id);
+ const originals=state.Invites;
+ state.Invites=[invite('test',{Relay:true,World:'<img src=x>'}),{...invite('sent',{}),From:'guest',To:'host'},{...invite('expired',{}),Until:5}];
+ ui.refresh();await flush();ui.navigate('join');
+ const tiles=()=>el('gameGrid').children;
+ assert(!el('joinPage').hidden&&tiles().length===1&&!el('gameGrid').querySelector('img'),'joinable games only');
+ const check=[...el('gameGrid').querySelectorAll('button')].find(b=>b.textContent==='Check players');
+ check.click();await flush();assert(el('gameGrid').textContent.includes('2 / 8 players')&&last.ID==='test','verified players');
+ tiles()[0].querySelector('button').click();
+ assert(!el('gameDetail').hidden&&el('selectedGame').textContent.includes('host'),'existing join flow');
+ el('backToGames').click();el('showDiscord').click();
+ const valid='https://boof.life/play/#v1/'+'a'.repeat(26)+'.play.boof.life/1.12.2/tekkit-2';
+ for(const bad of [valid+'?extra',valid.replace('boof.life/','boof.life.evil/'),valid.replace('tekkit-2','custom')]){
+   el('discordURL').value=bad;el('checkDiscord').click();assert(!el('linkResult').querySelector('button'),'untrusted input');
+ }
+ const priorCalls=actions.length;
+ el('discordURL').value=valid;el('checkDiscord').click();
+ assert(!el('discordURL').value&&el('linkResult').textContent.includes('Tekkit 2 1.2.6')&&actions.length===priorCalls,'local review only');
+ el('linkResult').lastChild.click();
+ state.Invites=[];ui.refresh();await flush();
+ assert(!tiles().length&&el('gameIntro').textContent.includes('No current'),'closed invite removed');
+ state.Invites=originals;ui.navigate('friends');ui.refresh();await flush();
+ const choice=document.getElementById('playerChoice');
+ assert(choice.hidden,'standard build hides local link trial');
+ state.PlayerReview={};ui.refresh();await flush();
+ choice.querySelector('button').click();await flush();
+ assert(last.Op==='reviewPlayer'&&!last.Minecraft,'profile comes from Microsoft');
+ state.PlayerReview={Candidate:'Player_1',Approval:'review-only'};ui.refresh();await flush();
+ assert(choice.textContent.includes('guest')&&choice.textContent.includes('Player_1'),'show both identities');
+ choice.querySelector('button').click();await flush();
+ assert(last.Op==='confirmPlayer'&&last.Key==='review-only'&&!last.Name&&!last.UUID,'only return local confirmation');
+ state.PlayerReview={Name:'Player_1'};ui.refresh();await flush();
+ choice.querySelector('button').click();await flush();
+ assert(last.Op==='clearPlayer','allow clearing the player');
+ delete state.PlayerReview;ui.refresh();await flush();
  const sharing=label=>[...document.querySelectorAll('#socialFriends button')].find(b=>b.textContent===label);
  assert(!actions.includes('findLAN'),'no automatic discovery');
  sharing('Find my open world').click();await flush();
@@ -89,6 +132,14 @@ CHECK = r"""
  assert(sharing('Stop sharing this world') && !actions.includes('sharePublicMinecraft'),'no automatic address');
  sharing('Stop sharing this world').click();await flush();
  assert(sharing('Find my open world'),'removed selection');
+ const guidance=()=>document.querySelector('#socialFriends').textContent;
+ assert(guidance().includes('No router changes needed')&&!guidance().includes('No pack link'),'published pack sharing');
+ const packURL=state.GuestPackURL;
+ delete state.GuestPackURL;ui.refresh();await flush();
+ assert(guidance().includes('No pack link'),'missing pack guidance');
+ state.MinecraftSharing=false;ui.refresh();await flush();
+ assert(guidance().includes('Guest addresses are unavailable')&&!sharing('Create join address'),'guest fallback');
+ state.MinecraftSharing=true;state.GuestPackURL=packURL;ui.refresh();await flush();
  sharing('Create join address').click();await flush();
  assert(sharing('Copy address')&&document.querySelector('#socialFriends').textContent.includes('sample.play.example.org'),'shared address');
  let copied='';
@@ -97,6 +148,23 @@ CHECK = r"""
  sharing('Copy guest invite').click();await flush();
  document.execCommand=priorCopy;
  assert(['Minecraft Java 1.16.5','Forge 36.2.39',state.GuestPackURL,'No Game Harbor account','sample.play.example.org','Expires'].every(v=>copied.includes(v))&&!copied.includes(room.Address),'guest instructions or privacy');
+ const savedWorld=state.Rooms[0], savedAddress=state.MinecraftAddress;
+ state.Rooms[0]={...savedWorld,Pack:'Tekkit 2 · 1.2.6',LoaderVersion:'14.23.5.2860',Version:'1.12.2'};
+ state.GuestSession=savedWorld.Session;
+ delete state.GuestPackURL;
+ state.MinecraftAddress='a'.repeat(26)+'.play.boof.life';
+ state.GuestCheck={State:'checking'};ui.refresh();await flush();
+ assert(sharing('Copy Discord link')?.disabled,'wait for relay test');
+ state.GuestCheck={State:'ok',At:Date.now()/1000};ui.refresh();await flush();
+ document.execCommand=op=>{copied=document.body.lastElementChild.value;return op==='copy'};
+ sharing('Copy Discord link').click();document.execCommand=priorCopy;
+ assert(copied==='https://boof.life/play/#v1/'+state.MinecraftAddress+'/1.12.2/tekkit-2','one-time Discord URL');
+ state.PermanentAddress=state.MinecraftAddress;ui.refresh();await flush();
+ assert(!sharing('Copy Discord link'),'permanent address leaked');
+ delete state.PermanentAddress;state.GuestSession='other';ui.refresh();await flush();
+ assert(!sharing('Copy Discord link'),'mismatched session');
+ state.Rooms[0]=savedWorld;state.MinecraftAddress=savedAddress;state.GuestPackURL=packURL;
+ delete state.GuestCheck;delete state.GuestSession;ui.refresh();await flush();
  // The app's own test of the address. Refresh through the page's poll handle.
  const guest=()=>document.querySelector('#socialFriends').textContent;
  const checked=async v=>{state.GuestCheck=v;ui.refresh();await flush()};
@@ -183,7 +251,13 @@ CHECK = r"""
  await press('Create join address');await press('Stop sharing');
  assert(nameField()&&friends().textContent.includes('.play.example.org')&&!has('Reserve a port'),'claim form without guest ports');
  nameField().value='Chase';const typed=nameField();
+ state.Rooms.push({Game:'Project Zomboid',Session:'home',Address:'192.168.1.5:16261'});
+ state.HomeSessions=['home'];
  state.Friends=[{Name:'pal',Avatar:'x'}];await press('Create join address');await press('Stop sharing');
+ assert(!has('Invite to Project Zomboid') && has('Invite to Project Zomboid at home'),'home game cannot use relay');
+ await press('Invite to Project Zomboid at home');
+ assert(last.Op==='invite' && last.Room.Session==='home' && last.Room.Relay===false,'home address only');
+ state.Rooms.pop();state.HomeSessions=[];
  assert(nameField()===typed&&typed.value==='Chase','typing survives updates');
  await press('Claim address');
  assert(last.Op==='claimName'&&last.Name==='chase'&&friends().textContent.includes('chase.play.example.org'),'claim');
@@ -217,10 +291,31 @@ CHECK = r"""
  assert(last.Op==='claimName'&&last.Name==='other'&&friends().textContent.includes('other.play.example.org'),'change');
  await press('Release port');assert(last.Op==='releasePort'&&has('Reserve a port'),'port released');
  await press('Release address');assert(last.Op==='releaseName'&&has('Claim address'),'released');
+ state.Threads=[{ID:'qa',Members:['guest','tester'],Unread:{guest:1},Messages:[{From:'tester',Text:'test',At:1}]}];
+ ui.refresh();await flush();
+ document.querySelectorAll('#socialTabs button')[1].click();
+ document.querySelector('#threads button').click();await flush();
+ let focus=false;
+ Object.defineProperty(document,'hasFocus',{value:()=>focus,configurable:true});
+ state.Threads[0].Unread.guest=1;
+ state.Threads[0].Messages.push({From:'tester',Text:'follow-up',At:2});
+ ui.refresh();await flush();
+ assert(state.Threads[0].Unread.guest===1,'background chat remains unread');
+ document.querySelector('#socialSecret').textContent='fixture recovery code';
+ focus=true;ui.refresh();await flush();
+ assert(document.querySelector('#socialSecret').textContent==='fixture recovery code','automatic read preserves recovery code');
+ assert(state.Threads[0].Unread.guest===0,'visible active chat updates unread count');
+ delete document.hasFocus;
+ const editing=document.querySelector('#mcName');
+ document.querySelector('#savePerson').click();
+ editing.value='LatestEdit';editing.dispatchEvent(new Event('input'));await flush();
+ assert(editing.value==='LatestEdit','profile edits during save survive');
+ editing.value=state.Me.Minecraft||'';document.querySelector('#savePerson').click();await flush();
  document.querySelectorAll('#socialTabs button')[2].click();
  const card=n=>document.querySelector('#liveInvites').children[n];
  const button=(n,title)=>[...card(n).querySelectorAll('button')].find(b=>b.textContent===title);
  const click=async(n,title)=>{assert(button(n,title),'Missing '+title);button(n,title).click();await flush()};
+ const player=n=>card(n).querySelector('input[placeholder="Prism default"]');
  const options=n=>[...card(n).querySelectorAll('option')].map(o=>o.value).join(',');
  assert(card(0).textContent.includes('Manual setup required')&&card(0).textContent.includes('Forge 47.2.17'),'manual warning before acceptance');
  assert(button(5,'Copy IP')&&button(5,'Copy port')&&button(5,'Copy Workshop IDs')&&card(5).textContent.includes('Safe house'),'Workshop details');
@@ -234,9 +329,43 @@ CHECK = r"""
  assert(card(0).textContent.includes('No automatic pack')&&!actions.includes('reviewPack'),'manual warning after acceptance');
  await click(0,'Play in Prism');
  assert(options(0)==='right,manual'&&card(0).querySelector('option').text.includes('Forge 47.2.17'),'manual loader filter');
+ assert(player(0)?.value===''&&!player(1)&&!player(4),'optional local player');
+ player(0).value='--server';await click(0,'Launch and join');
+ assert(!actions.includes('play')&&!player(0).validity.valid,'invalid player');
+ player(0).value='Sam_01';answer=false;await click(0,'Launch and join');
+ assert(question.includes('Sam_01')&&!actions.includes('play'),'confirm player before launch');
+ answer=true;await click(0,'Launch and join');
+ assert(last.Op==='play'&&last.Name==='right'&&last.PrismPlayer==='Sam_01'&&!last.Room&&!last.Minecraft,'local launch request');
+ assert(['Launch requested','Sam_01','right','Confirm the connection in Minecraft'].every(v=>card(0).textContent.includes(v)),'request without join confirmation');
+ state.PrismLaunch.Failed=true;ui.refresh();await flush();
+ assert(card(0).textContent.includes('exited with an error')&&!card(2).textContent.includes('Sam_01'),'launcher error scoped to invitation');
  assert(!button(1,'Play in Prism')&&button(1,'Copy join details')&&card(1).textContent.includes('does not specify'),'legacy custom');
+ assert(document.getElementById('directPlay').hidden&&!button(2,'Join in Game Harbor'),'default build preserves Prism');
+ state.Direct={};ui.refresh();await flush();
+ const directPanel=document.querySelector('#directPlay'),priorVersion=document.querySelector('#directPrevious');
+ directPanel.open=true;await directPanel.ontoggle();
+ assert(priorVersion.options.length===3,'older vanilla saves offered on this PC');
+ priorVersion.value='1.21.4';priorVersion.onchange();
+ document.querySelector('#directSignIn').click();await flush();
+ assert(last.Op==='startDirect'&&last.Name==='1.21.4','reopen prior vanilla version');
+ priorVersion.value='';priorVersion.onchange();
+ assert(document.querySelector('#directVersion').value==='','clear back to latest');
+ assert(button(2,'Join in Game Harbor')&&!button(1,'Join in Game Harbor'),'only known vanilla invite');
+ await click(2,'Join in Game Harbor');
+ assert(last.Op==='startDirect'&&last.ID==='vanilla'&&!last.Room&&!last.Name,'join uses local invitation only');
+ state.Direct={State:'ready',Player:'Sam',Host:'host',Approval:'one-use'};
+ ui.refresh();await flush();
+ const approve=document.querySelector('#directActions button');
+ assert(approve.textContent==='Join as Sam','review player before joining');
+ approve.click();await flush();
+ assert(last.Op==='confirmDirect'&&last.Key==='one-use','confirm local approval');
+ state.Direct={State:'done',Note:'Minecraft declined sign-in.'};ui.refresh();await flush();
+ assert(document.querySelector('#directNote').textContent.includes('declined')&&button(2,'Play in Prism'),'Prism available after denial');
+ delete state.Direct;ui.refresh();await flush();
  await click(2,'Play in Prism');
  assert(options(2)==='plain'&&card(2).textContent.includes('Vanilla Minecraft'),'vanilla');
+ await click(2,'Launch and join');
+ assert(last.Op==='play'&&last.Name==='plain'&&last.PrismPlayer===''&&card(2).textContent.includes('Prism’s default player'),'blank keeps Prism default');
  assert(!button(4,'Play in Prism')&&button(4,'Check matching pack'),'review first');
  await click(3,'Accept & check pack');
  assert(actions.at(-1)==='reviewPack'&&button(3,'Install & join'),'published review');
@@ -246,11 +375,107 @@ CHECK = r"""
  profiles.unshift(received);
  await click(3,'Play in Prism');
  assert(options(3)==='right'&&card(3).textContent.includes('files may have changed'),'release receipt and caveat');
- await click(3,'Install & join');
- assert(actions.at(-1)==='installPack','explicit install');
+ assert(card(3).querySelectorAll('input[placeholder="Prism default"]').length===1,'one player for both choices');
+ player(3).value='email@example.org';await click(3,'Install & join');
+ assert(!actions.includes('installPack'),'invalid name blocks install');
+ player(3).value='Alex_02';await click(3,'Install & join');
+ assert(last.Op==='installPack'&&last.PrismPlayer==='Alex_02'&&last.Key==='review-local'&&!last.Minecraft,'explicit install and local player');
+ const oldJob=state.PackJob;
+ state.PackJob={...oldJob,Previous:'right',Check:{Matches:true}};
+ ui.refresh();await flush();
+ assert(button(3,'Verify & join')&&card(3).textContent.includes('launch settings match')&&!button(3,'Repair & join'),'matching pack');
+ const approvals=actions.filter(op=>op==='installPack').length;
+ state.PackJob={...oldJob,Previous:'right',Check:{Matches:false,Differences:2,Details:['Missing · one.jar','Extra · <img src=x>.jar']},Approval:'repair-reviewed'};
+ ui.refresh();await flush();
+ assert(button(3,'Repair & join')&&!button(3,'Install & join')&&card(3).textContent.includes('Pack mismatch in right')
+   &&card(3).textContent.includes('Missing · one.jar')&&!card(3).querySelector('img')&&card(3).textContent.includes('separate Prism profile')
+   &&button(3,'Copy join details')&&actions.filter(op=>op==='installPack').length===approvals,'safe mismatch review before repair');
+ await click(3,'Repair & join');
+ assert(last.Op==='installPack'&&last.Key==='repair-reviewed'&&!last.Name&&!last.Check,'repair uses only local approval');
+ state.PackJob={...oldJob,Saved:2};
+ ui.refresh();await flush();
+ assert(button(3,'Resume & join')&&card(3).textContent.includes('Verified saved downloads · 2 of 4'),'show recovery');
+ await click(3,'Resume & join');
+ assert(last.Op==='installPack'&&last.Key==='review-local','fresh approval to resume');
+ state.Direct={};state.PackJob={...oldJob,Loader:'fabric',LoaderVersion:'0.16.14',DirectDigest:'local-review'};
+ ui.refresh();await flush();
+ const memory=card(3).querySelector('select');memory.value='6';
+ await click(3,'Install & join in Game Harbor');
+ assert(last.Op==='startDirect'&&last.ID==='published'&&last.MemoryGB===6&&last.Key==='local-review','approved Fabric memory limit');
+ state.Direct={State:'preparing',InviteID:'published',Note:'Preparing pack'};
+ ui.refresh();await flush();
+ assert(!button(3,'Install & join')&&!button(3,'Play in Prism')&&!button(3,'Install & join in Game Harbor'),'no second launcher during direct download');
+ await click(3,'Cancel launch');
+ assert(last.Op==='cancelDirect'&&last.ID==='published','cancel direct pack');
+ delete state.Direct;state.PackJob=oldJob;ui.refresh();await flush();
  await click(10,'Check matching pack');
  assert(button(10,'Copy exact Modrinth release link')&&button(10,'Copy join details')
    &&card(10).querySelector('details').open&&!button(10,'Install & join'),'Crazy Craft manual import and direct join');
+ // A missing Technic client goes to the local workshop. The host cannot
+ // select an arbitrary project, trigger a download or launch the result.
+ const paired={Version:'1.12.2',Loader:'forge',LoaderVersion:'14.23.5.2860'};
+ state.Invites.push(invite('tek',{...paired,Pack:'Tekkit 2 · 1.2.6'},false),
+  invite('hex',{...paired,Pack:'Hexxit II 1.6.1'}),invite('changed',{...paired,Pack:'Tekkit 2 1.2.7'}));
+ profiles.push({...paired,ID:'Unmarked'},{...paired,ID:'Hex',Technic:'hexxit-ii@1.6.1'});
+ state.WorkshopPort=39654;ui.refresh();await flush();
+ assert(!button(11,'Play in Prism')&&card(13).textContent.includes('Manual setup'),'check exact supported build');
+ await click(11,'Accept invite');
+ assert(last.Op==='join'&&!card(11).querySelector('a'),'acceptance does not start setup');
+ state.NeedPrism=true;
+ await click(11,'Play in Prism');
+ assert(card(11).querySelector('a').href==='https://prismlauncher.org/download/','missing Prism');
+ state.NeedPrism=false;
+ await click(11,'Play in Prism');
+ const go=card(11).querySelector('a');
+ assert(!options(11)&&go.href==='http://127.0.0.1:39654/workshop#guest-pack=tekkit-2@1.2.6'
+  &&go.target==='_blank'&&go.rel.includes('noreferrer'),'Linux link contains only the exact client release');
+ await click(12,'Play in Prism');
+ assert(options(12)==='Hex'&&!card(12).querySelector('a'),'same Forge version needs matching Technic receipt');
+ const hub=document.createElement('details'),open=document.createElement('button'),requests=[];
+ open.id='openPrism';let opened=false,changed=true;
+ open.onclick=()=>opened=true;document.body.append(open,hub);
+ window.harborPackHub(hub,async q=>{
+  requests.push(q);
+  if(q.Op==='review')return {review:{Game:'1.12.2',Loader:'forge',LoaderVersion:changed?'other':paired.LoaderVersion,
+    Files:1,Size:1000,Token:'d'.repeat(64),Warnings:['Trust warning'],Paths:['mods/a.jar']}};
+  if(q.Op==='install')return {instance:'Tek'};
+  throw Error('Unexpected request');
+ },async id=>profiles.push({...paired,ID:id,Technic:'tekkit-2@1.2.6'}),()=>assert(false,'unconfirmed play'),()=>assert(false,'unexpected server setup'));
+ assert(!window.harborShowInvitedPack('tekkit-2@1.2.7')&&!hub.open,'unknown release');
+ delete state.WorkshopPort;ui.refresh();await flush();
+ await click(11,'Play in Prism');await click(11,'Set up Tekkit 2 1.2.6');
+ const findInHub=label=>[...hub.querySelectorAll('button')].find(b=>!b.hidden&&b.textContent===label);
+ const review=findInHub('Review Tekkit 2 1.2.6');
+ assert(opened&&hub.open&&review&&!findInHub('Review Hexxit II 1.6.1')&&!requests.length,'Windows handoff preselects without downloading');
+ review.click();await flush();
+ assert(!findInHub('Install new instance')&&hub.textContent.includes('no longer matches'),'updated loader stops setup');
+ changed=false;review.click();await flush();
+ const install=findInHub('Install new instance');
+ assert(install&&hub.textContent.includes('Trust warning')&&!findInHub('Set up a server'),'visible local review');
+ answer=false;install.click();await flush();
+ assert(requests.length===2,'cancelled install');
+ answer=true;install.click();await flush();
+ assert(requests.length===3&&requests.every(q=>q.Source==='technic'&&q.Project==='tekkit-2'&&q.Version==='1.2.6')&&
+  requests[2].Op==='install'&&requests[2].Token==='d'.repeat(64)&&hub.textContent.includes('Return to Friends')&&last.Op==='matches','token-bound install without launch');
+ await click(11,'Play in Prism');
+ assert(options(11)==='Tek'&&!button(11,'Set up Tekkit 2 1.2.6'),'fresh check after install');
+ await click(11,'Launch and join');
+ assert(last.Op==='play'&&last.Name==='Tek'&&last.ID==='tek'&&!last.Room,'separate local launch confirmation');
+ const Session='GT1.'+'a'.repeat(16)+'.tekkit-2.1.2.6';
+ state.Invites.push(invite('gt1',{...paired,Pack:'Tekkit 2 · 1.2.6',Session},false),
+  invite('mismatch',{...paired,Pack:'Hexxit II 1.6.1',Session},false));
+ ui.refresh();await flush();
+ assert(!button(15,'Accept & check pack')&&card(15).textContent.includes('Manual setup'),'mismatched scanned pack blocked');
+ await click(14,'Accept & check pack');
+ assert(last.Op==='reviewPack'&&last.ID==='gt1'&&button(14,'Install & join')&&!button(14,'Play in Prism')&&
+  card(14).textContent.includes('mods/a.jar')&&!card(14).querySelector('img')&&card(14).textContent.includes('on Technic'),'inline client review on acceptance');
+ player(14).value='Sam_01';await click(14,'Install & join');
+ assert(last.Op==='installPack'&&last.ID==='gt1'&&last.PrismPlayer==='Sam_01'&&last.Key==='approved-local-check'&&!last.Room,'one explicit approval for reviewed release');
+ state.PackJob.Previous='verified';ui.refresh();await flush();
+ assert(!button(14,'Install & join')&&button(14,'Launch and join')&&card(14).textContent.includes('installed mods match'),'verified profile requires no install');
+ state.Direct={State:'preparing'};ui.refresh();await flush();
+ outage=true;ui.refresh();await flush();
+ assert(last.Op==='statusDirect'&&document.querySelector('#directActions button').textContent==='Play as Solo','solo approval during outage');
 })().then(()=>report('ok'),e=>report(String(e)));
 function report(value){
   const xhr = new XMLHttpRequest();
@@ -274,6 +499,7 @@ class CommunityInvitesBrowser(unittest.TestCase):
                     return self.send_error(404)
                 html = ('<!doctype html><button id="people"></button>'
                         + (SOCIAL / 'panel.html').read_text(encoding='utf8')
+                        + '<script>' + (SOCIAL.parents[1] / 'cmd/harbor/prism-library.js').read_text(encoding='utf8') + '</script>'
                         + '<script>' + (SOCIAL / 'community.js').read_text(encoding='utf8')
                         + '</script><script>' + CHECK + '</script>')
                 self.send_response(200)

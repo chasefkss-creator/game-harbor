@@ -57,9 +57,10 @@ type modRequest struct {
 // WebView2 bindings run on the window thread. Network and disk work runs in a
 // job and the page polls for its result, so the window stays responsive.
 type modJob struct {
-	done  chan struct{}
-	value any
-	err   error
+	progress string
+	done     chan struct{}
+	value    any
+	err      error
 }
 
 var (
@@ -68,6 +69,10 @@ var (
 )
 
 func startModJob(limit time.Duration, work func(context.Context) (any, error)) (any, error) {
+	return startModJobProgress(limit, func(ctx context.Context, progress func(int, int)) (any, error) { return work(ctx) })
+}
+
+func startModJobProgress(limit time.Duration, work func(context.Context, func(int, int)) (any, error)) (any, error) {
 	modJobsMu.Lock()
 	defer modJobsMu.Unlock()
 	if len(modJobs) >= 4 {
@@ -88,7 +93,11 @@ func startModJob(limit time.Duration, work func(context.Context) (any, error)) (
 		defer close(job.done)
 		ctx, cancel := context.WithTimeout(context.Background(), limit)
 		defer cancel()
-		job.value, job.err = work(ctx)
+		job.value, job.err = work(ctx, func(done, total int) {
+			modJobsMu.Lock()
+			defer modJobsMu.Unlock()
+			job.progress = fmt.Sprintf("%d / %d files", done, total)
+		})
 	}()
 	return map[string]any{"job": id}, nil
 }
@@ -103,7 +112,7 @@ func (a *app) pollModJob(id string) (any, error) {
 	select {
 	case <-job.done:
 	default:
-		return map[string]any{"job": id}, nil
+		return map[string]any{"job": id, "progress": job.progress}, nil
 	}
 	delete(modJobs, id)
 	if job.err != nil {
@@ -672,13 +681,19 @@ func prismInstances() (string, error) {
 	base := filepath.Join(data, "PrismLauncher")
 	dir := filepath.Join(base, "instances")
 	root, err := openPrismDir(base)
-	if err != nil {
+	if os.IsNotExist(err) {
 		return dir, nil
+	}
+	if err != nil {
+		return "", err
 	}
 	defer root.Close()
 	raw, _, err := readPrismToken(root, "prismlauncher.cfg", 1<<20)
-	if err != nil {
+	if os.IsNotExist(err) {
 		return dir, nil
+	}
+	if err != nil {
+		return "", err
 	}
 	if value := prismSetting(raw, "InstanceDir"); value != "" {
 		value = filepath.FromSlash(strings.ReplaceAll(value, `\\`, `\`))
@@ -741,6 +756,11 @@ type prismProfile struct {
 	LastPlayed int64  `json:"lastPlayed"`
 	PlayTime   int64  `json:"playTime"`
 	HasIcon    bool   `json:"hasIcon"`
+	HasNotes   bool   `json:"hasNotes"`
+	Library    string `json:"library,omitempty"`
+	Group      string `json:"group,omitempty"`
+	Ref        string `json:"ref,omitempty"`
+	Shadowed   bool   `json:"shadowed,omitempty"`
 }
 
 func readPrismProfile(root *os.Root, id string) (prismProfile, error) {
@@ -756,6 +776,7 @@ func readPrismProfile(root *os.Root, id string) (prismProfile, error) {
 	p.LastPlayed = prismNumber(values["lastLaunchTime"])
 	p.PlayTime = prismNumber(values["totalTimePlayed"])
 	p.HasIcon = values["iconKey"] != ""
+	p.HasNotes = prismSetting(cfg, "notes") != ""
 	raw, _, err := readPrismToken(root, "mmc-pack.json", 2<<20)
 	if err != nil {
 		return p, err

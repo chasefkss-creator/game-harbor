@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import select
+import socket
 import sqlite3
 import subprocess
 import threading
@@ -25,6 +26,7 @@ import friend_games
 from harbor import Harbor, VERSION, _public
 from game_night import GameNight
 import share
+from story_sessions import Roster
 from valheim_rooms import Rooms
 
 ROOT = Path(__file__).resolve().parent
@@ -63,15 +65,22 @@ def invite_loader(item):
     return "", ""
 
 
-def minecraft_rooms(harbor, address=None):
-    """The running home-network Minecraft world, or []. Raises when its state cannot be read."""
+def masked(room):
+    """Keep a world's identity only. Nothing here can be dialed, approved or shown as playing."""
+    return dict({k: v for k, v in room.items() if k != "Online"}, Address="", Restricted=True, Players=[])
+
+
+def minecraft_rooms(harbor, address=None, roster=None, *, required_id=None):
+    """The running home-network Minecraft world, or []. Raises when its state cannot be read.
+
+    With a roster, Online lists the joined players when the server's console can tell."""
     if address is None:
         address = harbor.bind
     with closing(sqlite3.connect((harbor.root/"harbor.sqlite").as_uri()+"?mode=ro", uri=True, timeout=.5)) as db:
         db.row_factory = sqlite3.Row
         row = db.execute("""SELECT * FROM requests WHERE status='running' AND game='minecraft' AND _trial=0
                             AND _bind=? AND (expires=0 OR expires>?)""", (address, time.time())).fetchone()
-    if not row or not address:
+    if not row or not address or (required_id is not None and row["id"] != required_id):
         return []
     # A stale row is not a running server. Its supervisor holds this lock throughout.
     with (harbor.root/"active.lock").open("rb") as lock:
@@ -100,9 +109,24 @@ def minecraft_rooms(harbor, address=None):
                        for key, value in required.items())
     family, loader_version = invite_loader(item)
     pack = item.get("pack_title") or ("Vanilla" if family == "vanilla" else item["loader"])
-    return [dict(Game="Minecraft", Session=row["id"], Version=item["version"], Address=item["address"],
-                 Loader=family, LoaderVersion=loader_version, SyncCode=item.get("syncCode", ""), Pack=pack.encode()[:120].decode(errors="ignore"), Restricted=restricted, Players=players,
-                 Verified=verified)]
+    room = dict(Game="Minecraft", Session=row["id"], Version=item["version"], Address=item["address"],
+                Loader=family, LoaderVersion=loader_version, SyncCode=item.get("syncCode", ""), Pack=pack.encode()[:120].decode(errors="ignore"), Restricted=restricted, Players=players,
+                Verified=verified)
+    if row["modpack"] == "catalog" and (room["SyncCode"].startswith("GH1.") or
+            (family, loader_version, room["Version"]) == ("forge", "14.23.5.2860", "1.12.2")):
+        import runtimes
+        hint = runtimes.verified_invite(harbor.root, folder, row["mod_revision"], row["id"],
+                                        room["Version"], item["loader"])
+        if hint:
+            room["Session"], room["SyncCode"] = hint
+        else:
+            room.update(SyncCode="", Pack="Modified or unverified pack - check mods with host")
+    # Without Mojang's check a name proves nothing.
+    if roster and [line.strip() for line in settings if line.strip().startswith("online-mode=")] == ["online-mode=true"]:
+        online = roster.read(folder/"console.log")
+        if online is not None:
+            room["Online"] = online
+    return [room]
 
 
 class Community:
@@ -152,6 +176,38 @@ class Community:
     def available(self):
         return self.BINARY.is_file() and not self.BINARY.is_symlink() and os.access(self.BINARY, os.X_OK)
 
+    @staticmethod
+    def _prism_guard(channel):
+        """Serialize invite installations with workshop writes, including on helper exit."""
+        import prism
+        locked = False
+        with channel:
+            try:
+                while command := channel.recv(1):
+                    if command == b"R":
+                        if locked:
+                            prism.LOCK.release()
+                            locked = False
+                        continue
+                    if command != b"C":
+                        break
+                    locked = locked or prism.LOCK.acquire(blocking=False)
+                    if locked:
+                        try:
+                            prism.require_primary()
+                            prism._idle()
+                        except (ValueError, OSError):
+                            pass
+                        else:
+                            channel.sendall(b"1")
+                            continue
+                    channel.sendall(b"0")
+            except OSError:
+                pass
+            finally:
+                if locked:
+                    prism.LOCK.release()
+
     def handle(self, body):
         if body is None:
             proc = self.proc
@@ -177,9 +233,13 @@ class Community:
                     "HOME", "USER", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR",
                     "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS"
                 ) if k in os.environ}
-                self.proc = subprocess.Popen([self.BINARY, "--data", self.data], stdin=subprocess.PIPE,
-                                             stdout=subprocess.PIPE, cwd=ROOT, start_new_session=True,
-                                             env={"PATH":"/usr/bin", "LANG":"C.UTF-8", **session})
+                guard, child = socket.socketpair()
+                with child:
+                    threading.Thread(target=self._prism_guard, args=(guard,), daemon=True).start()
+                    self.proc = subprocess.Popen([self.BINARY, "--data", self.data, "--prism-guard", str(child.fileno())],
+                                                 pass_fds=(child.fileno(),), stdin=subprocess.PIPE,
+                                                 stdout=subprocess.PIPE, cwd=ROOT, start_new_session=True,
+                                                 env={"PATH":"/usr/bin", "LANG":"C.UTF-8", **session})
             except OSError:
                 raise ValueError("Friends & chat could not start. Check that its program matches this PC.") from None
             atexit.unregister(self.stop)
@@ -207,16 +267,18 @@ class Community:
     def rooms(self):
         return self.report()["Rooms"]
 
-    def report(self):
+    def report(self, roster=None):
+        roster = roster or Roster()
         # A missing session cancels its invite. While sharing is paused, look up
         # live sessions under their last trusted bind but withhold all targets.
         address = getattr(self.app, "room_bind", self.harbor.bind)
         if not address:
+            roster.clear()
             return dict(IP="", Rooms=[])
         found = []
         # A broken server or whitelist must not make unrelated sessions disappear.
         # Never offer a cached Minecraft allowlist or an old Terraria port.
-        for game, load in (("Minecraft", lambda: minecraft_rooms(self.harbor, address)),
+        for game, load in (("Minecraft", lambda: minecraft_rooms(self.harbor, address, roster)),
                            ("Terraria", lambda: self.app.terraria.rooms(address))):
             try:
                 current = list(load())
@@ -227,8 +289,9 @@ class Community:
                     # target can be dialed and no cached player can be approved.
                     found.extend(cached)
                 continue
-            self.known[game] = (address, time.monotonic(),
-                                [dict(room, Address="", Restricted=True, Players=[]) for room in current])
+            if game == "Minecraft" and not current:
+                roster.clear()
+            self.known[game] = (address, time.monotonic(), [masked(room) for room in current])
             found.extend(current)
         for source in (self.app.valheim, self.app.dedicated):
             try:
@@ -267,6 +330,9 @@ class Community:
                             r.get("clientPack"), "" if r.get("mods") else "Vanilla")
                     else:
                         game = {"zomboid":"Project Zomboid","palworld":"Palworld"}[r["game"]]
+                        # A restarted world may reuse its address. Give the companion
+                        # a launch identifier, never a password or a join code.
+                        session = r.get("session", session)
                         if game == "Project Zomboid":
                             version = version or "Build 42"
                             ids = list(dict.fromkeys(mod["workshop"] for mod in r.get("mods", [])))
@@ -278,6 +344,9 @@ class Community:
                         continue
                     current.append(dict(Game=game, Session=session, Address=dest, Version=version, World=world,
                                         Pack=pack, Requirements=hint, Workshop=workshop))
+                    if source is self.app.dedicated:
+                        current[-1]["Protected"] = (r.get("network") == "online" and
+                                                   isinstance(r.get("password"), str) and bool(r["password"].strip()))
                 except (KeyError, TypeError, ValueError):
                     continue
             if source is self.app.valheim:
@@ -285,17 +354,21 @@ class Community:
             self.known[source] = (address, time.monotonic(), current)
             found += current
         if getattr(self.app, "home_paused", False) or self.harbor.bind != address:
-            return dict(IP="", Rooms=[dict(room, Address="", Restricted=True, Players=[]) for room in found])
+            return dict(IP="", Rooms=[masked(room) for room in found])
         return dict(IP=address, Rooms=found)
 
     def _feed(self, stream, ending):
+        roster = Roster()
         try:
             while True:
                 try:
-                    report = self.report()
+                    report = self.report(roster)
                 except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
                     pass  # Never guess. The companion keeps its last report for a few minutes.
                 else:
+                    # Only the local companion sees this port. The workshop
+                    # still checks the browser's owner session on every request.
+                    report["WorkshopPort"] = getattr(self.app, "workshop_port", 0)
                     stream.write(json.dumps(report).encode()+b"\n")
                     stream.flush()
                 if ending.wait(2):
@@ -382,6 +455,16 @@ class GameHarbor:
         post = body is not None
         owner = actor == OWNER
         h = self.harbor
+        if path == "/api/release-notices":
+            if not owner or scope != "local" or not post:
+                raise PermissionError()
+            import harbor_releases
+            return harbor_releases.preference(h.root, body)
+        if path == "/api/harbor-releases":
+            if not owner or scope != "local" or body != {}:
+                raise PermissionError()
+            import harbor_releases
+            return harbor_releases.check()
         if path == "/api/safe-copy":
             if not owner or scope != "local":
                 raise PermissionError()
@@ -508,7 +591,11 @@ class GameHarbor:
             if scope != "local":
                 raise PermissionError()
             import pack_choice
-            return pack_choice.handle(h, body)
+            result = pack_choice.handle(h, body)
+            if body is None:
+                import technic_server
+                result["technic"] = technic_server.offers()
+            return result
         if path == "/api/approvals" and not post:
             requests = h.list_requests(actor, True)
             return dict(requests=requests+self.other_requests(), new_players=0, releases=[])

@@ -17,11 +17,12 @@ import (
 type Installation struct {
 	ID, Version, Pack, Loader, LoaderVersion string
 	VerifiedRelease                          bool
+	Technic                                  string `json:",omitempty"`
 }
 
 // Only the locally reviewed archive can define the loader for an automatic
 // install. A client-only pack can target a vanilla server with a modded client.
-type profileTarget struct{ game, loader, version, digest string }
+type profileTarget struct{ game, loader, version, digest, technic string }
 
 var loaderFamilies = map[string]string{
 	"net.fabricmc.fabric-loader": "fabric",
@@ -57,6 +58,10 @@ func profileRequirement(i Invite, job *PackProgress) (profileTarget, error) {
 		}
 	} else if t.loader == "" && r.Pack == "Vanilla" {
 		t.loader = "vanilla"
+	}
+	t.technic = technicRelease(r)
+	if strings.HasPrefix(r.Session, "GT1.") && verifiedTechnic(r) == "" {
+		return profileTarget{}, errors.New("The Technic release does not match this invitation. Ask the host for a new one.")
 	}
 	if t.game == "" || t.loader == "" || !validLoader(t.loader, t.version) {
 		return profileTarget{}, errors.New("The invitation is missing loader details. Ask the host which profile to use and copy the join details.")
@@ -122,6 +127,9 @@ func prismLocation() (string, string) {
 			for _, sub := range []string{"Programs/PrismLauncher", "PrismLauncher", "Prism Launcher", "Programs/Prism Launcher"} {
 				programs = append(programs, filepath.Join(prefix, sub, "prismlauncher.exe"))
 			}
+		}
+		if folder := PrismInstallFolder(); folder != "" {
+			programs = append(programs, filepath.Join(folder, "prismlauncher.exe"))
 		}
 	} else {
 		base = os.Getenv("XDG_DATA_HOME")
@@ -202,28 +210,95 @@ func matchingProfiles(dir string, target profileTarget) []Installation {
 		cfg := prismSmall(root, "instance.cfg")
 		pack := prismSmall(root, "mmc-pack.json")
 
+		if target.technic != "" && string(prismSmall(root, "harbor.technic")) != target.technic {
+			root.Close()
+			continue
+		}
 		verified := target.digest != "" && string(prismSmall(root, "harbor.sha512")) == target.digest
 		root.Close()
 		if len(cfg) == 0 || !target.matches(pack) || target.digest != "" && !verified {
 			continue
 		}
-		result = append(result, Installation{ID: id, Version: target.game, Pack: prismField(cfg, "ManagedPackVersionName"), Loader: target.loader, LoaderVersion: target.version, VerifiedRelease: verified})
+		name := prismField(cfg, "ManagedPackVersionName")
+		if target.technic != "" {
+			name = prismField(cfg, "name")
+		}
+		result = append(result, Installation{ID: id, Version: target.game, Pack: name, Loader: target.loader, LoaderVersion: target.version, VerifiedRelease: verified, Technic: target.technic})
 
 	}
 	return result
 }
+
+// Prism may hand the command to an existing process, or the user may
+// cancel sign-in. Even a successful exit proves neither game start nor join.
+type PrismLaunch struct {
+	ID, Instance, Player string
+	Failed               bool
+}
+type prismRequest struct {
+	invite Invite
+	status PrismLaunch
+	done   chan error
+}
+
+func (c *Client) syncLaunch(s *Screen) {
+	p := c.launch
+	if p == nil {
+		return
+	}
+	if i, _, err := c.localGame(s, p.invite.ID); err != nil || i != p.invite {
+		c.launch = nil
+		return
+	}
+	select {
+	case err := <-p.done:
+		p.status.Failed = err != nil
+		p.done = nil
+	default:
+	}
+	status := p.status
+	s.PrismLaunch = &status
+}
+
+func prismPlayer(value string) (string, error) {
+	name := strings.Trim(value, " ")
+	if name != "" && !mc.MatchString(name) {
+		return "", errors.New("Enter a Minecraft Java name with 3–16 letters, numbers or underscores, or leave it blank for Prism’s default.")
+	}
+	return name, nil
+}
+
+func prismJoinCommand(exe, instance, dest, player string) *exec.Cmd {
+	args := []string{"--launch", instance, "--server", dest}
+	if player != "" {
+		args = append(args, "--profile", player)
+	}
+	return exec.Command(exe, args...)
+}
+
 func (c *Client) playLocal(q Request, s *Screen) error {
+	exe, dir := prismLocation()
+	return c.playPrism(q, s, exe, dir)
+}
+
+func (c *Client) playPrism(q Request, s *Screen, exe, dir string) error {
 	invite, dest, err := c.localGame(s, q.ID)
 	if err != nil {
 		return err
 	}
-	exe, dir := prismLocation()
-	if exe == "" {
-		return errors.New("Install Prism Launcher on this computer first.")
-	}
 	target, err := profileRequirement(invite, s.PackJob)
 	if err != nil {
 		return err
+	}
+	if verifiedTechnic(invite.Room) != "" && (q.Op != "launchPack" || s.PackJob == nil || s.PackJob.ID != invite.ID || s.PackJob.Profile != q.Name) {
+		return errors.New("Check the matching pack before joining.")
+	}
+	if exe == "" {
+		if q.Op == "matches" && target.technic != "" {
+			s.NeedPrism = true
+			return nil
+		}
+		return errors.New("Install Prism Launcher on this computer first.")
 	}
 	s.Profiles = matchingProfiles(dir, target)
 	if q.Op == "matches" {
@@ -231,8 +306,26 @@ func (c *Client) playLocal(q Request, s *Screen) error {
 	}
 	for _, p := range s.Profiles {
 		if p.ID == q.Name {
-			// Ignore every caller-supplied address. Only use our own relay listener.
-			cmd := exec.Command(exe, "--launch", p.ID, "--server", dest)
+			if verifiedTechnic(invite.Room) != "" && !safeTechnicProfile(dir, p.ID, target.technic) {
+				return errors.New("The Prism profile changed. Review this pack again.")
+			}
+			player, err := prismPlayer(q.PrismPlayer)
+			if err != nil {
+				return err
+			}
+			if target.digest != "" {
+				if c.pack == nil || c.pack.invite != invite {
+					return denied
+				}
+				if q.Op == "play" {
+					return c.pack.checkSelection(dir, p.ID, player, s)
+				}
+				if q.Op != "launchPack" || s.PackJob.Profile != p.ID || s.PackJob.State != "installed" {
+					return denied
+				}
+			}
+			// Only localGame can supply a validated home address or relay listener.
+			cmd := prismJoinCommand(exe, p.ID, dest, player)
 			cmd.Env = []string{}
 			for _, item := range os.Environ() {
 				key, _, _ := strings.Cut(item, "=")
@@ -246,7 +339,10 @@ func (c *Client) playLocal(q Request, s *Screen) error {
 			if err := cmd.Start(); err != nil {
 				return errors.New("Unable to open Prism Launcher.")
 			}
-			go cmd.Wait()
+			done := make(chan error, 1)
+			go func() { done <- cmd.Wait() }()
+			c.launch = &prismRequest{invite: invite, status: PrismLaunch{ID: invite.ID, Instance: p.ID, Player: player}, done: done}
+			c.syncLaunch(s)
 			return nil
 		}
 	}

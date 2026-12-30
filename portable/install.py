@@ -1,4 +1,5 @@
 """Game Harbor per-user installer. Run with python3 -I install.py."""
+import contextlib
 import fcntl
 import hashlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -23,6 +24,11 @@ BASE = Path.home() / ".local/share/game-harbor"
 MENU = Path.home() / ".local/share/applications/game-harbor-local.desktop"
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _-]{0,31}")
 MARK = "# Game Harbor personal installer v1"
+RELEASE = re.compile("[0-9a-f]{24}")
+RESOURCES = ("install.py", "setup.html", "files.json")
+RECENT = 12
+UNVERIFIED = ("That saved version is missing files or has changed, so Game Harbor did not switch to it. "
+              "Choose another version or install a fresh download. Your worlds and settings are unchanged.")
 
 
 def config():
@@ -100,16 +106,18 @@ def atomic(path, data, mode=0o600):
             temp.unlink(missing_ok=True)
 
 
-def payload():
+def payload(source=None):
+    """Read and check the program files here, or in a saved release folder."""
     # Never pick up generated output, a pairing file or a world from the source tree.
-    manifest = json.loads((SOURCE / "files.json").read_text())
-    if not isinstance(manifest, dict) or not {"host.py", "access.html", "home_network.py", "web/host.html", "preview/art.js"} <= manifest.keys():
+    runtime = source or RUNTIME
+    manifest = json.loads(((source or SOURCE) / "files.json").read_text())
+    if not isinstance(manifest, dict) or not {"host.py", "app.py", "access.py", "connection.html", "access.html", "home_network.py", "web/host.html", "preview/art.js"} <= manifest.keys():
         raise ValueError("Download and extract the full Game Harbor folder first.")
     files = {}
     for name, digest in manifest.items():
         if name != "harbor-community-client" and not re.fullmatch(r"(?:(?:web|preview)/)?[A-Za-z0-9_-]+\.(?:py|html|js)", name):
             raise ValueError("Unexpected file in the installer.")
-        src = RUNTIME / PurePosixPath(name)
+        src = runtime / PurePosixPath(name)
         if src.is_symlink() or not src.is_file() or src.resolve() != src:
             raise ValueError("Some files are missing. Extract the complete folder and try again.")
         data = src.read_bytes()
@@ -119,8 +127,12 @@ def payload():
     return files
 
 
+def menu_path(setup=False):
+    return MENU.with_name("game-harbor-local-setup.desktop") if setup else MENU
+
+
 def shortcut(launcher, setup=False):
-    menu = MENU.with_name("game-harbor-local-setup.desktop") if setup else MENU
+    menu = menu_path(setup)
     try:
         if menu.is_symlink() or (menu.exists() and not menu.read_text().startswith(MARK + "\n")):
             return False
@@ -137,12 +149,15 @@ def shortcut(launcher, setup=False):
 
 
 def entry(script):
+    # After switching back, setup stays on the version that can switch forward again.
+    choice = "settings.get('setup', settings['release'])" if script == "install.py" else "settings['release']"
     return (f"""#!/usr/bin/python3 -I
 {MARK}
 import json, os, re, sys
 from pathlib import Path
 base = Path(__file__).resolve().parent
-release = json.loads((base / 'settings.json').read_text())['release']
+settings = json.loads((base / 'settings.json').read_text())
+release = str({choice})
 if not re.fullmatch('[0-9a-f]{{24}}', release):
     sys.exit("Use the original installer to review this installation.")
 os.execv(sys.executable, [sys.executable, '-I', '-B', str(base / release / '{script}')])
@@ -158,9 +173,212 @@ def check_worlds():
                                  "game-harbor-local-*.service"], stdin=subprocess.DEVNULL, capture_output=True,
                                 check=True, timeout=5).stdout
     except (OSError, subprocess.SubprocessError):
-        raise ValueError("Could not check running worlds. Sign in to your Linux desktop before updating.") from None
+        raise ValueError("Could not check running worlds. Sign in to your Linux desktop before making changes.") from None
     if active.strip():
-        raise ValueError("Save and stop your running worlds in Game Harbor before updating.")
+        raise ValueError("Save and stop your running worlds in Game Harbor before making changes.")
+
+
+@contextlib.contextmanager
+def locked():
+    """Hold the lock the dashboard keeps while it is open."""
+    try:
+        lock = os.open(BASE / ".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    except OSError:
+        raise ValueError("Could not lock the installation folder. Check that .lock is a regular file you own.") from None
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError("Close Game Harbor on this PC before making changes.") from None
+        yield
+    finally:
+        os.close(lock)
+
+
+def launchers():
+    """Return both launcher paths, refusing links and files setup did not write."""
+    paths = (BASE / "Game Harbor", BASE / "Game Harbor Setup")
+    for p in paths:
+        if p.is_symlink() or (p.exists() and MARK.encode() not in p.read_bytes()[:100]):
+            raise ValueError("A different launcher is already in this folder.")
+    return paths
+
+
+def resource_hashes(folder):
+    return {name: hashlib.sha256((folder / name).read_bytes()).hexdigest() for name in RESOURCES}
+
+
+def stage(folder, files, source):
+    for key, data in files.items():
+        target = folder / key
+        target.parent.mkdir(mode=0o700, exist_ok=True)
+        target.write_bytes(data)
+        if key == 'harbor-community-client':
+            target.chmod(0o700)
+    for resource in RESOURCES:
+        (folder / resource).write_bytes((source / resource).read_bytes())
+    (folder / ".setup-checksums").write_text(json.dumps(resource_hashes(folder)))
+
+
+def saved_version(ident):
+    """Return a saved release folder and its checked files. Links and changed files are refused."""
+    try:
+        if not isinstance(ident, str) or not RELEASE.fullmatch(ident):
+            raise ValueError
+        folder = BASE.resolve() / ident
+        if folder.is_symlink() or not folder.is_dir() or folder.stat().st_uid != os.getuid():
+            raise ValueError
+        for name in RESOURCES:
+            if (folder / name).is_symlink() or not (folder / name).is_file():
+                raise ValueError
+        # Detect accidental damage to setup and its manifest on newer installs.
+        checks = folder / ".setup-checksums"
+        if checks.is_symlink() or (checks.exists() and
+                (not checks.is_file() or json.loads(checks.read_text()) != resource_hashes(folder))):
+            raise ValueError
+        if not all((folder / name).stat().st_size for name in RESOURCES):
+            raise ValueError
+        return folder, payload(folder)
+    except (OSError, ValueError, RecursionError):
+        raise ValueError(UNVERIFIED) from None
+
+
+def version_label(files):
+    text = files["web/host.html"].decode("utf-8", "replace")
+    found = re.search(r"You[’']re running ([A-Za-z0-9][A-Za-z0-9 .()-]{0,39})\.", text)
+    return found[1] if found else "Earlier version"
+
+
+def saved_versions():
+    """List recent, intact versions already on this PC. Nothing is downloaded or changed."""
+    current = config()
+    if not current:
+        raise ValueError("Game Harbor is not installed for this account.")
+    active = current.get("release")
+    seen, label = set(), None
+    try:
+        folder, files = saved_version(active)
+        label = version_label(files)
+        seen.add((folder / "files.json").read_bytes())
+    except (OSError, ValueError):
+        pass  # A damaged current version is a reason to offer the others.
+    folders = sorted((p for p in BASE.iterdir() if RELEASE.fullmatch(p.name) and p.name != active),
+                     key=lambda p: p.lstat().st_mtime, reverse=True)
+    versions, damaged = [], 0
+    for path in folders[:RECENT]:
+        try:
+            folder, files = saved_version(path.name)
+            manifest = (folder / "files.json").read_bytes()
+        except (OSError, ValueError):
+            damaged += 1
+            continue
+        if manifest not in seen:
+            seen.add(manifest)
+            versions.append(dict(id=path.name, label=version_label(files), saved=int(folder.stat().st_mtime)))
+    return dict(current=label, versions=versions, damaged=damaged, older=max(0, len(folders) - RECENT))
+
+
+def setup_release(previous):
+    """Choose an intact installed setup to keep, normally the one running now."""
+    running = SOURCE.name if SOURCE.parent == BASE.resolve() else None
+    for ident in (running, previous.get("setup"), previous.get("release")):
+        try:
+            folder, _ = saved_version(ident)
+            if all((folder / name).read_bytes() == (SOURCE / name).read_bytes()
+                   for name in ("install.py", "setup.html")):
+                return ident
+        except (ValueError, OSError):
+            continue
+    return None
+
+
+def check_backup_limits(files):
+    """Older builds rotate down to six on the next save, even after a rollback."""
+    if b"retention.json" in files.get("dedicated.py", b""):
+        return
+    try:
+        for game in ("palworld", "zomboid"):
+            rooms = BASE / "data" / "harbor" / "dedicated" / game / "rooms"
+            if rooms.resolve() != rooms:
+                raise ValueError
+            try:
+                entries = list(rooms.iterdir())
+            except FileNotFoundError:
+                continue
+            for room in entries:
+                if room.is_symlink():
+                    raise ValueError
+                if not room.is_dir():
+                    continue
+                limit = room / "retention.json"
+                try:
+                    info = limit.lstat()
+                except FileNotFoundError:
+                    continue
+                if limit.is_symlink() or not limit.is_file() or info.st_size > 128 or limit.read_text().strip() != "6":
+                    raise ValueError
+    except (OSError, ValueError, RuntimeError):
+        raise ValueError("This version could delete older automatic backups. "
+                         "Check Palworld and Project Zomboid backup limits and save copies elsewhere "
+                         "before choosing a limit of six, or choose a newer version.") from None
+
+
+def switch_version(ident, confirm):
+    if confirm is not True:
+        raise ValueError("Confirm that you backed up your worlds before switching.")
+    if not config():
+        raise ValueError("Game Harbor is not installed for this account.")
+    with locked():
+        previous = config()
+        check_worlds()
+        if ident == previous.get("release"):
+            raise ValueError("Game Harbor already uses that version.")
+        source, files = saved_version(ident)
+        check_backup_limits(files)
+        launcher, setup = launchers()
+        # Copy the checked bytes. Leftover or generated files in the old folder never run.
+        release = secrets.token_hex(12)
+        folder = BASE / release
+        settings = {**previous, "release": release, "setup": setup_release(previous) or release}
+        folder.mkdir(mode=0o700)
+        try:
+            stage(folder, files, source)
+            # Both launchers also work with the previous settings if the last step fails.
+            atomic(launcher, entry("host.py"), 0o700)
+            atomic(setup, entry("install.py"), 0o700)
+            atomic(BASE / "settings.json", (json.dumps(settings, indent=2) + "\n").encode())
+        except Exception:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
+    return dict(switched=True, version=version_label(files), launcher=str(launcher), setup=str(setup),
+                shortcut=shortcut(launcher), setupShortcut=shortcut(setup, True))
+
+
+def remove_shortcuts(confirm):
+    """Remove only the menu entries setup wrote for this folder. Everything else stays."""
+    if confirm is not True:
+        raise ValueError("Confirm that you want to remove the menu shortcuts.")
+    if BASE.is_symlink() or not BASE.is_dir():
+        raise ValueError("Game Harbor is not installed for this account.")
+    removed, kept = [], []
+    with locked():
+        check_worlds()
+        for name, setup in (("Game Harbor", False), ("Game Harbor Setup", True)):
+            menu = menu_path(setup)
+            if not menu.is_symlink() and not menu.exists():
+                continue
+            target = 'Exec="' + str(BASE / name).replace('%', '%%') + '"'
+            try:
+                lines = [] if menu.is_symlink() or not menu.is_file() else menu.read_text().splitlines()
+            except (OSError, UnicodeError):
+                lines = []
+            if lines[:1] == [MARK] and [x for x in lines if x.startswith("Exec=")] == [target]:
+                menu.unlink()
+                removed.append(name)
+            else:
+                kept.append(name)
+    return dict(shortcutsRemoved=True, removed=removed, kept=kept, location=str(BASE),
+                setup=str(BASE / "Game Harbor Setup"))
 
 
 def unfinished():
@@ -188,33 +406,18 @@ def install(name, network):
     if BASE.stat().st_uid != os.getuid():
         raise ValueError("Run setup from your own Linux account.")
     BASE.chmod(0o700)
-    with (BASE / ".lock").open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise ValueError("Close Game Harbor on this PC before updating it.") from None
+    with locked():
         if previous != config():
             raise ValueError("Settings changed. Reopen setup to use the latest version.")
         check_worlds()
         release = secrets.token_hex(12)
         folder = BASE / release
-        launcher = BASE / "Game Harbor"
-        setup = BASE / "Game Harbor Setup"
         settings = dict(format="game-harbor-1", release=release, name=name.strip(), network=choice)
-        for p in (launcher, setup):
-            if p.is_symlink() or (p.exists() and MARK.encode() not in p.read_bytes()[:100]):
-                raise ValueError("A different launcher is already in this folder.")
+        launcher, setup = launchers()
         folder.mkdir(mode=0o700)
         try:
-            for key, data in files.items():
-                target = folder / key
-                target.parent.mkdir(mode=0o700, exist_ok=True)
-                target.write_bytes(data)
-                if key == 'harbor-community-client':
-                    target.chmod(0o700)
+            stage(folder, files, SOURCE)
             home_network.restore(choice)
-            for resource in ("install.py", "setup.html", "files.json"):
-                (folder / resource).write_bytes((SOURCE / resource).read_bytes())
             # The single atomic pointer switch leaves prior releases and worlds intact.
             atomic(launcher, entry("host.py"), 0o700)
             atomic(setup, entry("install.py"), 0o700)
@@ -267,6 +470,15 @@ class Setup(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(size))
             if body == {"action":"inspect"}:
                 return self.reply(200, inspect())
+            if body == {"action":"versions"}:
+                return self.reply(200, saved_versions())
+            if isinstance(body, dict) and body.get("action") in ("switch", "remove-shortcuts"):
+                switching = body["action"] == "switch"
+                if set(body) != ({"action", "release", "confirm"} if switching else {"action", "confirm"}):
+                    raise ValueError("Review your recovery choices before continuing.")
+                result = switch_version(body["release"], body["confirm"]) if switching else remove_shortcuts(body["confirm"])
+                s.finished = True
+                return self.reply(200, result)
             if not isinstance(body, dict) or set(body) != {"action", "name", "network"} or body["action"] != "install":
                 raise ValueError("Review your setup choices before installing.")
             result = install(body["name"], body["network"])

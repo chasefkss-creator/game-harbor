@@ -19,7 +19,7 @@ import time
 
 if __package__:
     from .access import OWNER
-    from . import story_sessions, managed_java
+    from . import story_sessions, managed_java, server_health
     from . import friend_games, game_night, open_door, copies, fabric, harbor_vault, runtimes, profile_session, server_options
 else:
     if __name__ == "__main__" and sys.flags.isolated:
@@ -30,6 +30,7 @@ else:
     import game_night
     import open_door
     import story_sessions
+    import server_health
     import managed_java
     import fabric
     import harbor_vault
@@ -72,7 +73,7 @@ PLAYER_COMMANDS = {
     "survival": "gamemode survival", "adventure": "gamemode adventure", "spectator": "gamemode spectator",
 }
 RESPONSES = {
-    "players": r"There are \d+ of a max of \d+ players online: ?[A-Za-z0-9_,. ]*",
+    "players": game_night.PLAYER_LIST,
     "save": r"Saved the (?:game|world)\.?",
     "day": r"Set (?:the time to \d+|minecraft:overworld to time marker minecraft:day)",
     "night": r"Set (?:the time to \d+|minecraft:overworld to time marker minecraft:night)",
@@ -81,6 +82,9 @@ RESPONSES = {
     "deop": r"Made [A-Za-z0-9_]+ no longer a server operator",
     "kick": r"Kicked [A-Za-z0-9_]+(?:: Kicked by an operator)?",
 }
+CONSOLE_REPLY = re.compile(
+    r"\[[\d:]+\] \[Server thread/INFO\]"
+    r"(?: \[(?:minecraft/|net\.minecraft\.server\.(?:dedicated\.)?)(?:DedicatedServer|MinecraftServer)/?\])?: (.+)")
 
 
 def read_reply(stream, action, *, guard_join=False):
@@ -96,7 +100,7 @@ def read_reply(stream, action, *, guard_join=False):
         player_reply = None
         for raw in lines:
             line = raw.decode("utf-8", "replace").strip()
-            match = re.fullmatch(r"\[[\d:]+\] \[Server thread/INFO\]: (.+)", line)
+            match = CONSOLE_REPLY.fullmatch(line)
             if not match:
                 # Vanilla includes the average as a continuation of the target-rate line.
                 if action == "ticks" and ticks and ticks[-1].startswith("Target tick rate:"):
@@ -106,12 +110,16 @@ def read_reply(stream, action, *, guard_join=False):
                 continue
             # Fabric 26.3 emits console responses as "System chat: ...".
             payload = match[1].removeprefix("System chat: ")
+            if player_reply and player_reply.startswith("There are 0/"):
+                # Legacy names follow on a second line. A zero followed by
+                # nonempty server output cannot authorize an automatic stop.
+                return ""
             if guard_join and action == "players" and payload.startswith("There are "):
                 # Multiple replies (including a delayed list), or an unfamiliar
                 # player format, cannot establish that the world is empty.
-                if player_reply is not None or not re.fullmatch(RESPONSES[action], payload):
+                if player_reply is not None or len(payload) > 500 or not game_night.PLAYER_LIST.fullmatch(payload):
                     return ""
-                player_reply = payload[:500]
+                player_reply = payload
                 continue
             if action == "ticks" and not payload.startswith(("<", "System chat:")):
                 ticks.extend(re.findall(r"(?:Target tick rate: [\d.]+ per second|"
@@ -182,7 +190,7 @@ def _startup_error(err):
         return "The mod loader could not be installed. Check the host connection and installer.log."
     if "compression library" in reason:
         return "Could not verify the Forge compression library. Check the host connection."
-    major = re.search(r"(?:Java|OpenJDK|Temurin) (17|21|25)\b", reason)
+    major = re.search(r"(?:Java|OpenJDK|Temurin) (8|17|21|25)\b", reason)
     if major:
         return f"Could not prepare Java {major[1]}. Check the host connection and free space or install Temurin {major[1]}."
     if "port" in reason.lower() and "unavailable" in reason:
@@ -314,6 +322,7 @@ class Harbor:
             game_night.install(db)
             open_door.install(db)
             story_sessions.install(db)
+            server_health.install(db)
             columns = {r["name"] for r in db.execute("PRAGMA table_info(requests)")}
             if "_game_port" not in columns:
                 db.execute("ALTER TABLE requests ADD COLUMN _game_port INTEGER")
@@ -442,11 +451,11 @@ class Harbor:
             db.execute("""UPDATE requests SET status='stopped',backup=1,message=?
                           WHERE id=? AND status IN ('failed','stopped') AND backup=0""", (message, id))
 
-    def _salvage(self, id):
+    def _salvage(self, id, hint=""):
         """After a playable world ends badly, make a copy of it selectable on every client."""
         try:
             self._recover(id, "Minecraft stopped unexpectedly. A copy of the last saved world "
-                              "is available. Check it before relying on it.")
+                              "is available. Check it before relying on it." + hint)
         except (OSError, ValueError, sqlite3.Error):
             pass  # The session stays failed. Resume world can retry.
 
@@ -784,6 +793,8 @@ class Harbor:
     def _launch(self, id, hours, ram_gb):
         subprocess.run([
             SYSTEMD_RUN, "--user", "--quiet", "--collect", "--service-type=exec",
+            # The user manager may have a different HOME than this installation.
+            f"--setenv=HOME={Path.home()}",
             "--unit=game-harbor-local-" + id, f"--property=MemoryMax={ram_gb}G",
             "--property=CPUQuota=300%", "--property=TasksMax=512", "--property=Nice=5",
             "--property=UMask=0077", "--property=NoNewPrivileges=yes",
@@ -791,7 +802,7 @@ class Harbor:
             f"--property=ReadWritePaths={self.root}", "--property=PrivateTmp=yes",
             "--property=KillMode=mixed", f"--property=TimeoutStopSec={UNIT_STOP_TIMEOUT}s",
             *([f"--property=RuntimeMaxSec={hours * 3600 + UNIT_STOP_TIMEOUT}s"] if hours else []),
-            "/usr/bin/python3", "-I", str(Path(__file__).resolve()), "--worker", str(self.root), id
+            "/usr/bin/python3", "-I", "-B", str(Path(__file__).resolve()), "--worker", str(self.root), id
         ], timeout=10, check=True, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def stop(self, id: str, actor: str, owner: bool = False):
@@ -836,7 +847,7 @@ class Harbor:
         elif row["modpack"] == "catalog":
             # Only decide() reaches starting: the host's approval, or a direct start of a pack Host prepared.
             if row["status"] != "starting":
-                raise ValueError("The Modrinth pack must be approved before staging.")
+                raise ValueError("The server pack must be approved before staging.")
             runtimes.stage(self.root, row["mod_revision"], directory, runtime=runtime)
         else:
             jar = directory / "server.jar"
@@ -861,11 +872,16 @@ class Harbor:
         remote = bool(row["_friend_game"])
         port = _session_port(row)
         access = "white-list=true\nenforce-whitelist=true" if remote else "white-list=false"
+        legacy = row["modpack"] == "catalog" and json.loads(row["_profile"])["version"] == "1.12.2"
+        gamemode = "survival" if mode == "new" else "creative"
+        level_type = "minecraft\\:" + ("flat" if mode == "flat" else "normal")
+        if legacy:
+            gamemode = "0" if mode == "new" else "1"
+            level_type = "flat" if mode == "flat" else "default"
         (directory / "server.properties").write_text(
             f"server-ip={row['_bind']}\nserver-port={port}\n"
-            f"{server_options.properties(_settings(row))}"
-            f"gamemode={'survival' if mode == 'new' else 'creative'}\n"
-            f"level-type=minecraft\\:{'flat' if mode == 'flat' else 'normal'}\n"
+            f"{server_options.properties(_settings(row), legacy=legacy)}"
+            f"gamemode={gamemode}\nlevel-type={level_type}\n"
             "level-name=world\nonline-mode=true\nenforce-secure-profile=true\n"
             "enable-rcon=false\nenable-query=false\nenable-command-block=false\n"
             f"spawn-protection=0\n{access}\n"
@@ -884,6 +900,7 @@ class Harbor:
                 if row["status"] != "starting":
                     return
             self._played = False
+            self._crash_hint = ""
             try:
                 status, message, backup = self._serve(row, quitting, story)
             except (OSError, ValueError, subprocess.SubprocessError, sqlite3.Error) as err:
@@ -891,7 +908,7 @@ class Harbor:
                 print(f"Minecraft session {id} failed ({type(err).__name__}). {message}", file=sys.stderr)
             self._record(id, status, message, backup)
         if status == "failed" and self._played:
-            self._salvage(id)
+            self._salvage(id, self._crash_hint)
 
     def _record(self, id, status, message, backup):
         for attempt in range(12):
@@ -943,6 +960,7 @@ class Harbor:
     def _serve_java(self, row, quitting, story, runtime):
         directory = self._prepare(row, runtime=runtime)
         started = time.monotonic()
+        health = server_health.Monitor(row["id"], directory, started)
         remaining = min(row["hours"] * 3600, row["expires"] - time.time()) if row["hours"] else float("inf")
         settings = _settings(row)
         limits = f"-Xmx{settings['ram_gb'] - 1}G"
@@ -955,13 +973,20 @@ class Harbor:
         log = directory / "console.log"
         env = {"HOME": str(directory), "PATH": "/usr/bin", "LANG": "C.UTF-8"}
         modded = row["modpack"] == "fabric26"
+        legacy_pair = False
+        startup_timeout = START_TIMEOUT
         args = [runtime, "-Xms512M", limits, "-XX:ActiveProcessorCount=3",
                 "-Djava.net.preferIPv4Stack=true", "-Duser.home=" + str(directory)]
         if row["modpack"]=="vanilla" and row["mod_revision"]:
             args = profile_session.command(directory,row["mod_revision"],limits,runtime)
         elif row["modpack"] == "catalog":
             profile = json.loads(row["_profile"])
-            if profile["loader"].startswith("Fabric "):
+            if (profile["version"], profile["loader"]) == runtimes.technic_server.KEY:
+                # Initial Forge 1.12 mod discovery and world generation can be slow.
+                legacy_pair = True
+                startup_timeout = 300
+                args = runtimes.technic_server.command(directory, limits, runtime)
+            elif profile["loader"].startswith("Fabric "):
                 args = profile_session.command(directory, profile["version"], limits, runtime)
             else:
                 args = runtimes.forge_server.command(directory, (profile["version"], profile["loader"]), limits, runtime)
@@ -987,14 +1012,16 @@ class Harbor:
             try:
                 while proc.poll() is None:
                     elapsed = time.monotonic() - started
-                    timed_out = not ready and elapsed >= START_TIMEOUT
+                    timed_out = not ready and elapsed >= startup_timeout
                     if quitting() or timed_out or elapsed >= remaining or (row["hours"] and time.time() >= row["expires"]):
                         break
+                    sample = health.sample(stream, time.monotonic())
                     control = plan = None
                     try:
                         with self._db() as db:
                             if self._get(db, row["id"])["status"] not in ("starting", "running"):
                                 break
+                            server_health.publish(db, sample)
                             if not initialized:
                                 tail = tail[-8:] + stream.read(256 * 1024)
                             if not initialized and b"Done (" in tail:
@@ -1061,7 +1088,8 @@ class Harbor:
                     # An operator's /stop ends Java normally. A crash can exit 0 too.
                     if not (ready and proc.returncode == 0
                             and not any((directory / "crash-reports").glob("*.txt"))):
-                        return "failed", "Minecraft exited unexpectedly. Check the host log.", False
+                        self._crash_hint = server_health.crash_hint(stream)
+                        return "failed", "Minecraft exited unexpectedly. Check the host log." + self._crash_hint, False
                 # A final empty check already committed the stopping status. Send
                 # save/stop immediately, without waiting for another database lock.
                 if not saving:
@@ -1073,7 +1101,11 @@ class Harbor:
                         pass  # Saving matters more than the label.
             finally:
                 # Java can crash while stopping and still report success.
-                clean = _finish(proc) and not any((directory / "crash-reports").glob("*.txt"))
+                online = story_sessions.Roster().read(log) if legacy_pair and ready else []
+                clean = _finish(proc, disconnect=online or []) and not any((directory / "crash-reports").glob("*.txt"))
+            if server_health.shutdown_exception(stream):
+                self._crash_hint = " Java reported a shutdown error. Have players disconnect before the next stop."
+                return "failed", "Check the last save." + self._crash_hint, False
             if ready and clean and story is not None:
                 story.stop(stream)
         if timed_out and names and initialized:
@@ -1132,9 +1164,17 @@ def _terminate(proc):
             pass
 
 
-def _finish(proc):
+def _finish(proc, *, disconnect=()):
     try:
         if proc.poll() is None:
+            players = [p for p in disconnect if re.fullmatch(r"[A-Za-z0-9_]{1,16}", p)]
+            if players:
+                # Legacy Forge can tear down player handlers while saving.
+                # Give the server time to process leaves before the final flush.
+                for player in players:
+                    proc.stdin.write(f"kick {player} Server is saving and closing.\n".encode("ascii"))
+                proc.stdin.flush()
+                time.sleep(2)
             proc.stdin.write(b"save-all flush\nstop\n")
             proc.stdin.flush()
         return proc.wait(timeout=STOP_TIMEOUT) == 0

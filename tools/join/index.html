@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Minecraft Java invitation · Game Harbor</title>
+<meta name="description" content="Check the modpack and copy a Minecraft Java server address with Game Harbor.">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at 50% 0,#193453,transparent 48rem) no-repeat,#091424;color:#f4f7ff;font:1rem/1.55 system-ui,sans-serif;color-scheme:dark}
+main{width:min(43rem,100% - 2rem);margin:clamp(1rem,5vh,4rem) auto}
+header{display:flex;gap:.65rem;align-items:center;font-size:1.1rem;font-weight:750;letter-spacing:-.02em;margin-bottom:1.2rem}
+header svg{width:2.4rem;height:2.4rem}
+article{border:1px solid #375273;background:#12223b;border-radius:1.4rem;overflow:hidden;box-shadow:0 1.25rem 4rem #0003}
+section{padding:clamp(1rem,5vw,2rem)}
+.eyebrow{color:#89edd8;font-size:.8rem;font-weight:750;letter-spacing:.12em;text-transform:uppercase}
+h1,h2,p{margin:0}
+h1{font-size:clamp(1.65rem,6vw,2.4rem);line-height:1.18;letter-spacing:-.035em;margin:.4rem 0}
+h2{font-size:1.2rem;margin:1.3rem 0 .6rem}
+p,li{color:#cfdaef}
+strong{color:#fff}
+.address{padding:1rem;border-radius:.85rem;background:#08172b;border:1px solid #385271;margin-top:1.3rem}
+label{display:block;font-weight:650}
+textarea{display:block;resize:none;width:100%;height:3.4em;background:none;border:0;color:#e3eaff;font:1rem/1.45 ui-monospace,monospace;overflow-wrap:anywhere;margin:.45rem 0;padding:0}
+button{font:inherit;font-weight:700;cursor:pointer;padding:.65rem 1rem;color:#072927;background:#85f0d6;border:0;border-radius:.65rem;width:100%}
+button:hover{background:#b8ffe8}
+:focus-visible{outline:3px solid #ffcb82;outline-offset:3px}
+#feedback:not(:empty){margin-top:.6rem;color:#b5ffef}
+ol{margin:0;padding-left:1.4rem}
+li{padding-left:.35rem}
+li+li{margin-top:.65rem}
+li::marker{color:#89edd8;font-weight:700}
+small{display:block;border-top:1px solid #385271;margin-top:1.3rem;padding-top:1rem;color:#b4c4dd;font-size:.9rem}
+footer{margin:1rem;text-align:center;color:#b4c4dd;font-size:.95rem}
+a{color:#96efde;text-underline-offset:.2em}
+</style>
+</head>
+<body>
+<main>
+<header>
+<svg viewBox="0 0 42 42" aria-hidden="true">
+  <rect width="42" height="42" rx="12" fill="#214468"/>
+  <path d="M16 12L5 9v8l11-2m10-3 11-3v8l-11-2" fill="#ffcf80"/>
+  <path d="M14 10l7-5 7 5zM16 17h10l2 14H14z" fill="#f4f7ff"/>
+  <path d="M16 22l10-4 1 5-12 4z" fill="#fc826d"/>
+  <path d="M18 12h6v4h-6z" fill="#ffcf80"/>
+  <path d="M6 33q4-4 8 0t8 0 8 0 6-1" stroke="#85f0d6" stroke-width="3" fill="none"/>
+</svg>
+Game Harbor
+</header>
+<article>
+<section id="invalid">
+  <div class="eyebrow">Minecraft Java invitation</div>
+  <h1>Check your invite link</h1>
+  <p>Open the full link your host sent, including everything after the #. If it still won’t open, ask for a new link.</p>
+  <noscript>Enable JavaScript to read the invitation on this device.</noscript>
+</section>
+<section id="invite" hidden>
+  <div class="eyebrow">Minecraft Java invitation</div>
+  <h1 id="pack"></h1>
+  <p>Minecraft 1.12.2 · Forge 14.23.5.2860</p>
+  <div class="address">
+    <label for="hostname">Server address</label>
+    <textarea id="hostname" rows="2" readonly spellcheck="false" autocapitalize="none"></textarea>
+    <button id="copy" type="button">Copy server address</button>
+    <p id="feedback" role="status"></p>
+  </div>
+  <h2>Join on your gaming PC</h2>
+  <p>Using Preview 25? In Game Harbor, choose <strong>Join game → Paste invite link</strong> and paste the full private link from your friend to review the pack. Or follow these steps.</p>
+  <ol>
+    <li>New to this PC? Install <a href="https://boof.life/downloads/" rel="noreferrer noopener">Game Harbor</a> and Prism Launcher. Open Prism once to finish its first-time setup.</li>
+    <li>Already have this exact pack? Skip to step 4. Otherwise, close Minecraft and Prism Launcher. In Game Harbor, open <strong>World tools → Prism instances → Find &amp; install modpacks</strong>.</li>
+    <li>Choose <strong>Technic</strong>, then <strong id="review"></strong>. If you trust the publisher, choose <strong>Install new instance</strong>. If your version of Game Harbor doesn’t have Technic yet, install the exact release shown above through Technic Launcher. Mods can run code on your PC.</li>
+    <li>Sign in to Minecraft Java in Prism and launch the matching profile. Choose <strong>Multiplayer → Direct Connection</strong>, paste the server address and select <strong>Join Server</strong>.</li>
+  </ol>
+  <small>Keep this link private. The address lasts up to two hours and stops working when the host ends sharing. This page can’t check whether the server is online. If you can’t join, ask the host to check your Java name on the approved list or send a fresh link.</small>
+</section>
+</article>
+<footer>Technic support requires a compatible preview of Game Harbor.</footer>
+</main>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+function showInvite() {
+  // v1 is only for temporary relay names (lowercase Go rand.Text) and these two fixed releases.
+  const match = !location.search && /^#v1\/([a-z2-7]{26}\.play\.boof\.life)\/1\.12\.2\/(tekkit-2|hexxit-ii)$/.exec(location.hash);
+  const pack = match ? (match[2] === 'tekkit-2' ? 'Tekkit 2 1.2.6' : 'Hexxit II 1.6.1') : '';
+  el('hostname').value = match ? match[1] : '';
+  el('pack').textContent = pack;
+  el('review').textContent = pack ? 'Review ' + pack : '';
+  el('feedback').textContent = '';
+  el('invalid').hidden = !!match;
+  el('invite').hidden = !match;
+}
+el('copy').addEventListener('click', async () => {
+  const field = el('hostname'), host = field.value;
+  if (!host) return;
+  try {
+    await navigator.clipboard.writeText(host);
+    if (field.value === host) el('feedback').textContent = 'Server address copied.';
+  } catch {
+    if (field.value !== host) return;
+    field.focus();
+    field.select();
+    el('feedback').textContent = 'Address selected. Use your device’s Copy command.';
+  }
+});
+window.addEventListener('hashchange', showInvite);
+showInvite();
+</script>
+</body>
+</html>

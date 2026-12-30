@@ -27,6 +27,28 @@ type dedicatedCopy struct {
 
 const dedicatedKeep = 6
 
+func validRetention(keep int) bool {
+	return keep == dedicatedKeep || keep == 12 || keep == 24
+}
+
+// An unreadable limit suspends rotation without affecting pins or the save.
+func dedicatedRetention(room string) int {
+	path := filepath.Join(room, "retention.json")
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return dedicatedKeep
+	}
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 128 {
+		return 0
+	}
+	raw, err := os.ReadFile(path)
+	var keep int
+	if err != nil || json.Unmarshal(raw, &keep) != nil || !validRetention(keep) {
+		return 0
+	}
+	return keep
+}
+
 // Kept beside the backups folder, because that folder may hold only snapshots.
 type dedicatedKept struct {
 	Baseline int // Snapshots up to this one predate clean-up. Never remove them.
@@ -75,13 +97,14 @@ func startKeeping(room string) error {
 	return writeValheim(keptFile(room), kept)
 }
 
-// cleanSnapshots keeps the newest six, the pinned ones and any from before
+// cleanSnapshots keeps the selected number of recent saves, the pinned ones and any from before
 // clean-up existed. The newest is the world itself, so it always stays.
 func cleanSnapshots(room string) {
 	keptMu.Lock()
 	defer keptMu.Unlock()
 	kept, found, err := readKept(room)
-	if !found || err != nil {
+	keep := dedicatedRetention(room)
+	if !found || err != nil || keep == 0 {
 		return
 	}
 	made := snapshotNumbers(filepath.Join(room, "backups"))
@@ -93,7 +116,7 @@ func cleanSnapshots(room string) {
 		if number <= kept.Baseline || slices.Contains(kept.Pinned, name) {
 			continue
 		}
-		if n++; n > dedicatedKeep {
+		if n++; n > keep {
 			// Move it out first, so a half-removed snapshot is never resumed.
 			gone := filepath.Join(room, "removed-"+name)
 			if os.Rename(filepath.Join(room, "backups", name), gone) == nil {

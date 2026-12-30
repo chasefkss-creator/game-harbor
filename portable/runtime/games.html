@@ -243,7 +243,7 @@ footer { padding-top: 19px; margin-top: 14px; border-top: 1px solid var(--line);
     <noscript>Enable JavaScript to view and save game addresses.</noscript>
     <section id="community" aria-labelledby="communityHeading">
       <h2 id="communityHeading">Friends &amp; chat</h2>
-      <p>Invite Game Harbor friends or, on supported communities, choose Guest access to share your running Minecraft world with players who only have the game.</p>
+      <p>For friends in another home, open Friends &amp; chat and sign in online. Invite a Game Harbor friend directly, or choose Guest access for someone with just Minecraft Java if your community supports it. Neither option needs router changes or the manual addresses below.</p>
       <div class="choices">
         <button id="openCommunity" type="button" disabled>Open Friends &amp; chat</button>
         <button id="stopCommunity" type="button" hidden>Stop Friends &amp; chat</button>
@@ -520,7 +520,7 @@ footer { padding-top: 19px; margin-top: 14px; border-top: 1px solid var(--line);
     try {
       const response = await fetch(path, {
         method: 'POST', headers: {'Content-Type':'application/json'},
-        redirect:'error', mode:'same-origin', body:JSON.stringify(values)
+        redirect:'error', mode:'same-origin',referrerPolicy:'same-origin', body:JSON.stringify(values)
       });
       const result = await response.json();
       if (!response.ok || result.saved !== true) {

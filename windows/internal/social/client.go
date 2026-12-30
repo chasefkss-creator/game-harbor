@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"gameharbor/windows/internal/launcher"
 	"net"
 	"net/netip"
 	"os"
@@ -18,6 +19,10 @@ import (
 const PublicCommunity = "GH7/155.138.135.102:18880/20d829e8e7e5d743d695430260c76afcfdb4d6f96b57d759f892a568f75b7249/public-register-v1"
 
 type Client struct {
+	choice playerChoice
+	direct *directJob
+	// Technic is wired only by the two local desktop apps.
+	Technic TechnicJob
 	// LANHost returns the current saved and verified home IPv4, or "" when paused.
 	LANHost func() string
 	// Exclude a managed server even before its room is ready to report.
@@ -26,12 +31,16 @@ type Client struct {
 	GameRunning func(Room) bool
 	// MinecraftRunning must check the live local session, address and requested access mode.
 	MinecraftRunning func(room Room, anyone bool) bool
+	// MinecraftPlayers returns who the live local session reported as joined, or
+	// false when it cannot say. The names are never sent to the community.
+	MinecraftPlayers func(room Room) ([]string, bool)
 	sharing          *mcShare
 	lookup           func(ctx context.Context, network, host string) ([]netip.Addr, error) // tests only
 	checks           guestChecks
 	listeners        func() ([]localListener, error) // tests only
 	outgoing         bool
 	pack             *localPack
+	launch           *prismRequest
 	// Companion disables all local hosting, game launch and relay listeners.
 	// Set it before the first Handle call and leave it fixed for the client's lifetime.
 	Companion bool
@@ -43,6 +52,11 @@ type Client struct {
 	beat      context.CancelFunc
 }
 type Screen struct {
+	PlayerCount       string `json:",omitempty"`
+	owner             string
+	PlayerReview      *PlayerReview  `json:",omitempty"`
+	LocalVersions     []string       `json:",omitempty"`
+	Direct            *DirectStatus  `json:",omitempty"`
 	LANEnabled        bool           `json:",omitempty"`
 	LANSearched       bool           `json:",omitempty"`
 	LANChoices        []LANChoice    `json:",omitempty"`
@@ -60,14 +74,19 @@ type Screen struct {
 	Comparison        *ModComparison `json:",omitempty"`
 	pendingComparison func() (ModComparison, error)
 
+	PrismLaunch  *PrismLaunch `json:",omitempty"`
+	WorkshopPort uint16       `json:",omitempty"` // Linux owner dashboard, from the local report only
+	NeedPrism    bool         `json:",omitempty"`
 	PackJob      *PackProgress
 	Profiles     []Installation
 	SteamStatus  string            `json:",omitempty"`
 	JoinProblems map[string]string `json:",omitempty"`
 	Links        map[string]string `json:",omitempty"` // relay link states by invite ID
+	Joined       map[string]string `json:",omitempty"` // what this PC's server says, by invite ID
 	Connection   string            `json:",omitempty"` // answer to testConnection
 	View
 	Rooms                                []Room
+	HomeSessions                         []string `json:",omitempty"`
 	Hosted                               bool
 	LocalOnly, Alternate, HasAlternative bool
 	Code                                 string
@@ -83,10 +102,15 @@ func (c *Client) Close() {
 	}
 }
 func (c *Client) stop() {
+	c.choice.discard()
+	if c.direct != nil {
+		c.direct.stop()
+	}
 	c.lan.reset()
 	c.stopSharing()
 	c.outgoing = false
 	c.dropPack()
+	c.launch = nil
 	if c.beat != nil {
 		c.beat()
 		c.beat = nil
@@ -108,6 +132,9 @@ func (c *Client) RefreshHost(rooms []Room) (bool, error) {
 	return c.outgoing, err
 }
 func (c *Client) Handle(q Request, rooms []Room) (Screen, error) {
+	if q.Op == "gameStatus" {
+		return c.gameStatus(q.ID)
+	}
 	if q.Op == "testConnection" && !c.Companion {
 		// Reads the saved login only, so a slow test holds nothing else up.
 		code, e := c.testConnection()
@@ -115,8 +142,98 @@ func (c *Client) Handle(q Request, rooms []Room) (Screen, error) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.handle(q, rooms, false)
+	var s Screen
+	var err error
+	if j := c.direct; j != nil && q.ID != "" && q.ID == j.invite.ID && j.snapshot().State != "done" {
+		switch q.Op {
+		case "cancelPack":
+			j.stop()
+		case "installPack", "play", "reviewPack":
+			return Screen{}, errors.New("Finish or cancel this Game Harbor launch first.")
+		}
+	}
+	switch q.Op {
+	case "versionsDirect":
+		if c.Companion || !launcher.Enabled() {
+			return Screen{}, denied
+		}
+		return Screen{LocalVersions: launcher.LocalVersions()}, nil
+	case "statusDirect":
+		// Solo launches can progress during a community outage. Never expose
+		// another signed-in player's details through this offline status endpoint.
+		if c.Companion || !launcher.Enabled() {
+			return Screen{}, denied
+		}
+		d := DirectStatus{}
+		if j := c.direct; j != nil && j.owner == "" && j.invite.ID == "" {
+			d = j.snapshot()
+		}
+		return Screen{Direct: &d}, nil
+	case "clearPlayer":
+		if c.Companion || !launcher.Enabled() {
+			return Screen{}, denied
+		}
+		// The signed-in community may be offline. Clearing never needs a network call.
+		if c.direct != nil {
+			c.direct.stop()
+		}
+		c.choice.discard()
+		return Screen{PlayerReview: &PlayerReview{}}, nil
+	case "reviewPlayer", "confirmPlayer":
+		if c.Companion || !launcher.Enabled() {
+			return Screen{}, denied
+		}
+		s, err = c.handle(Request{Op: "poll"}, rooms, false)
+		if err == nil {
+			err = c.choosePlayer(q, &s, launcher.ReviewLink)
+		}
+	case "startDirect", "confirmDirect", "cancelDirect":
+		if c.Companion || !launcher.Enabled() {
+			return Screen{}, denied
+		}
+		needsInvite := q.Op == "startDirect" && q.ID != "" || q.Op == "confirmDirect" && c.direct != nil && c.direct.invite.ID != ""
+		if needsInvite || (q.Op != "cancelDirect" && c.choice.active()) {
+			s, err = c.handle(Request{Op: "poll"}, rooms, false)
+			if err != nil {
+				return Screen{}, err
+			}
+		}
+		err = c.directAction(q, &s)
+	default:
+		s, err = c.handle(q, rooms, false)
+	}
+	if !c.Companion && launcher.Enabled() {
+		if err == nil && (s.owner != "" || q.Op == "poll") {
+			if j := c.direct; j != nil && j.owner != "" {
+				if j.owner != s.owner {
+					j.stop()
+				} else if j.invite.ID != "" {
+					i, d, e := c.localGame(&s, j.invite.ID)
+					if (e != nil || i != j.invite || d != j.dest) && !j.reconnecting(&s) {
+						j.stop()
+					}
+				}
+			}
+			s.PlayerReview = c.choice.review(s.owner, time.Now())
+		}
+		s.Direct = &DirectStatus{}
+		if c.direct != nil {
+			status := c.direct.snapshot()
+			s.Direct = &status
+		}
+		if s.PackJob != nil && s.PackJob.Loader == "fabric" && s.PackJob.State == "review" {
+			s.PackJob.DirectDigest = s.PackJob.receipt
+		}
+	}
+	return s, err
 }
+
+// A UDP relay needs a password-protected launch verified by the local
+// supervisor. A home invite only passes along a LAN address.
+func (c *Client) canRelay(r Room) bool {
+	return !udpGame(r.Game) || c.GameRunning != nil && c.GameRunning(r)
+}
+
 func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) {
 	var result Screen
 	if q.Op == "registerOnline" {
@@ -313,6 +430,9 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 				if !valid(r.Address, 100) {
 					return result, errors.New("Getting join details. Wait for the game server to be ready and try again.")
 				}
+				if q.Room.Relay && !c.canRelay(r) {
+					return result, errors.New("Start a password-protected Online world before inviting friends across homes.")
+				}
 				if r.Game == "Valheim" && q.Room.Relay {
 					return result, errors.New("Use a Crossplay join code for Valheim.")
 				}
@@ -335,7 +455,7 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 		found := false
 		for _, invite := range inbox.Invites {
 			if invite.ID == q.ID && invite.To == inbox.Me.Name && !invite.Accepted {
-				if invite.Room.Relay || (invite.Room.Game == "Minecraft" && sessionPin.MatchString(invite.Room.Session)) {
+				if invite.Room.Relay || verifiedTechnic(invite.Room) != "" || (invite.Room.Game == "Minecraft" && sessionPin.MatchString(invite.Room.Session)) {
 					return result, errors.New("Accept this invitation on the gaming PC that will install and play.")
 				}
 				found = true
@@ -416,13 +536,24 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 		}
 	}
 	result.View = v
+	if v.Me.Name != "" && l.Token != "" && l.Pin != "" {
+		result.owner = hash(l.Pin + "|" + hash(l.Token) + "|" + v.Me.Name)
+	}
 	result.Rooms = rooms
+	for _, r := range rooms {
+		if !c.canRelay(r) {
+			result.HomeSessions = append(result.HomeSessions, r.Session)
+		}
+	}
 	if err := c.shareState(l, local, &result); err != nil {
 		return result, err
 	}
 	c.checkGuest(l, local.Op, &result)
 	if !c.Companion {
 		c.syncBridges(l, &result, asked)
+		if !hostOnly {
+			c.syncJoined(&result)
+		}
 	}
 	// The page reads Links. An invite whose link changed is still the same
 	// invite, and pack setup compares them.
@@ -433,7 +564,8 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 		if hostOnly {
 			return result, nil
 		}
-		if err := c.syncPack(local, &result); err != nil {
+		c.syncLaunch(&result)
+		if err := c.syncPack(local, &result, asked); err != nil {
 			return result, err
 		}
 	}
@@ -442,7 +574,8 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 		return result, e
 	}
 	if local.Op == "play" || local.Op == "matches" {
-		return result, c.playLocal(local, &result)
+		e = c.playLocal(local, &result)
+		return result, e
 	}
 	if steamOp(local.Op) {
 		if c.Companion {

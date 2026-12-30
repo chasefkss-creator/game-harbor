@@ -29,7 +29,16 @@ func friendsTarget(value string, n preflight.Network, first bool) (string, error
 	return "", errors.New("Use a private Friends or Game Night invitation from a Game Harbor host on your selected home network.")
 }
 
+// The invitation page checks the exact link. This only tells it apart from a
+// home invitation, so a guest who pastes it here learns what to do instead.
+var playURL = regexp.MustCompile(`^https://boof\.life/play/?(?:#|$)`)
+
+var errPlayLink = errors.New("Open Join game → Paste invite link to review this Minecraft invite. You can also open the link in your browser.")
+
 func (a *app) openFriends(value string) error {
+	if playURL.MatchString(strings.TrimSpace(value)) {
+		return errPlayLink
+	}
 	conf, e := preflight.Load(a.home)
 	if e != nil || preflight.ValidateNetwork(conf.Network) != nil {
 		return errors.New("Select your home network first.")

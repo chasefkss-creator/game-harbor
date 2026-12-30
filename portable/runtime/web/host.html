@@ -246,8 +246,8 @@ dialog p{color:var(--muted);overflow-wrap:anywhere}
 #dedicated #dsProblem{color:#ffc9d5}
 #dsPreview{padding:12px;border:1px solid var(--stroke);border-radius:12px;background:var(--layer)}
 #dedicated #dsInvite{flex:1 1 155px;width:auto;margin:0}
-#dsWorkshop>summary:after{content:"⌄";margin-left:8px}
-#dsWorkshop[open]>summary:after{transform:rotate(180deg)}
+#dsWorkshop>summary:after,#dsRooms details>summary:after{content:"⌄";margin-left:8px}
+#dsWorkshop[open]>summary:after,#dsRooms details[open]>summary:after{transform:rotate(180deg)}
 #dsWorkshop #dsSteam{border:1px solid #41436c;border-radius:14px;padding:14px;margin-bottom:14px;background:#1b203b}
 #dsWorkshop a{color:#dbc8ff;font-size:.94rem;text-underline-offset:3px}
 #dsWorkshop .steamHead{justify-content:space-between;margin-bottom:12px}
@@ -591,6 +591,13 @@ main .game:focus-visible{outline:3px solid #c7aeff;outline-offset:3px}
 #joinGuide{display:none}
 #joinGuide[open]{display:block;margin:20px 0}
 #packInfo{display:block;line-height:1.5;color:#bfcae9;margin-bottom:12px;overflow-wrap:anywhere}
+#technicReview{margin:12px 0;padding:14px;background:#1b233c;border:1px solid #414f72;border-radius:14px;font-size:15px;line-height:1.5;overflow-wrap:anywhere}
+#technicReview strong{color:#a7f2da}
+#technicReview p{margin:6px 0;color:#d4d9ef}
+#technicReview label{display:flex;gap:9px;align-items:baseline;margin-top:9px}
+#technicReview input{accent-color:#b999ff;flex:none}
+#technicReview a{color:#d5c3ff}
+#technicProgress{font-weight:600}
 #editionLinks{justify-content:flex-start;align-items:center;gap:14px;margin:0 0 14px;padding:3px 0;background:none;border:0}
 #editionLinks a,#editionLinks button{font-size:14px;font-weight:550;padding:2px;color:#cbb6ff}
 #editionLinks #pickVanilla{display:none}
@@ -601,6 +608,38 @@ main .game:focus-visible{outline:3px solid #c7aeff;outline-offset:3px}
 @media(max-width:760px){.harborBar .profile{display:flex}.harborBar .profile b{display:block}.harborBar #profile{max-width:36vw}.harborBar #profile span{width:28px;height:28px}.harborNav>details>summary{padding-inline:0}#recent .thumb{width:46px;height:42px}#recent button{padding:12px;gap:12px}#recent button b{display:none}}
 @media(max-width:510px){#savedServers h2{font-size:19px}.harborBar #profile b{display:none}.harborBar .brand{font-size:18px}#create.settings #setupTitle{font-size:20px}.harborBar{column-gap:8px}#recent .thumb{display:block}#recent .thumb canvas{display:block}}
 
+
+#savedFind{margin:10px 0 14px;display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+#savedFind input{max-width:100%;width:min(100%,380px);min-height:42px;box-sizing:border-box;padding:9px 12px;background:#141832;color:#f4efff;border:1px solid #5b6287;border-radius:9px;font-size:16px}
+#savedFind input:focus-visible{outline:2px solid #ac93ff}
+#savedFind small{font-size:14px;color:#c6cce6}
+#savedFind[hidden],#savedList .savedRow[hidden]{display:none}
+#hostEntry{display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:14px 16px;border-radius:14px;border:1px solid #424b71;background:linear-gradient(110deg,#182b40,#252043);margin:0 0 14px}
+#hostEntry p{flex:1 1 270px;margin:0;color:#d1d9f3;font-size:14px;line-height:1.5}
+#hostEntry strong{display:block;color:#fff;font-size:16px}
+#hostEntry .nightButton{flex:1 0 auto}
+#create.settings #hostEntry,#hostEntry[hidden]{display:none}
+#startGuide{margin:0 0 16px;border:1px solid #494869;border-radius:14px;background:#1b2038;color:#eeeafa;font-size:15px;text-align:left}
+#startGuide>summary{display:list-item;cursor:pointer;padding:12px 16px;line-height:1.45;font-weight:650;color:#d5c8ff;list-style:revert}
+#startGuide>summary::marker{color:#ba9cff}
+#startGuide>summary:after{content:none}
+#startGuide>summary:focus-visible,#startGuide button:focus-visible{outline:3px solid #aaeff1;outline-offset:2px}
+#startGuide>p{margin:0 16px 14px;color:#d8d9ef;font-size:15px;line-height:1.55}
+#startGuide>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));gap:8px;padding:0 12px 12px}
+#startGuide button{display:block;min-height:68px;width:100%;height:auto;text-align:left;border-radius:10px;border:1px solid #41496a;background:#292f50;color:white;white-space:normal;padding:12px;font-size:15px;line-height:1.4;cursor:pointer}
+#releaseCheck{margin:0 14px 14px;padding-top:10px;border-top:1px solid #494869}
+#releaseCheck select,#startGuide #releaseCheck button{display:inline-block;width:auto;max-width:100%;min-height:42px;padding:8px 12px;margin:0;vertical-align:middle}
+#releaseBadge:not(:empty){color:#8beacf;font-size:14px}
+#releaseCheck .autoNotice{display:flex;gap:9px;align-items:center;font-size:14px;margin-top:7px}
+#releaseCheck .autoNotice input{width:19px;height:19px;min-width:19px;appearance:auto;accent-color:#a58dff}
+#releaseCheck label{display:inline-block;max-width:100%;margin:0 8px 6px 0}
+#releaseCheck select{appearance:auto;height:42px;margin-left:4px}
+#startGuide #releaseCheck [role=status]:not(:empty){color:#eeeafa;margin:10px 0;line-height:1.5}
+#startGuide #releaseCheck [hidden]{display:none}
+#startGuide small{display:block;font-size:14px;font-weight:400;color:#c7cee6;margin-top:4px}
+#startGuide button:hover{border-color:#a395ef;background:#343961}
+#create.settings #startGuide,#startGuide[hidden]{display:none}
+@media(max-width:1000px){.harborBar{flex-wrap:wrap;height:auto}.harborNav{min-height:46px;flex-wrap:wrap}}@media(max-width:575px){.harborNav{height:auto;gap:6px}.harborNav>button,.harborNav>a,.harborNav>details>summary{font-size:12px;min-height:38px}}
 </style></head>
 <body>
 <svg style="position:absolute;width:0;height:0" xmlns="http://www.w3.org/2000/svg">
@@ -647,6 +686,7 @@ main .game:focus-visible{outline:3px solid #c7aeff;outline-offset:3px}
 Game Harbor</div>
 <nav class="harborNav" aria-label="Main">
 <button id="serversHome" aria-current="page"><svg class="servers" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.2M7 17h.2"/></svg>Servers</button>
+<button id="joinNav" hidden>Join game</button>
 <a id="friendsNav" href="/friends"><svg class="chat" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 11c0 4.8-4.1 8.5-9.1 8.5a10 10 0 0 1-4.1-.8L3 20l1.25-4.5A8.2 8.2 0 0 1 3 11a9 8.5 0 0 1 18 0Z"/><path d="M8.5 11h.1m3.3 0h.1m3.3 0h.1"/></svg><span>Friends</span></a>
 <details id="owner"><summary><svg class="tools" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M17.5 14v7m-3.5-3.5h7"/></svg>World tools<svg class="drop" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></summary>
 <div class="harborMenu">
@@ -684,6 +724,7 @@ Game Harbor</div>
   <div class="line"><h1 id="requestTitle">My requests</h1>
     <button class="new" id="new"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>New server</button>
   </div>
+  <div id="joinStatus" role="status"></div>
   <div id="list" aria-live="polite"></div>
 </section>
 <section id="create" hidden>
@@ -722,16 +763,41 @@ Game Harbor</div>
 <h1>Host a server</h1><p>Choose a game to get started.</p></div>
 <button id="change" class="mobile"><svg viewBox="0 0 24 24"><path d="m14 5-7 7 7 7"/></svg>Servers</button>
 <h1 class="mobile setupTitle" id="setupTitle"></h1>
+<section id="hostEntry" aria-label="Hosting options" hidden>
+  <p><strong>Play with friends</strong>Sign in for online invites or host on your home network as a guest. Minecraft still requires a game account.</p>
+  <button type="button" id="hostLogin" class="nightButton primary">Sign in or create account</button>
+  <button type="button" id="hostGuest" class="nightButton">Continue as guest</button>
+</section>
+<details id="startGuide" hidden>
+  <summary>Getting started &amp; updates <span id="releaseBadge" role="status"></span></summary>
+  <p><strong>Host for friends</strong> · Choose a game below, name your world and start the server. Invite friends once it’s ready. Stop the server before closing Game Harbor.</p>
+  <div>
+    <button type="button" data-start="friends">Join a friend →<small>Find an invitation in Friends &amp; chat and review the game or modpack.</small></button>
+    <button type="button" data-start="prism">Play Minecraft →<small>Open a Prism instance, manage mods or check why a launch failed.</small></button>
+    <button type="button" data-start="backups">Protect a world →<small>Back up a save or restore a separate copy before making changes.</small></button>
+  </div>
+  <section id="releaseCheck" aria-label="Game Harbor updates">
+    <label>Release channel <select><option value="preview">Preview</option><option value="stable">Stable</option></select></label>
+    <button type="button" data-release="check">Check for updates on GitHub</button>
+    <small>You’re running Preview 25 (in testing). Checking does not install anything.</small>
+    <label class="autoNotice"><input type="checkbox" disabled data-release="notify">Check this channel on GitHub when the dashboard opens</label>
+    <small role="status"></small>
+    <button type="button" data-release="open" hidden>View release on GitHub ↗</button>
+  </section>
+</details>
 <div class="games" role="group" aria-label="Game"></div>
 <section id="savedServers"><div class="line"><h2>My servers</h2><button class="history" id="history" aria-label="My requests" title="My requests" hidden><svg viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 1.5 7M12 7v5l4 2"/></svg><b>My requests</b></button>
+</div><div id="savedFind" hidden>
+  <input id="savedQuery" type="search" placeholder="Find a saved server or game" aria-label="Find a saved server or game" autocomplete="off">
+  <small id="savedCount" role="status"></small>
 </div><div id="recent"></div></section>
 <div class="recommended" id="mcQuick" hidden>
 <h2>New world on this PC</h2>
 <p>Vanilla survival · Easy · 6 players · 4 GB · Until stopped. Missing Java may download automatically. Anyone on your network with the address and a Minecraft account can join. No public invite.</p>
 <p id="mcQuickNote" role="status"></p>
 <a id="mcQuickSetup" class="nightButton" href="/minecraft" hidden>Set up Minecraft</a>
-<button type="button" class="nightButton primary" id="mcRecommended" disabled>Start with recommended settings</button>
-<small>For saved worlds or custom settings, use the controls below.</small>
+<button type="button" class="nightButton primary" id="mcRecommended" disabled>Start survival without mods</button>
+<small>For mods, choose Find a modpack below. For a saved world or custom settings, use the controls below.</small>
 </div>
 <p id="reason" role="status"></p><a class="nightButton" id="setUpJava" hidden href="/minecraft">Set up Minecraft</a>
 <button id="next" class="submit mobile">Continue<svg viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
@@ -805,7 +871,7 @@ Game Harbor</div>
 <p>Standard · 8 players · No mods. Home network · Until stopped. No password. Anyone who can reach the game ports can join. Keep port forwarding off.</p>
 <p id="dsQuickNote" role="status"></p>
 <button type="button" class="nightButton primary" id="dsRecommended" disabled>Start with recommended settings</button>
-<button type="button" class="nightButton primary" id="dsInviteStep" hidden>Show invite options</button>
+<button type="button" class="nightButton primary" id="dsInviteStep" hidden>Invites &amp; server controls</button>
 <small>For saved worlds or custom settings, use the controls below.</small>
 </div>
 <div class="ds-grid" id="dsContent" hidden>
@@ -889,6 +955,13 @@ Game Harbor</div>
       <a href="/bedrock">Bedrock invites</a>
     </nav>
 <small id="packInfo" role="status" hidden></small>
+<section id="technicReview" hidden>
+  <strong id="technicTitle"></strong>
+  <p id="technicPlayers"></p>
+  <label><input type="checkbox" id="technicTrust" autocomplete="off"> I trust this pack. Install the matching Prism client and server files and run third-party mods on this PC.</label>
+  <label><input type="checkbox" id="technicTerms" autocomplete="off"><span>I accept the <a href="https://www.minecraft.net/eula" target="_blank" rel="noopener noreferrer">Minecraft EULA</a> for this server.</span></label>
+  <p id="technicProgress" role="status"></p>
+</section>
 <details id="serverSettings"></details>
 </div>
 </div>
@@ -941,6 +1014,7 @@ Game Harbor</div>
   <h2 id="activeServerHeading">Active servers</h2>
   <p class="intro">Choose <b>How to join</b> beside a running server for the steps to follow in your game.</p>
   <div id="activeServerList"></div>
+  <p class="nightHelper" id="firewallHelp" hidden>Can’t join at home? Type <code>network</code> to check local ports, then <code>firewall</code> in the Game Harbor terminal on this PC to review and approve LAN rules for running servers.</p>
   <p id="activeServerError" role="alert" hidden></p>
 </section>
 <section id="serverControlPanels" aria-labelledby="serverControlHeading" hidden>
@@ -1035,6 +1109,7 @@ Game Harbor</div>
 </dialog>
 <script src="/art.js"></script>
 <script src="/harbor.js"></script>
+<script src="/prism-library.js"></script>
 <script src="/gale.js"></script>
 <script src="/valheim.js"></script>
 <script src="/dedicated.js"></script>
@@ -1075,7 +1150,7 @@ function selectGame(id) {
     button.setAttribute('aria-pressed', active);
   }
   $('setupTitle').textContent = gameName[id] || game?.name || '';
-  $('mcQuick').hidden = !(ownerMinecraft() && state.directStart);
+  $('mcQuick').hidden = true;
   const live = state.requests.some(r=>r.game==='minecraft' && ['starting','running','stopping'].includes(r.status));
   $('mcQuickSetup').hidden=!!game?.available || !!state.homePaused || live;
   $('mcRecommended').disabled = !game?.available || live || !!state.homePaused || document.body.hasAttribute('aria-busy');
@@ -1113,9 +1188,24 @@ function selectGame(id) {
 // Prepared packs are verified, local server profiles. Never request their metadata as a guest.
 let packRevision = '', javaRelease = '', packOwner = false, packGeneration = 0;
 let packProfiles = [], packDownloads = [], javaReleases = [], packError = '', versionError = '';
+let technicOffers = [], installing = null;
+let customMemory = false, suggestedMemory = false;
+$('serverSettings').addEventListener('change', event => {
+  if (['ram_gb','preset'].includes(event.target.id)) customMemory = true;
+});
+const offerKey = offer => 'host-pack=' + offer.project;
+const selectedOffer = () => technicOffers.find(offer => offerKey(offer) === packRevision);
+const matchesOffer = (pack, offer) => pack?.state === 'ready' && pack.technic && !pack.clientOnly &&
+  pack.project === offer.project && pack.release === offer.release && pack.version === offer.version &&
+  pack.loader === offer.loader && /^[a-f0-9]{64}$/.test(pack.revision);
 const minecraftDefault = () => state.games.find(game => game.id === 'minecraft')?.version || '';
 const ownerMinecraft = () => state?.owner && selected === 'minecraft';
 const selectedPack = () => ownerMinecraft() && packProfiles.find(p => p.revision === packRevision);
+const currentOffer = () => selectedOffer() || technicOffers.find(o => matchesOffer(selectedPack(), o));
+function quickMinecraftAvailable() {
+  return ownerMinecraft() && state.directStart && !packRevision && $('world').value === 'new' &&
+    (!javaRelease || javaRelease === minecraftDefault()) && Number($('hours').value) === 0;
+}
 
 function compatibleWorld(request) {
   if (!ownerMinecraft() || !packRevision) return !request.modpack || request.modpack === 'vanilla';
@@ -1129,17 +1219,100 @@ function packChoices() {
     return new Option(p.title + ' · ' + p.version + (duplicate ? ' · ' + p.revision.slice(0,7) : ''), p.revision);
   });
   const downloads = packDownloads.map(d => new Option('Review download · ' + d.title, 'download=' + d.project + '.' + d.release));
-  picker.replaceChildren(new Option('Vanilla',''), ...profiles, ...downloads, new Option('Find a modpack…','browse'),
+  const offers = technicOffers.filter(offer => !packProfiles.some(p => matchesOffer(p, offer)) || offerKey(offer) === packRevision)
+    .map(offer => new Option(offer.title + ' · ' + offer.release + ' · Install', offerKey(offer)));
+  if (packRevision.startsWith('host-pack=') && !selectedOffer()) offers.push(new Option('Server pack unavailable', packRevision));
+  picker.replaceChildren(new Option('Vanilla',''), ...profiles, ...offers, ...downloads, new Option('Find a modpack…','browse'),
     new Option('Manage my mods…','mods'));
   picker.value = packRevision;
 }
 
+$('technicTrust').onchange = $('technicTerms').onchange = updatePackVersion;
+async function startTechnic(offer, body) {
+  if (installing || !$('technicTrust').checked || !$('technicTerms').checked) return;
+  ++packGeneration;
+  const task = installing = {message:'Checking the matching Prism instance…'};
+  const controls = [$('world'), $('hours'), $('serverSettings')];
+  controls.forEach(field => field.inert = true);
+  const progress = text => {
+    if (task !== installing || !ownerMinecraft()) return;
+    task.message = $('technicProgress').textContent = text;
+  };
+  $('technicProgress').textContent = task.message;
+  updatePackVersion();
+  try {
+    if (typeof window.prepareMatchingClient !== 'function' ||
+        !window.harborServerPacks?.some(p => p.id === offer.project && p.version === offer.release))
+      throw Error('Matching client setup is unavailable. Reopen Game Harbor.');
+    const accepted = await api('/api/prepare-minecraft', {accept:true, profilesOnly:true});
+    if (!accepted.eula) throw Error('Could not save EULA acceptance.');
+    if (installing !== task) return;
+    await window.prepareMatchingClient(offer.project, progress);
+    if (installing !== task) return;
+    let profile = selectedPack();
+    if (!profile) {
+      progress('Downloading and verifying the server pack…');
+      const {job} = await api('/api/packs', {action:'prepare', project:offer.project, version:offer.release});
+      if (!job) throw Error('Could not start this download.');
+      while (installing === task) {
+        profile = await api('/api/packs', {action:'status', job});
+        if (profile.state !== 'preparing') break;
+        progress(profile.message || task.message);
+        await new Promise(resolve => setTimeout(resolve, 1200));
+      }
+    }
+    if (installing !== task) return;
+    if (!matchesOffer(profile, offer)) throw Error(profile?.state === 'failed' && profile.message ||
+      'Could not verify the requested server release. Try downloading it again.');
+    if (!ownerMinecraft() || currentOffer()?.project !== offer.project || state.homePaused) {
+      throw Error('Hosting settings changed. Review this pack before starting.');
+    }
+    packProfiles = [profile, ...packProfiles.filter(p => p.revision !== profile.revision)];
+    packRevision = profile.revision;
+    packError = '';
+    packChoices();
+    progress('Starting the server…');
+    await launchWorld($('submit'), {...body, modpack:'catalog', mod_revision:profile.revision});
+    $('technicTrust').checked = $('technicTerms').checked = false;
+    progress('');
+  } catch (error) {
+    progress(error.message || String(error));
+  } finally {
+    controls.forEach(field => field.inert = false);
+    if (installing === task) {
+      installing = null;
+      updatePackVersion();
+    }
+  }
+}
+
 function updatePackVersion() {
   if (!ownerMinecraft()) return;
+  $('mcQuick').hidden = !quickMinecraftAvailable();
   const pack = selectedPack(), field = $('javaVersion'), info = $('packInfo');
   const copy = $('world').value.startsWith('copy:') ?
     state.requests.find(r => r.id === $('world').value.slice(5)) : undefined;
-  const pinned = pack?.version || copy?.version;
+  const offer = currentOffer();
+  const requested = packRevision.startsWith('host-pack=');
+  const memory = $('ram_gb');
+  if (memory && !customMemory && !!offer !== suggestedMemory) {
+    const target = offer ? '6' : '4';
+    if (memory.value === (offer ? '4' : '6') && Array.from(memory.options).some(o => o.value === target)) {
+      memory.value = target;
+      suggestedMemory = !!offer;
+      updateSettings();
+    }
+  }
+  $('technicReview').hidden = !offer;
+  $('modpack').disabled = !!installing;
+  $('javaVersionField').hidden = requested && !offer;
+  if (offer) {
+    const name = offer.title + ' ' + offer.release;
+    $('technicTitle').textContent = name + ' · ' + offer.loader;
+    $('technicPlayers').textContent = 'Once the server starts, choose Join my server. Use Invite online to help friends set up ' + name + '.';
+    $('technicTrust').disabled = $('technicTerms').disabled = !!installing;
+  }
+  const pinned = pack?.version || offer?.version || copy?.version;
   const versions = pinned ? [pinned] : [...new Set([minecraftDefault(), ...javaReleases].filter(Boolean))];
   const version = pinned || javaRelease || minecraftDefault();
   const signature = JSON.stringify(versions);
@@ -1149,34 +1322,46 @@ function updatePackVersion() {
   }
   field.disabled = !!pinned || versions.length < 2;
   field.value = version;
-  const missing = packRevision && !pack ? 'This pack is no longer prepared. Choose another pack.' :
+  const missing = requested || pack?.technic ? (offer ? '' : 'This server pack is unavailable. Check your connection and reopen the pack.') :
+    packRevision && !pack ? 'This pack is no longer prepared. Choose another pack.' :
     !field.value ? 'Select an available Minecraft version.' : '';
   const details = pack ? 'Minecraft ' + pack.version + ' selected automatically. ' + (pack.message || (pack.clientOnly ? 'Client pack only. Your server will use matching vanilla Minecraft.' : pack.loader)) :
     copy ? 'A saved world keeps its original Minecraft version.' : versionError;
-  info.textContent = [missing, packError, details].filter(Boolean).join(' ');
+  info.textContent = [missing, packError, !offer && details].filter(Boolean).join(' ');
   setLaunchText(true);
+  if (pack) $('launchAction').textContent = pack.clientOnly ? 'Start vanilla server' : 'Start with this pack';
+  if (offer) {
+    $('launchAction').textContent = installing ? 'Setting up…' : 'Install and start server';
+    $('launchNote').textContent = 'Keep this page open during setup. Anyone on your home network with the address can join.';
+  }
   info.hidden = !info.textContent;
   const game = state.games.find(g=>g.id === 'minecraft');
   const profile = !!pack || version !== minecraftDefault();
   const available = profile ? (game?.profileReady ?? game?.available) : game?.available;
-  $('setUpJava').hidden = !!available || !!state.homePaused;
+  $('setUpJava').hidden = !!offer || requested || !!available || !!state.homePaused;
   $('setUpJava').href = pack ? '/minecraft#configure=' + pack.revision : '/minecraft';
-  $('reason').textContent = available || state.homePaused ? '' :
+  $('reason').textContent = offer || requested || available || state.homePaused ? '' :
     profile ? 'Open Set up Minecraft to accept the EULA for modpacks and other versions.' :
     game?.reason?.startsWith('Ask the host') ? 'Choose Set up Minecraft to prepare the default server.' : game?.reason;
-  if (!document.body.hasAttribute('aria-busy')) $('submit').disabled = !available || !!missing;
+  if (!document.body.hasAttribute('aria-busy')) $('submit').disabled = !!missing || (offer ?
+    !!installing || !!state.homePaused || !$('technicTrust').checked || !$('technicTerms').checked : !available);
 }
 
 function refreshPacks() {
-  if (!ownerMinecraft()) return;
+  if (!ownerMinecraft() || installing) return;
   const generation = ++packGeneration;
   api('/api/packs').then(data => {
     if (generation !== packGeneration || !state?.owner) return;
     packDownloads = data.downloads || [];
     packProfiles = data.profiles.filter(p => p.state === 'ready' && p.revision && p.version);
+    technicOffers = data.technic || [];
+    const offer = selectedOffer();
+    const ready = offer && !installing && packProfiles.find(p => matchesOffer(p, offer));
+    if (ready) packRevision = ready.revision;
     packError = '';
     packChoices();
-    updatePackVersion();
+    if (ready && ownerMinecraft()) selectGame('minecraft');
+    else updatePackVersion();
   }).catch(error => {
     if (generation !== packGeneration) return;
     packError = 'Could not refresh prepared packs. ' + error.message;
@@ -1207,13 +1392,16 @@ function configurePacks(id) {
   const show = state.owner && id === 'minecraft';
   $('packPicker').hidden = $('javaVersionField').hidden = !show;
   $('guestPack').hidden = show;
-  if (!show) $('packInfo').hidden = true;
+  if (!show) $('packInfo').hidden = $('technicReview').hidden = true;
   if (!state.owner && packOwner) {
     ++packGeneration;
     packOwner = false;
     packRevision = javaRelease = packError = versionError = '';
     packDownloads = [];
     packProfiles = [];
+    technicOffers = [];
+    installing = null;
+    $('technicTrust').checked = $('technicTerms').checked = false;
     javaReleases = [];
     $('modpack').replaceChildren();
     $('javaVersion').replaceChildren();
@@ -1228,7 +1416,7 @@ function configurePacks(id) {
 }
 
 $('modpack').onchange = () => {
-  if (!ownerMinecraft()) return;
+  if (!ownerMinecraft() || installing) return;
   const value = $('modpack').value;
   if (value === 'browse' || value === 'mods' || value.startsWith('download=')) {
     $('modpack').value = packRevision;
@@ -1236,6 +1424,8 @@ $('modpack').onchange = () => {
     location.assign(value.startsWith('download=') ? '/packs#' + value : value === 'browse' ? '/packs' : '/workshop');
     return;
   }
+  $('technicTrust').checked = $('technicTerms').checked = false;
+  $('technicProgress').textContent = '';
   packRevision = value;
   selectGame('minecraft');
 };
@@ -1244,6 +1434,7 @@ $('javaVersion').onchange = () => {
   updatePackVersion();
 };
 $('world').addEventListener('change', updatePackVersion);
+$('hours').addEventListener('change', updatePackVersion);
 window.addEventListener('focus', refreshPacks);
 window.addEventListener('pageshow', event => { if (event.persisted) refreshPacks(); });
 
@@ -1267,7 +1458,8 @@ $('setUpJava').addEventListener('click', () => {
 });
 function resumeSetup() {
   const choice = /^#configure=([a-f0-9]{64})$/.exec(location.hash);
-  if (!choice || !state.owner) return;
+  const offer = /^#(host-pack=[a-z0-9-]+)$/.exec(location.hash);
+  if ((!choice && !offer) || !state.owner) return;
   history.replaceState(null, '', location.pathname + location.search);
   let draft;
   try {
@@ -1275,7 +1467,8 @@ function resumeSetup() {
     sessionStorage.removeItem(draftKey);
   } catch {}
   $('create').classList.add('settings');
-  packRevision = choice[1];
+  packRevision = (choice || offer)[1];
+  packChoices();
   selectGame('minecraft');
   if (draft?.options && Date.now() - draft.at < 30*60*1000) {
     for (const id of ['world','preset','seed','pvp','monsters',...Object.keys(settingChoices)]) {
@@ -1284,6 +1477,7 @@ function resumeSetup() {
       else if (id === 'seed' && typeof value === 'string') field.value = value;
       else if (field.options && Array.from(field.options).some(o => o.value === String(value))) field.value = value;
     }
+    customMemory = draft.options.ram_gb != null;
     $('serverSettings').open = !!draft.expanded;
     updateSettings();
     updatePackVersion();
@@ -1432,12 +1626,13 @@ function requestCard(r, index) {
       <p>${state.owner ? esc(r.actor) + ' · ' : ''}${timeTag(r)}
         ${r.expires && (r.status === 'pending' || endsAt(r)) ? ' · ' + (r.status === 'pending' ? 'Expires ' : 'Ends ') + esc(when(r.expires)) : ''}
       </p>
+      ${r.status === 'running' && r.modpack === 'catalog' && r.pack_title && r.version === '1.12.2' && state.owner ?
+        '<button class="joinHosted nightButton primary">Join my server</button><p>Choose Invite online so friends can check and install '+esc(r.pack_title)+' from their invitation.</p>' : ''}
       ${r.message ? '<p>' + esc(r.message) + '</p>' : ''}
       ${saved && !resumable ? '<p>To resume this modded world, use Game Harbor on a Windows PC with direct start.</p>' : ''}
       ${r.status === 'running' ? '<div class="join">' + (r.address ?
         '<span>Home network</span><code>' + esc(r.address) + '</code><button class="copy">Copy address</button>' : '') +
-        (state.owner && r.game === 'minecraft' && r.address ? '<a href="/games#community">Invite online</a>' : '') +
-        (state.owner ? inviteActions(true, !!r.share) : '') + '</div>' : ''}
+        (state.owner ? inviteActions(r.game !== 'minecraft' || !!r.address, !!r.share, r.game === 'minecraft') : '') + '</div>' : ''}
     </div>
     ${active && r.status !== 'stopping' ? '<button class="stop">' + (r.status === 'pending' ? 'Cancel request' : 'Stop server') + '</button>' : ''}
     ${resumable ? '<button class="resume">Resume world</button>' : ''}
@@ -1481,13 +1676,23 @@ function render(data) {
   if (!state || JSON.stringify(state.settings) !== JSON.stringify(data.settings)) populateSettings(data.settings);
   const roleChanged = state?.owner !== data.owner;
   state = data;
+  const joinStatus = $('joinStatus');
+  if (joinStatus.dataset.server && !data.requests.some(r => r.id === joinStatus.dataset.server && r.status === 'running')) {
+    joinStatus.textContent = '';
+    delete joinStatus.dataset.server;
+  }
   $('homePaused').hidden = !data.owner || !data.homePaused;
-  if (roleChanged) renderActiveServers();
+  $('firewallHelp').hidden = !data.owner || data.homePaused;
+  if (roleChanged) { $('savedQuery').value=''; renderActiveServers(); }
   renderControls();
   $('joinGuide').hidden = false;
   $('arrivals').hidden = !data.owner || !data.new_players;
   $('arrivals').textContent = data.new_players===1 ? '1 new player to review →' : data.new_players+' new players to review →';
+  $('startGuide').hidden = !data.owner;
+  $('hostEntry').hidden = !data.owner || !!$('hostEntry').dataset.dismissed;
+  if (data.owner) startNotices?.();
   $('hostTools').hidden = $('adminTools').hidden = !data.owner;
+  $('joinNav').hidden=!data.owner;
   $('friendsNav').href=data.owner?'/games#community':'/friends';
   $('friendsNav').querySelector('span').textContent=data.owner?'Friends & chat':'Friends';
   renderRecent(data);
@@ -1504,12 +1709,19 @@ function render(data) {
   render.previous = snapshot;
 }
 
+$('savedQuery').oninput=()=>{ if(state) renderRecent(state); };
 function renderRecent(data) {
-  const recent=$('recent'), rows=data.requests.filter(r=>isLive(r)||isSavedWorld(r)).sort((a,b)=>Number(isLive(b))-Number(isLive(a))||b.created-a.created).slice(0,4);
+  const term=$('savedQuery').value.trim().toLowerCase();
+  const recent=$('recent'), all=data.requests.filter(r=>isLive(r)||isSavedWorld(r)).sort((a,b)=>Number(isLive(b))-Number(isLive(a))||b.created-a.created);
+  const rows=term ? all.filter(r=>[r.world_name||worldName(r.world,data.requests),gameName[r.game],r.version,statusText[r.status]||r.status]
+    .some(value=>String(value||'').toLowerCase().includes(term))) : all.slice(0,4);
+  $('savedFind').hidden = !$('savedQuery').value && all.length<5;
+  $('savedCount').textContent = term ? rows.length+' of '+all.length+' servers' :
+    all.length>4 ? 'Showing 4 of '+all.length+' · Search all saved servers' : '';
   recent.replaceChildren();
   if(!rows.length){
     const message=document.createElement('p');
-    message.textContent='Your Minecraft worlds will appear here once you start a server.';
+    message.textContent=term?'No matching server. Try another name or game.':'Your Minecraft worlds will appear here once you start a server.';
     recent.append(message);
   }
   for(const r of rows) {
@@ -1527,6 +1739,121 @@ function renderRecent(data) {
     recent.append(button);
   }
 }
+// Release metadata only. Never follow links supplied by the release feed.
+function setupHarborReleases(panel, fetchTags, visit, preference) {
+  if (!panel) return;
+  const status = panel.querySelector('[role=status]');
+  const check = panel.querySelector('[data-release=check]');
+  const channel = panel.querySelector('select');
+  const open = panel.querySelector('[data-release=open]');
+  const rankFor = (major,minor,patch,preview)=>[major,minor,patch,preview ?? 100000]
+    .map(n=>String(Number(n)).padStart(6,'0')).join('');
+  const installed = rankFor(0,1,0,25);
+  let tags, saved = 'off', initialized = false;
+  const notify = panel.querySelector('[data-release=notify]');
+  const badge = document.getElementById('releaseBadge');
+  function show() {
+    badge.textContent = '';
+    open.hidden = true;
+    if (!tags) return;
+    let best;
+    for (const tag of tags) {
+      const m = /^(?:windows-host-)?v(\d{1,5})\.(\d{1,5})\.(\d{1,5})(?:-preview\.([1-9]\d{0,4}))?$/.exec(tag);
+      if (!m || Boolean(m[4]) !== (channel.value==='preview')) continue;
+      const rank = rankFor(...m.slice(1));
+      if (!best || rank > best.rank) best = {rank,tag,version:m.slice(1,4).join('.')+(m[4]?' Preview '+m[4]:'')};
+    }
+    if (!best) {
+      status.textContent = 'No matching public build with checksums found in recent releases.';
+      return;
+    }
+    if (best.rank <= installed) {
+      status.textContent = best.rank === installed ? 'You already have this version.' :
+        'No upgrade available. The latest public version on this channel ('+best.version+') is older than your build.';
+      return;
+    }
+    badge.textContent = ' · Update available';
+    status.textContent = 'Newer public build for this platform · '+best.version+'. Back up worlds and stop servers before installing.';
+    open.onclick = ()=>visit(best.tag);
+    open.hidden = false;
+  }
+  async function saveNotice() {
+    if (!preference || notify.disabled) return;
+    channel.disabled = notify.disabled = true;
+    try {
+      saved = (await preference(notify.checked ? channel.value : 'off')).channel;
+    } catch {
+      notify.checked = saved !== 'off';
+      if (notify.checked) channel.value = saved;
+      show();
+      status.textContent = 'Couldn’t save this preference. Your previous choice still applies.';
+    } finally {
+      channel.disabled = notify.disabled = false;
+    }
+  }
+  channel.onchange = ()=>{show(); if (notify.checked) return saveNotice();};
+  notify.onchange = saveNotice;
+  check.onclick = async ()=>{
+    check.disabled = true;
+    tags = null;
+    badge.textContent = '';
+    open.hidden = true;
+    status.textContent = 'Checking GitHub…';
+    try {
+      tags = (await fetchTags()).tags;
+      show();
+    } catch {
+      tags = null;
+      status.textContent = 'Couldn’t check GitHub. Check your connection and try again.';
+    } finally {
+      check.disabled = false;
+    }
+  };
+  return async ()=>{
+    if (initialized || !preference) return;
+    initialized = true;
+    channel.disabled = check.disabled = true;
+    try {
+      saved = (await preference()).channel;
+      if (saved === 'stable' || saved === 'preview') {
+        channel.value = saved;
+        notify.checked = true;
+        await check.onclick();
+      }
+    } catch {
+      status.textContent = 'Couldn’t read your update preference.';
+    } finally {
+      channel.disabled = check.disabled = notify.disabled = false;
+    }
+  };
+}
+// End release metadata
+const startNotices = setupHarborReleases($('releaseCheck'),()=>api('/api/harbor-releases',{}),
+  tag=>window.open('https://github.com/chasefkss-creator/game-harbor/releases/tag/'+tag,'_blank','noopener,noreferrer'),
+  value=>api('/api/release-notices',value ? {channel:value} : {}));
+$('joinNav').onclick = async () => {
+  const button=$('joinNav');
+  button.disabled=true;
+  try {
+    const response=await fetch('/api/community',{method:'POST',referrerPolicy:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'open'})});
+    const result=await response.json();
+    if(!response.ok||!/^http:\/\/127\.0\.0\.1:[0-9]+\/#[A-Z2-7]{26,64}$/.test(result.url))throw Error(result.error||'Open Friends & chat to try again.');
+    location.assign(result.url.replace('/#','/#join-'));
+  } catch(error){alert(error.message)} finally {button.disabled=false}
+};
+$('hostLogin').onclick = () => $('friendsNav').click();
+$('hostGuest').onclick = () => {
+  $('hostEntry').dataset.dismissed = 'true';
+  $('hostEntry').hidden = true;
+  games.querySelector('button')?.focus();
+};
+$('startGuide').addEventListener('click', event=>{
+  const choice=event.target.closest('button[data-start]')?.dataset.start;
+  if(!state?.owner || !choice)return;
+  if(choice==='friends')$('joinNav').click();
+  if(choice==='prism')location.assign('/workshop');
+  if(choice==='backups')location.assign('/backups');
+});
 $('serversHome').onclick=()=>{
   if(!state)return;
   $('create').classList.remove('settings');
@@ -1590,13 +1917,15 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape') $('owner').open = false;
 });
 $('mcRecommended').onclick = () => {
-  if (!ownerMinecraft() || !state.directStart || $('mcRecommended').disabled) return;
+  if (!quickMinecraftAvailable() || $('mcRecommended').disabled) return;
   launchWorld($('mcRecommended'), {game:'minecraft',world:'new',hours:0});
 };
 $('submit').onclick = () => {
-  if (selected === 'valheim' || isDedicatedGame(selected)) return;
+  if ($('submit').disabled || selected === 'valheim' || isDedicatedGame(selected)) return;
   const body = {game:selected, world:$('world').value, ...serverSettings()};
   if (ownerMinecraft()) {
+    const offer = currentOffer();
+    if (offer) return startTechnic(offer, body);
     if (!$('javaVersion').value || (packRevision && !selectedPack())) return updatePackVersion();
     if (packRevision) {
       body.modpack = 'catalog';
@@ -1608,7 +1937,7 @@ $('submit').onclick = () => {
   launchWorld($('submit'), body);
 };
 function launchWorld(button, body) {
-  send(button, '/api/harbor', body, result => {
+  return send(button, '/api/harbor', body, result => {
     state.requests.unshift(result);
     renderRecent(state);
     showView(true);
@@ -1631,12 +1960,34 @@ $('serverControlList').onclick = event => {
     if (request) confirmStop(request, send);
   }
 };
+let joiningHosted = false;
 $('list').onclick = async event => {
   const button = event.target.closest('button');
   if (!button) return;
   const request = state.requests.find(item => item.id === button.closest('article').dataset.id);
   if (!request || window.harborShare?.(button, request.game, request)) return;
-  if (button.classList.contains('stop')) {
+  if (button.classList.contains('joinHosted')) {
+    if (joiningHosted) return;
+    joiningHosted = true;
+    const status = $('joinStatus');
+    status.dataset.server = request.id;
+    status.textContent = 'Checking the server and your installed mods…';
+    try {
+      const {job} = await api('/api/workshop', {action:'joinHosted', server:request.id});
+      while (job) {
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        const row = await api('/api/workshop', {action:'status', job});
+        if (status.dataset.server !== request.id) break;
+        if (row.state !== 'preparing') {
+          status.textContent = row.result?.launched ? 'Minecraft is starting. Keep Game Harbor open.' :
+            row.message || 'Could not start Minecraft.';
+          break;
+        }
+        if (row.progress) status.textContent = row.progress;
+      }
+    } catch (error) { if (status.dataset.server === request.id) status.textContent = error.message; }
+    finally { joiningHosted = false; }
+  } else if (button.classList.contains('stop')) {
     confirmStop(request, send);
   } else if (button.classList.contains('resume')) {
     send(button, '/api/harbor/' + routeId(request.id) + '/resume', {}, result => {

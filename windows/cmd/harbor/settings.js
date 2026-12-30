@@ -42,7 +42,8 @@ function showSettings(world){
   fillSettings(world?.Options || library.defaults);
   el("Mode").disabled=el("Seed").disabled=generated;
   el("generatedHelp").hidden=!generated;
-  el("worldActions").hidden=!generated;
+  el("worldActions").hidden=el("rollbackHelp").hidden=!generated;
+  el("rollbackText").textContent=generated ? "Something went wrong? Restore an earlier save with "+world.Pack.Name+" as a new world. This one stays as it is. Open" : "";
   el("copyName").value="";
   el("saveSettings").hidden=!world;
   el("profileStatus").textContent="";

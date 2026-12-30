@@ -1,6 +1,7 @@
 """Copies of Zomboid and Palworld worlds around crashes. No server runs here."""
 import subprocess
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -82,6 +83,70 @@ class DedicatedBackups(unittest.TestCase):
             self.save(str(n))
             dedicated.backup(self.folder, proven=False)
         self.assertTrue((self.folder/"backups"/key).is_dir())
+
+    def test_timer_is_owner_only_and_bound_to_a_running_session(self):
+        request = dict(action="timer", id=self.id, timerToken="current", minutes=15)
+        self.status("stopped")
+        with self.assertRaises(ValueError):
+            self.act(**request)
+        dedicated.write_status(self.folder, "running", "", timer_token="current")
+        guest = self.host.handle("Host", "Host", False, "")["rooms"][0]
+        self.assertNotIn("timerToken", guest)
+        with self.assertRaises(PermissionError):
+            self.host.handle("Host", "Host", False, "", request)
+        for value in (None, True, False, 15.0, "15", -1, 999):
+            with self.assertRaises(ValueError):
+                self.act(**dict(request, minutes=value))
+        with self.assertRaises(ValueError):
+            self.act(**dict(request, timerToken="old"))
+        self.act(**request)
+        with self.assertRaises(ValueError):
+            self.act(**request)
+        self.assertIsNone(dedicated.take_timer(self.folder, "another-session"))
+        self.assertFalse((self.folder/"timer.json").exists())
+
+    def test_running_timer_replaces_profile_deadline_then_cancels_and_stops(self):
+        self.save("autosave")
+        path = self.folder/"room.json"
+        dedicated._write(path, dict(dedicated.read(path), hours=2))
+        original = path.read_bytes()
+        now = 1700000000
+        proc = mock.Mock(stdout=["Game Server Started\n"], returncode=0)
+        proc.poll.return_value = None
+        stop = threading.Event()
+        # Drive the real worker one iteration at a time without running a game.
+        actions = iter([(7200, 30), (1800, 0), (0, 15), (900, None)])
+        def advance(_):
+            nonlocal now
+            row = self.act()
+            remaining, minutes = next(actions)
+            self.assertEqual(row["expires"], now + remaining if remaining else 0)
+            if minutes is None:
+                now += remaining
+            else:
+                self.act(action="timer", id=self.id, timerToken=row["timerToken"], minutes=minutes)
+        stop.wait = advance
+        events = [stop, threading.Event(), threading.Event()]
+        with (mock.patch.object(dedicated, "threading") as threads,
+              mock.patch.object(dedicated.signal, "signal"),
+              mock.patch.object(dedicated.time, "time", side_effect=lambda: now),
+              mock.patch.object(dedicated.games, "prepare", return_value=([], None, {})),
+              mock.patch.object(dedicated, "backup_before_start"),
+              mock.patch.object(dedicated, "subprocess") as processes,
+              mock.patch.object(dedicated.os, "killpg") as interrupt,
+              mock.patch.object(dedicated, "wait_for_pal_save", return_value=True) as save):
+            processes.Popen.return_value = proc
+            processes.run = subprocess.run
+            threads.Event.side_effect = events
+            threads.Thread.side_effect = lambda target, daemon: mock.Mock(start=target)
+            dedicated.worker(self.folder)
+        save.assert_called_once_with(self.folder/"world",proc)
+        interrupt.assert_called_once_with(proc.pid, dedicated.signal.SIGINT)
+        row = self.act()
+        self.assertEqual(row["status"], "stopped")
+        self.assertNotIn("timerToken", row)
+        self.assertEqual(len(row["copies"]), 1)
+        self.assertEqual(path.read_bytes(), original)
 
 
 if __name__ == "__main__":

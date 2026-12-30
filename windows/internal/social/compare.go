@@ -98,16 +98,23 @@ func compareLocal(profileID string, t compareTarget) (ModComparison, error) {
 		}
 	}
 	var selected *os.Root
-	seen := map[string]bool{}
 	for n, base := range stores {
-		dir := compareStore(base)
-		if dir == "" || seen[dir] {
-			continue
-		}
-		seen[dir] = true
-		if chosen := out.listPrism(ctx, dir, profileID, n != 0); chosen != nil {
-			selected = chosen
-			defer chosen.Close()
+		seen := map[string]bool{}
+		for i, dir := range PrismLibraries(base) {
+			if !directStore(dir) {
+				continue
+			}
+			label := ""
+			if n != 0 {
+				label = "Flatpak"
+			}
+			if i != 0 {
+				label = strings.TrimSpace(fmt.Sprintf("%s Additional %d", label, i))
+			}
+			if chosen := out.listPrism(ctx, dir, profileID, label, seen); chosen != nil {
+				selected = chosen
+				defer chosen.Close()
+			}
 		}
 	}
 	sort.Slice(out.Profiles, func(i, j int) bool {
@@ -129,34 +136,6 @@ func compareLocal(profileID string, t compareTarget) (ModComparison, error) {
 	return out, nil
 }
 
-func compareStore(base string) string {
-	if !directStore(base) {
-		return ""
-	}
-	root, e := os.OpenRoot(base)
-	if e != nil {
-		return ""
-	}
-	defer root.Close()
-	custom := prismField(prismSmall(root, "prismlauncher.cfg"), "InstanceDir")
-	if custom == "" {
-		custom = "instances"
-	}
-	if runtime.GOOS == "windows" {
-		custom = strings.ReplaceAll(custom, "\\\\", "\\")
-		if strings.HasPrefix(custom, "\\") {
-			return ""
-		}
-	}
-	if !filepath.IsAbs(custom) {
-		custom = filepath.Join(base, custom)
-	}
-	dir := filepath.Clean(custom)
-	if !directStore(dir) {
-		return ""
-	}
-	return dir
-}
 func directStore(dir string) bool {
 	if !filepath.IsAbs(dir) || runtime.GOOS == "windows" && len(filepath.VolumeName(dir)) != 2 {
 		return false
@@ -167,7 +146,7 @@ func directStore(dir string) bool {
 
 // Directory entries are selected by opaque stable keys. A client cannot
 // supply a path to read. A symlinked instance never becomes a candidate.
-func (out *ModComparison) listPrism(ctx context.Context, dir, id string, flatpak bool) *os.Root {
+func (out *ModComparison) listPrism(ctx context.Context, dir, id, label string, seen map[string]bool) *os.Root {
 	root, e := os.OpenRoot(dir)
 	if e != nil {
 		return nil
@@ -207,9 +186,17 @@ func (out *ModComparison) listPrism(ctx context.Context, dir, id string, flatpak
 		if p.Pack == "" {
 			p.Pack = name
 		}
-		if flatpak {
-			p.Pack += " (Flatpak)"
+		keyName := name
+		if runtime.GOOS == "windows" {
+			keyName = strings.ToLower(name)
 		}
+		if label != "" {
+			p.Pack += " (" + label + ")"
+		}
+		if seen[keyName] {
+			p.Pack += " (shadowed)"
+		}
+		seen[keyName] = true
 		out.Profiles = append(out.Profiles, p)
 		if p.ID == id {
 			selected = instance

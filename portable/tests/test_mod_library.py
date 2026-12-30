@@ -150,6 +150,83 @@ class Library(unittest.TestCase):
             self.assertEqual(file["hashes"]["sha512"], hashlib.sha512(self.payload).hexdigest())
             self.assertEqual(file["env"]["server"], "unsupported")
 
+    def test_reuse_checks_contents_and_never_links_a_profile_to_the_cache(self):
+        get = self.modrinth()
+        def add(name):
+            self.add(self.call("plan", source=MR, project="Project1", release="Release1"), name)
+            installed = self.instances / name / "minecraft/mods/demo.jar"
+            self.assertEqual(installed.read_bytes(), self.payload)
+            self.assertEqual(installed.stat().st_nlink, 1)
+        cache = self.host.root / "mod-downloads"
+        add("One")
+        entry, = cache.iterdir()
+        add("Two")
+        get.assert_called_once()
+        for n, payload in enumerate((b"short", b"x"*len(self.payload))):
+            entry.write_bytes(payload)
+            add("Repair " + str(n))
+            self.assertEqual(entry.read_bytes(), self.payload)
+        self.assertEqual(get.call_count, 3)
+        target = self.downloads / "external.jar"
+        target.write_bytes(self.payload)
+        entry.unlink()
+        entry.symlink_to(target)
+        add("Symlink")
+        self.assertTrue(entry.is_symlink())
+        entry.unlink()
+        entry.hardlink_to(target)
+        add("Hardlink")
+        self.assertEqual(target.stat().st_nlink, 2)
+        self.assertEqual(get.call_count, 5)
+        self.assertEqual(target.read_bytes(), self.payload)
+        self.assertEqual((self.instances / "One/minecraft/mods/demo.jar").read_bytes(), self.payload)
+
+    def test_cache_limits_and_interrupted_writes(self):
+        get = self.modrinth()
+        def add(name):
+            self.add(self.call("plan", source=MR, project="Project1", release="Release1"), name)
+        cache = self.host.root / "mod-downloads"
+        cache.mkdir(parents=True)
+        stray = cache / "other.jar"
+        stray.write_bytes(b"other")
+        partial = cache / ("a"*64 + ".part")
+        partial.write_bytes(b"partial")
+        old = cache / ("b"*64 + ".jar")
+        old.write_bytes(b"older")
+        with patch.object(library, "CACHE_BYTES", len(self.payload)):
+            add("First")
+        self.assertFalse(old.exists())
+        self.assertFalse(partial.exists())
+        self.assertEqual(stray.read_bytes(), b"other")
+        entry, = [f for f in cache.iterdir() if f != stray]
+        entry.unlink()
+        real = os.rename
+        def interrupted(src, *args, **kwargs):
+            if str(src).endswith(".part"):
+                raise OSError("out of space")
+            return real(src, *args, **kwargs)
+        with patch.object(os, "rename", side_effect=interrupted):
+            add("Second")
+        self.assertEqual(list(cache.iterdir()), [stray])
+        cache.rename(cache.with_name("old"))
+        cache.symlink_to(self.downloads, target_is_directory=True)
+        add("Third")
+        self.assertEqual(list(self.downloads.iterdir()), [])
+        self.assertEqual(get.call_count, 3)
+
+    def test_cached_curseforge_jar_still_needs_an_automatic_release(self):
+        self.enterContext(patch.object(mod_sources, "_KEY", "test"))
+        get = self.curseforge()
+        def plan():
+            return self.call("plan", source=CF, project="321", release="1234056")
+        self.add(plan(), "First")
+        self.add(plan(), "Second")
+        get.assert_called_once()
+        self.curseforge(False)
+        with self.assertRaises(ValueError):
+            self.add(plan(), "Manual")
+        self.assertFalse((self.instances / "Manual").exists())
+
     def test_curseforge_redistribution_requires_separate_copy(self):
         transport = self.curseforge()
         release, = self.call("versions", source=CF, project="321")["versions"]
@@ -311,6 +388,15 @@ class Library(unittest.TestCase):
         self.assertEqual(self.snapshot(), previous)
         self.original_only()
 
+    def test_local_jar_conflict_declared_by_installed_mod_blocks_review(self):
+        self.mods.mkdir(parents=True)
+        (self.mods / "base.jar").write_bytes(jar("base", breaks={"demo": ">=1"}))
+        self.revision = custom_packs.inspect_instance("Starter")["revision"]
+        with self.assertRaisesRegex(ValueError, "base doesn’t work with demo"):
+            self.local()
+        self.assertFalse(library.PLANS)
+        self.original_only()
+
     def test_dependency_graph_cycle_stable_preference_and_installed_match(self):
         library._check_version({"depends":{"minecraft":">=1.21.0"}},"1.21")
         with self.assertRaises(ValueError):
@@ -325,7 +411,7 @@ class Library(unittest.TestCase):
         with patch.object(mod_sources, "resolve", side_effect=resolve) as lookup, \
              patch.object(mod_sources, "versions", return_value=stable) as versions:
             rows = library._resolve(MR, GAME, "Project1", "Release1", {})
-            self.assertTrue(rows[1]["reuseInstalled"])
+            self.assertFalse(rows[1]["reuseInstalled"])  # The second edge pins the exact release.
             self.assertEqual([r["release"] for r in rows], ["Release1", "Release2"])
             self.assertEqual(lookup.call_count, 2)
             versions.assert_called_once_with(MR, GAME, "Library1")

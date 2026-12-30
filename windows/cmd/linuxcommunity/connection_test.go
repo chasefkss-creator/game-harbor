@@ -67,7 +67,7 @@ func TestLinuxPageKeepsConnectionText(t *testing.T) {
 		}
 	}
 	// A test answer lists no worlds, which must not read as "no world is running".
-	if !strings.Contains(boot, "'testConnection'].includes(q.Op))worlds") {
+	if !strings.Contains(boot, "'testConnection','gameStatus'].includes(q.Op))worlds") {
 		t.Error("a connection test would change the world list")
 	}
 }

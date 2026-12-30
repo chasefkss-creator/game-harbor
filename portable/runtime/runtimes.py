@@ -1,8 +1,10 @@
 """Prepare a private, content-addressed modpack profile for owner review.
 
-No extraction of pack overrides, mod execution, EULA changes or access to live
-servers. Only Harbor's approved-session path calls stage() to make a copy.
+Preparation never executes mods, changes the EULA or accesses live servers.
+Only Harbor's approved-session path calls stage() to make a copy.
 """
+from functools import lru_cache
+import stat
 import hashlib
 import io
 import json
@@ -18,12 +20,13 @@ from urllib.parse import unquote
 import zipfile
 
 if __package__:
-    from . import catalog, prism, server_options, forge_server
+    from . import catalog, prism, server_options, forge_server, technic_server
 else:
     import catalog
     import forge_server
     import prism
     import server_options
+    import technic_server
 
 MC = re.compile(r"(?:1\.20\.[56]|1\.21(?:\.[1-9][0-9]?)?|26\.[1-9][0-9]?(?:\.[1-9][0-9]?)?)")
 LOADER = re.compile(r"0\.[0-9]{1,3}\.[0-9]{1,3}")
@@ -183,6 +186,9 @@ def _intact(target, encoded, manifest, launcher_size):
         with prism._directory(target) as folder:
             if prism._read(folder, "profile.json", 128 * 1024)[0] != encoded:
                 return False
+            if manifest.get("technic"):
+                pin = technic_server.SERVERS[manifest["project"]]
+                return _component_ok(folder, "server.zip", pin.digest, pin.size)
             if manifest.get("clientOnly"):
                 return True
             if not _component_ok(folder, "server.jar", manifest["launcher"], launcher_size):
@@ -227,7 +233,25 @@ def _publish(root, folder, encoded, manifest, launcher_size):
             raise
 
 
+def _save_profile(root, folder, manifest, launcher_size=0):
+    encoded = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+    (folder / "profile.json").write_bytes(encoded)
+    return _publish(root, folder, encoded, manifest, launcher_size)
+
+
 def _prepare(root, project, version, update, expected=None):
+    if project in technic_server.SERVERS:
+        pin = technic_server.SERVERS[project]
+        if version != pin.release or expected and expected != technic_server.KEY:
+            raise ValueError("Choose a reviewed Technic server release.")
+        profiles = root / "profiles"
+        with prism._directory(profiles, create=True):
+            if shutil.disk_usage(profiles).free < pin.size + 1024**3:
+                raise ValueError("Free more space on the PC before preparing this pack.")
+        with tempfile.TemporaryDirectory(dir=profiles, prefix=".prepare-") as tmp:
+            folder = Path(tmp)
+            manifest = technic_server.download(folder, project, update)
+            return _save_profile(root, folder, manifest)
     archive, meta = catalog.verified_pack(project, version, match_client=True)
     game, loader, mods = _plan(meta)
     key = forge_server.select(meta)
@@ -273,9 +297,7 @@ def _prepare(root, project, version, update, expected=None):
                         launcher="" if client_only else hashlib.sha512(launcher).hexdigest())
         if client_only:
             manifest["clientOnly"] = True
-        encoded = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
-        (folder / "profile.json").write_bytes(encoded)
-        return _publish(root, folder, encoded, manifest, len(launcher))
+        return _save_profile(root, folder, manifest, len(launcher))
 
 
 def _load(root, revision):
@@ -289,11 +311,18 @@ def _load(root, revision):
             raise ValueError()
         meta = json.loads(raw)
         files = meta["files"]
+        if (len(files) > MAX_MODS or sum(files.values()) > MAX_TOTAL
+                or any(not re.fullmatch("[a-f0-9]{128}", key) or type(n) is not int or not 0 < n <= MAX_JAR
+                       for key, n in files.items())):
+            raise ValueError()
+        if "technic" in meta:
+            if not files or meta["technic"] is not True or meta != technic_server.manifest(meta["project"], files):
+                raise ValueError()
+            return directory, meta
         if meta.get("clientOnly") is True:
             if files != {} or meta["launcher"] != "":
                 raise ValueError()
-        elif ("clientOnly" in meta or not re.fullmatch("[a-f0-9]{128}", meta["launcher"])
-              or not 0 < len(files) <= MAX_MODS):
+        elif "clientOnly" in meta or not re.fullmatch("[a-f0-9]{128}", meta["launcher"]) or not files:
             raise ValueError()
         forge = (meta["version"], meta["loader"]) in forge_server.PINS
         policy = forge_server.REVIEWED.get((meta.get("project"), meta.get("release")))
@@ -301,9 +330,7 @@ def _load(root, revision):
             if (not policy or policy.key != (meta["version"], meta["loader"])
                     or meta.get("pack") != policy.digest or meta.get("clientOnly") or "custom" in meta):
                 raise ValueError()
-        if ((not forge and (not MC.fullmatch(meta["version"]) or not re.fullmatch("Fabric " + LOADER.pattern, meta["loader"])))
-                or any(not re.fullmatch("[a-f0-9]{128}", key) or type(n) is not int or not 0 < n <= MAX_JAR
-                       for key, n in files.items()) or sum(files.values()) > MAX_TOTAL):
+        if not forge and (not MC.fullmatch(meta["version"]) or not re.fullmatch("Fabric " + LOADER.pattern, meta["loader"])):
             raise ValueError()
         return directory, meta
     except (OSError, ValueError, KeyError, AttributeError, TypeError):
@@ -314,6 +341,8 @@ def sync_code(meta):
     """Pin the original public pack for a separate Prism import on each PC."""
     if not isinstance(meta.get("pack"), str) or not re.fullmatch("[0-9a-f]{128}", meta["pack"]):
         raise ValueError("The pack receipt is missing. Prepare this release again.")
+    if meta.get("technic"):
+        return ""  # GH1 and GH2 cannot identify a Technic client release.
     if "custom" in meta:
         if not isinstance(meta["custom"], str) or not REVISION.fullmatch(meta["custom"]):
             raise ValueError("Choose a valid custom pack.")
@@ -325,6 +354,10 @@ def sync_code(meta):
 def profile(root, revision):
     _, meta = _load(root, revision)
     count = len(meta["files"])
+    if meta.get("technic"):
+        return dict(state="ready", title=meta["title"], version=meta["version"], loader=meta["loader"],
+                    revision=revision, technic=True, message=f"{count} server mods verified. "
+                    f"Each player needs {meta['title']} from Technic.")
     if "custom" in meta:
         return dict(state="ready", title=meta["title"], version=meta["version"], loader=meta["loader"],
                     revision=revision, clientOnly=not count, custom=True,
@@ -383,6 +416,11 @@ def stage(root, revision, directory, runtime=None):
     forge = key in forge_server.PINS
     try:
         with prism._directory(directory) as dest, prism._directory(source) as src:
+            if meta.get("technic"):
+                pin = technic_server.SERVERS[meta["project"]]
+                _copy(src, dest, "server.zip", pin.digest, pin.size)
+                technic_server.install(directory)
+                return
             size = os.stat("server.jar", dir_fd=src, follow_symlinks=False).st_size
             if size > (forge_server.MAX if forge else 1024**2):
                 raise ValueError("The server launcher changed.")
@@ -431,15 +469,22 @@ def handle(h, body):
         raise ValueError("Choose a server operation.")
     action = body.get("action")
     if action == "prepare":
-        project, version = catalog._id(body.get("project")), catalog._id(body.get("version"))
+        project, version = body.get("project"), body.get("version")
+        pin = technic_server.SERVERS.get(project) if isinstance(project, str) else None
+        if pin:
+            if version != pin.release:
+                raise ValueError("Choose a reviewed Technic server release.")
+        else:
+            catalog._id(project)
+            catalog._id(version)
         job = secrets.token_hex(16)
         with LOCK:
             if any(state["state"] == "preparing" for _, state in JOBS.values()):
                 raise ValueError("A pack is already being prepared. Check its progress first.")
             while len(JOBS) >= 60:
                 JOBS.pop(next(iter(JOBS)))
-            JOBS[job] = (root, dict(state="preparing", revision="", title="Modrinth pack",
-                                   version="", loader="", message="Verifying the Modrinth pack…"))
+            JOBS[job] = (root, dict(state="preparing", revision="", title=pin.title if pin else "Modrinth pack",
+                                   version="", loader="", message="Verifying the server pack…"))
         threading.Thread(target=_worker, args=(root,job,project,version,body.get("expected")), daemon=True).start()
         return dict(job=job)
     if action == "status":
@@ -458,3 +503,89 @@ def handle(h, body):
         return h.create(OWNER, dict(game="minecraft",modpack="catalog",mod_revision=rev,
                                       world=world,hours=hours,**settings))
     raise ValueError("Choose a server operation.")
+
+# SHA-256 of sorted "sha256  mods/path\n" records from the two pinned server
+# archives. Hexxit also extracts four embedded jars on its first Forge start.
+_TECHNIC_MODS = {
+    "tekkit-2": {"de86a38a21c060beb973f8aa9f39668df3967e32a8a7a15db26b32aec1fb2404"},
+    "hexxit-ii": {"f9eff933ab81ca9b99daa8dfa04a339d5e10580360bc142e1c96221d476ac6e1",
+                   "e49da9da3a509c7940dee27db7102e269bbcf8a0dcdf54f4bb58ef6ded79eec0"},
+}
+
+
+def _mod_stat(st):
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_uid != os.getuid():
+        raise ValueError("Expected an ordinary server mod.")
+    return st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size
+
+
+@lru_cache(maxsize=2048)
+def _live_mod_hash(path, key, algorithm):
+    # The owner dashboard polls every two seconds. Read a file again on any
+    # change of identity, length, contents or metadata, including a rename.
+    with prism._directory(path.parent) as folder:
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+        with os.fdopen(fd, "rb") as stream:
+            if _mod_stat(os.fstat(fd)) == key:
+                digest = hashlib.file_digest(stream, algorithm).hexdigest()
+                if _mod_stat(os.fstat(fd)) == key:
+                    return digest
+    raise ValueError("Mod changed during review.")
+
+
+def _server_files(folder):
+    found = {}
+    count = total = 0
+
+    def visit(path, depth):
+        nonlocal count, total
+        if depth > 16:
+            raise ValueError("Deep mod directory.")
+        with prism._directory(path) as fd, os.scandir(fd) as files:
+            for f in files:
+                count += 1
+                if count > 4096 or f.is_symlink() or f.name.lower() == "mod_list.json":
+                    raise ValueError("Unexpected file in server mods.")
+                target = path / f.name
+                if f.is_dir(follow_symlinks=False):
+                    visit(target, depth+1)
+                elif f.name.lower().endswith((".jar", ".zip", ".litemod")):
+                    key = _mod_stat(f.stat(follow_symlinks=False))
+                    total += key[-1]
+                    if not 0 < key[-1] <= 256 << 20 or total > MAX_TOTAL:
+                        raise ValueError("Unexpected server mod size.")
+                    found[target.relative_to(folder).as_posix()] = key
+    visit(folder / "mods", 0)
+    return found
+
+
+def verified_invite(root, folder, revision, session, version, label):
+    """Return a client release hint, never the host's mod list or private paths."""
+    try:
+        _, meta = _load(root, revision)
+        if (meta["version"], meta["loader"]) != (version, label):
+            return None
+        if meta.get("clientOnly"):
+            if not (folder / "mods").exists() and not (folder / "mods").is_symlink():
+                return session, sync_code(meta)
+        files = _server_files(folder)
+        if meta.get("technic"):
+            project = meta["project"]
+            records = hashlib.sha256()
+            for name, key in sorted(files.items()):
+                digest = _live_mod_hash(folder / name, key, "sha256")
+                records.update(f"{digest}  {name}\n".encode())
+            if records.hexdigest() not in _TECHNIC_MODS[project]:
+                return None
+            nonce = hashlib.sha256(session.encode()).hexdigest()[:16]
+            result = f"GT1.{nonce}.{project}.{meta['release']}", ""
+        else:
+            expected = {"mods/" + digest + ".jar": digest for digest in meta["files"]}
+            if files.keys() != expected.keys() or any(
+                    _live_mod_hash(folder / name, key, "sha512") != expected[name]
+                    for name, key in files.items()):
+                return None
+            result = session, sync_code(meta)
+        return result if files == _server_files(folder) else None
+    except (ValueError, OSError, KeyError, TypeError):
+        return None

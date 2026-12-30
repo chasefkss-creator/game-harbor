@@ -12,8 +12,14 @@ import tempfile
 import threading
 import zipfile
 
+from access import write
 import custom_packs
+import installed_mods
+import mod_updates
+import pack_review
 import prism
+import prism_diagnostics
+import prism_worlds
 import runtimes
 
 MAX_EXPORT = 8 * 1024**2
@@ -181,12 +187,221 @@ def _worker(root, key, body):
                "Could not verify the selected mods. Check disk space, file access and the pack.")
 
 
+def _favourites(root, change=None):
+    # The owner dashboard's loopback port can change on every start.
+    path = root / "prism-favourites.json"
+    with LOCK:
+        try:
+            if path.is_symlink() or path.stat().st_size > 512 * 1024:
+                raise ValueError
+            ids = json.loads(path.read_text())
+            if not isinstance(ids, list) or len(ids) > 256:
+                raise ValueError
+            for value in ids:
+                _instance(value)
+        except FileNotFoundError:
+            ids = []
+        except (OSError, ValueError, RecursionError):
+            if change is None:
+                return None
+            raise ValueError("Unable to read saved Prism favourites.") from None
+        if change:
+            name, enabled = change
+            if enabled and name not in ids:
+                if len(ids) >= 256:
+                    raise ValueError("Remove a favourite before adding another.")
+                ids.append(name)
+            if not enabled and name in ids:
+                ids.remove(name)
+            write(path, json.dumps(ids, ensure_ascii=False))
+        return ids
+
+
+# Pass only fixed launcher actions. Prism chooses the target for imports.
+IMPORT_NAME = re.compile(r"(?i)[a-z0-9_+@()\[\]!-][a-z0-9_+@() .\[\],!~-]{0,155}\.(?:zip|mrpack|jar)")
+IMPORT_DIR = Path.home().resolve() / "Downloads"
+
+
+def _imports():
+    rows = []
+    with prism._directory(IMPORT_DIR) as folder:
+        for name in os.listdir(folder):
+            if not IMPORT_NAME.fullmatch(name):
+                continue
+            try:
+                info = os.stat(name, dir_fd=folder, follow_symlinks=False)
+            except OSError:
+                continue
+            if prism._regular(info) and 0 < info.st_size <= 512 << 20:
+                rows.append((info.st_mtime_ns, dict(file=name, size=info.st_size, id=prism._token(name, info))))
+    rows.sort(key=lambda item: item[0], reverse=True)
+    return [row for _, row in rows[:100]]
+
+
+def _handoff(body):
+    if body == {"action": "imports"}:
+        return dict(files=_imports())
+    if body.get("confirm") is not True:
+        raise ValueError("Confirm before opening Prism.")
+    data = {k: v for k, v in body.items() if k not in ("action", "confirm")}
+    if not all(isinstance(v, str) for v in data.values()):
+        raise ValueError("Choose a Prism action.")
+    program = [LAUNCHER]
+    if set(data) == {"instance"}:
+        args = ["--show", _instance(prism.primary_editor_id(_instance(data["instance"])))]
+    elif set(data) == {"ref"}:
+        ident, flatpak = prism.resolve_library(data["ref"])
+        if flatpak:
+            program = ["/usr/bin/flatpak", "run", "org.prismlauncher.PrismLauncher"]
+        args = ["--show", _instance(ident)]
+    elif set(data) == {"file"}:
+        selected = next((r for r in _imports() if r["id"] == data["file"]), None)
+        if not selected:
+            raise ValueError("File changed. Refresh Downloads and choose it again.")
+        args = ["--import", str(IMPORT_DIR / selected["file"])]
+    elif set(data) == {"slug"} and re.fullmatch("[A-Za-z0-9_-]{1,64}", data["slug"]):
+        args = ["--import", "modrinth://modpack/" + data["slug"]]
+    elif set(data) == {"project", "release"} and all(re.fullmatch("[1-9][0-9]{0,8}", v) for v in data.values()):
+        args = ["--import", "curseforge://install?addonId=" + data["project"] + "&fileId=" + data["release"]]
+    elif data == {"section": "catalog"}:
+        args = ["--show-window"]
+    else:
+        raise ValueError("Choose an import file, Modrinth slug or numeric CurseForge IDs.")
+    if (not ({"ref", "instance"} & data.keys()) and not os.access(LAUNCHER, os.X_OK)
+            and prism.FLATPAK.is_dir()):
+        # Forward only the file that was explicitly selected, never the whole folder.
+        program = ["/usr/bin/flatpak", "run"]
+        if "file" in data:
+            program.append("--file-forwarding")
+            args = ["--import", "@@", args[1], "@@"]
+        program.append("org.prismlauncher.PrismLauncher")
+    process = subprocess.Popen(program + args, cwd=Path.home(), start_new_session=True,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    threading.Thread(target=process.wait, daemon=True).start()
+    return dict(requested=True)
+
+
+def _hosted(h, server):
+    from app import minecraft_rooms
+    import technic_server
+    if isinstance(server, str) and server:
+        for room in minecraft_rooms(h, required_id=server):
+            for offer in technic_server.offers():
+                suffix = "." + offer["project"] + "." + offer["release"]
+                if room["Session"].startswith("GT1.") and room["Session"].endswith(suffix):
+                    return room["Session"], room["Address"], offer
+    raise ValueError("Check that this server is still running with the original pack.")
+
+
+def _join_hosted(h, server):
+    session, address, offer = _hosted(h, server)
+
+    def destination():
+        if _hosted(h, server)[:2] != (session, address):
+            raise ValueError("The server changed. Choose Join my server again.")
+        return address
+
+    request = dict(Source="technic", Op="review", Project=offer["project"],
+                   Version=offer["release"], Confirm=True)
+    return _start_packhub(h.root, request, destination)
+
+
+def _packhub_worker(job, request, destination=None):
+    import mod_sources
+
+    def update(**kw):
+        with LOCK:
+            JOBS[job][1].update(kw)
+
+    try:
+        launcher = Path(__file__).resolve().parent / "harbor-community-client"
+        if not launcher.is_file() or launcher.is_symlink():
+            raise ValueError("Install the bundled Linux community client to browse and install modpacks.")
+        installing = request["Op"] == "install"
+        if installing and not prism.LOCK.acquire(blocking=False):
+            raise ValueError("Finish the other Prism operation first.")
+        try:
+            if installing:
+                prism.require_primary()
+                prism._idle()
+            data = dict(Request=request, Hosted=bool(destination), Instances=str(prism.INSTANCES), Downloads=str(IMPORT_DIR),
+                        Key=mod_sources._KEY if request["Source"] in ("curseforge", "local", "ftb") else "")
+            env = {k: os.environ[k] for k in ("HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME") if k in os.environ}
+            with subprocess.Popen([str(launcher), "--pack-hub"], cwd=launcher.parent, env=env,
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
+                process.stdin.write(json.dumps(data).encode() + b"\n")
+                process.stdin.flush()
+                result = None
+                for line in process.stdout:
+                    item = json.loads(line)
+                    if item.get("checkIdle"):
+                        idle = False
+                        try:
+                            prism.require_primary()
+                            prism._idle()
+                            idle = installing and data["Instances"] == str(prism.INSTANCES)
+                        finally:
+                            process.stdin.write(json.dumps(idle).encode() + b"\n")
+                            process.stdin.flush()
+                    elif "progress" in item:
+                        update(progress=item["progress"])
+                    else:
+                        result = item
+                if process.wait() or not isinstance(result, dict):
+                    raise ValueError("The modpack helper stopped. Check the installed version and retry.")
+            if result.get("error"):
+                raise ValueError(result["error"])
+            if destination:
+                name = _instance(result.get("profile"))
+                update(progress="Starting Minecraft…")
+                play(name, prism._instance(name)["playRevision"], destination=destination)
+                result = dict(launched=True)
+            update(state="done", result=result)
+        finally:
+            if installing:
+                prism.LOCK.release()
+    except ValueError as error:
+        update(state="failed", message=str(error) or "Check the pack and try again.")
+    except Exception:
+        update(state="failed", message="Could not complete the modpack request. Check the helper and Downloads.")
+
+
+def _start_packhub(root, request, destination=None):
+    if (not isinstance(request, dict) or request.get("Confirm") is not True
+            or request.get("Op") not in ("search", "versions", "review", "install")
+            or request.get("Source") not in ("local", "modrinth", "curseforge", "atlauncher", "technic", "ftb")
+            or set(request) - {"Source","Op","Project","Version","Query","Options","SkipIntro","Token","Target","Confirm","Reuse"}
+            or len(json.dumps(request)) > 6000):
+        raise ValueError("Review the modpack request.")
+    job = secrets.token_hex(16)
+    with LOCK:
+        if any(row["state"] == "preparing" for _, row in JOBS.values()):
+            raise ValueError("One pack is already being checked.")
+        while len(JOBS) >= 32:
+            JOBS.pop(next(iter(JOBS)))
+        JOBS[job] = (root, dict(state="preparing"))
+    threading.Thread(target=_packhub_worker, args=(job, request, destination), daemon=True).start()
+    return dict(job=job)
+
+
 def handle(h, body):
     if body is None:
-        return prism.listing()
+        return dict(prism.listing(), favourites=_favourites(h.root))
     if not isinstance(body, dict):
         raise ValueError("Select an action.")
     action, root = body.get("action"), h.root
+    if action == "joinHosted" and set(body) == {"action", "server"}:
+        return _join_hosted(h, body["server"])
+    if action == "packhub":
+        return _start_packhub(root, body.get("pack"))
+    if action in ("assetsearch", "assetreview", "assetsave"):
+        import prism_assets
+        return prism_assets.handle(body)
+    if action in ("handoff", "imports"):
+        try:
+            return _handoff(body)
+        except OSError:
+            raise ValueError("Check Downloads and your Prism installation on this PC.") from None
     if action == "status":
         job = body.get("job")
         with LOCK:
@@ -194,6 +409,16 @@ def handle(h, body):
                 raise ValueError("This job has expired. Review your pack again.")
             return JOBS[job][1].copy()
     name = _instance(body.get("instance"))
+    if action == "favourite" and set(body) == {"action", "instance", "enabled"} and type(body["enabled"]) is bool:
+        return dict(favourites=_favourites(root, (name, body["enabled"])))
+    if action in prism_diagnostics.ACTIONS and set(body) == {"action", "instance"}:
+        return prism_diagnostics.handle(root, name, action)
+    if action == "identify":
+        return installed_mods.identify(name, body)
+    if action in ("updates", "updateplan", "updatecopy"):
+        return mod_updates.handle(h.root, name, body)
+    if action in ("packversions", "packcompare", "loadercheck"):
+        return pack_review.handle(name, body)
     if action in ("files", "picture", "icon", "pack"):
         fields = {"files": {"section"}, "picture": {"file"}, "icon": set(),
                   "pack": {"section", "file", "revision", "enabled", "confirm"}}
@@ -212,26 +437,10 @@ def handle(h, body):
     rev = body.get("revision")
     if not isinstance(rev, str) or not runtimes.REVISION.fullmatch(rev):
         raise ValueError("Refresh this profile to check its mods.")
-    if action == "play" and body.get("confirm") is True and set(body) == {"instance","action","revision","confirm"}:
-        with prism.LOCK:
-            try:
-                current = prism._instance(name)
-            except (OSError, ValueError):
-                raise ValueError("Choose an available Prism instance.") from None
-            # Keep the full Fabric review when available. Other loaders have
-            # no export manifest, so pin their config, components and mod files.
-            launch_revision = current["playRevision"]
-            if launch_revision and launch_revision != rev and current["loader"] == "fabric":
-                launch_revision = custom_packs.inspect_instance(name)["revision"]
-            if launch_revision != rev:
-                raise ValueError("The profile changed. Review the mods again before playing.")
-            try:
-                process = subprocess.Popen([LAUNCHER, "-l", name], cwd=Path.home(), start_new_session=True,
-                                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                           stderr=subprocess.DEVNULL)
-            except OSError:
-                raise ValueError("Install native Prism Launcher to sign in and play on this PC.") from None
-            threading.Thread(target=process.wait, daemon=True).start()
+    if action == "play" and body.get("confirm") is True and (set(body) == {"instance","action","revision","confirm"} or
+                                                         (set(body) == {"instance","action","revision","confirm","skipBackup"}
+                                                          and body["skipBackup"] is True)):
+        play(name, rev, skip_backup=body.get("skipBackup", False))
         return dict(ok=True)
     if action not in ("prepare", "export") or set(body) != {"action", "instance", "revision", "sides"}:
         raise ValueError("Choose a workshop action.")
@@ -247,3 +456,65 @@ def handle(h, body):
         JOBS[job] = (root, dict(state="preparing", message="Matching enabled mods to published releases…"))
     threading.Thread(target=_worker, args=(root, job, body), daemon=True).start()
     return dict(job=job)
+
+
+def play(name, rev, *, skip_backup=False, restored=None, quick=False, destination=None):
+    _instance(name)
+    if not prism.LOCK.acquire(blocking=False):
+        raise ValueError("Wait for the current Prism operation to finish before playing.")
+    try:
+        prism.require_primary()
+        try:
+            current = prism._instance(name)
+        except (OSError, ValueError):
+            raise ValueError("Choose an available Prism instance.") from None
+        # Keep the full Fabric review when available. Other loaders have
+        # no export manifest, so pin their config, components and mod files.
+        launch_revision = current["playRevision"]
+        if launch_revision and launch_revision != rev and current["loader"] == "fabric":
+            launch_revision = custom_packs.inspect_instance(name)["revision"]
+        if not launch_revision or launch_revision != rev:
+            raise ValueError("The profile changed. Review the mods again before playing.")
+        baseline = None
+        if skip_backup:
+            # Consent skips the pre-launch copy only. Keep watching readable saves.
+            try:
+                prism._idle()
+                _, baseline = prism_worlds.live_worlds(name)
+            except (OSError, ValueError):
+                pass
+        else:
+            try:
+                baseline = prism_worlds.before_play(name)
+            except ValueError as error:
+                raise ValueError(f"Prism backup unavailable. {error}") from None
+            except OSError:
+                raise ValueError("Prism backup unavailable. Check for linked folders, disk space or file access.") from None
+        args = [LAUNCHER, "-l", name]
+        if restored:
+            folder = restored["folder"]
+            _, live = prism_worlds.live_worlds(name)
+            if (not prism_worlds.NAME.fullmatch(folder) or not baseline or
+                    baseline.get(folder) != restored["token"] or live.get(folder) != restored["token"] or
+                    prism._instance(name)["playRevision"] != rev):
+                raise ValueError("The restored world or profile changed. Review it in Prism before playing.")
+            prism._idle()
+            if quick:
+                args = [LAUNCHER, "--launch", name, "--world", folder]
+        prism.primary_editor_id(name)
+        if prism._instance(name)["playRevision"] != current["playRevision"]:
+            raise ValueError("The profile changed. Refresh and review before playing.")
+        if destination:
+            args.extend(["--server", destination()])
+        try:
+            process = subprocess.Popen(args, cwd=Path.home(), start_new_session=True,
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL)
+        except OSError:
+            raise ValueError("Install native Prism Launcher to sign in and play on this PC.") from None
+        if baseline is not None:
+            prism_worlds.after_play(name, current, baseline, process)
+        else:
+            threading.Thread(target=process.wait, daemon=True).start()
+    finally:
+        prism.LOCK.release()

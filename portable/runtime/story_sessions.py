@@ -9,6 +9,7 @@ import json
 import os
 import re
 import sqlite3
+import stat
 import time
 
 if __package__:
@@ -158,6 +159,117 @@ class _Summary:
                 tail = b""
         if tail or not self.ready:
             self.partial = True
+
+
+# Forge adds a logger name after the thread. The whole line must match, so chat,
+# /say and /me cannot imitate a join.
+LIVE = re.compile(rb"\[[^\]]{1,40}\] \[Server thread/INFO\](?: \[[^\]]{1,120}\])?: (?:System chat: )?(.+)")
+PRESENCE = re.compile(rb"([A-Za-z0-9_]{1,16})(?: \(formerly known as [A-Za-z0-9_]{1,16}\))? (joined|left) the game")
+# Only capture the account name. Display names may acquire team prefixes.
+ACCOUNT = re.compile(rb"([A-Za-z0-9_]{1,16})(?:\[[^\]]+\] (logged in with entity id) -?\d+ at .+| lost connection:.*)")
+LISTED = re.compile(rb"There are (\d+) of a max of \d+ players online(?:: *(.*))?")
+LEGACY_LIST = re.compile(rb"There are ([0-9]+)/[1-9][0-9]* players online: *")
+
+
+class Roster:
+    """Who is in a running world now. Reads only what its console added since the last call.
+
+    Names stay in memory. None means unknown, which is not the same as empty."""
+    def __init__(self):
+        self._reset(None)
+
+    def clear(self):
+        self._reset(None)
+
+    def _reset(self, source):
+        self.source = source
+        self.offset = 0
+        self.tail = b""
+        self.checkpoint = b""
+        self.skipping = self.ready = self.uncertain = False
+        self.legacy_count = None
+        self.online = {}
+
+    def read(self, path):
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+        except OSError:
+            return None
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                return None
+            source = (str(path), info.st_dev, info.st_ino)
+            # A truncated console can grow past the last offset between reads.
+            mark = self.checkpoint
+            if (source != self.source or info.st_size < self.offset or
+                    (mark and os.pread(fd, len(mark), self.offset - len(mark)) != mark)):
+                self._reset(source)
+            end = min(info.st_size, self.offset + MAX_BYTES)
+            while self.offset < end:
+                block = os.pread(fd, min(65536, end - self.offset), self.offset)
+                if not block:
+                    break
+                self.offset += len(block)
+                self.checkpoint = (self.checkpoint + block[-128:])[-128:]
+                self._add(block)
+            if self.offset < info.st_size or not self.ready or self.uncertain:
+                return None
+            return sorted(self.online.values())
+        except OSError:
+            self._reset(None)
+            return None
+        finally:
+            os.close(fd)
+
+    def _add(self, block):
+        if self.skipping:
+            _, newline, block = block.partition(b"\n")
+            if not newline:
+                return
+            self.skipping = False
+        lines = (self.tail + block).split(b"\n")
+        self.tail = lines.pop()
+        for line in lines:
+            if len(line) <= MAX_LINE:
+                self._line(line.removesuffix(b"\r"))
+            else:
+                self.legacy_count = None
+        if len(self.tail) > MAX_LINE:
+            self.skipping, self.tail = True, b""
+            self.legacy_count = None
+
+    def _listed(self, count, raw_names):
+        # A complete list can repair a missed or mod-formatted join or leave.
+        names = [part.strip() for part in raw_names.split(b",")] if raw_names.strip() else []
+        self.uncertain = (count != str(len(names)).encode()
+                          or len(set(name.lower() for name in names)) != len(names)
+                          or any(not re.fullmatch(rb"[A-Za-z0-9_]{1,16}", name) for name in names))
+        self.online = {} if self.uncertain else {n.lower().decode(): n.decode() for n in names}
+
+    def _line(self, raw):
+        match = LIVE.fullmatch(raw)
+        if not match:
+            return
+        pending, self.legacy_count = self.legacy_count, None
+        if not self.ready:
+            self.ready = bool(READY.fullmatch(match[1]))
+        elif legacy := LEGACY_LIST.fullmatch(match[1]):
+            # 1.12.2 sends the names as a second INFO message. Until it arrives,
+            # a nonzero count without identities must not look like an empty room.
+            self._listed(legacy[1], b"")
+            if legacy[1] != b"0":
+                self.legacy_count = legacy[1]
+        elif listing := LISTED.fullmatch(match[1]):
+            self._listed(listing[1], listing[2] or b"")
+        elif pending:
+            self._listed(pending, match[1])
+        elif event := ACCOUNT.fullmatch(match[1]) or PRESENCE.fullmatch(match[1]):
+            name = event[1].decode("ascii")
+            if event[2] in (b"joined", b"logged in with entity id"):
+                self.online[name.lower()] = name
+            else:
+                self.online.pop(name.lower(), None)
 
 
 class Session:

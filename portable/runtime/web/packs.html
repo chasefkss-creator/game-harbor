@@ -106,6 +106,12 @@ dd{font-weight:680;color:var(--mint);font-size:1.15rem}
         <button id="installed">Find installed packs</button>
       </div>
       <p class="note" style="margin:10px 0 22px">Use My mods for your custom setup. Find installed packs reads local Prism profiles to match the original published releases.</p>
+      <h2>Set up Prism and a server together</h2>
+      <div class="row">
+        <a class="btn" href="/harbor#host-pack=tekkit-2">Tekkit 2 · 1.2.6</a>
+        <a class="btn" href="/harbor#host-pack=hexxit-ii">Hexxit II · 1.6.1</a>
+      </div>
+      <p class="note" style="margin:10px 0 22px">Choose settings and review the Technic release before installing.</p>
       <form id="search">
         <label for="query">Find a modpack on Modrinth</label>
         <div class="row">
@@ -280,6 +286,8 @@ dd{font-weight:680;color:var(--mint);font-size:1.15rem}
     if (profile.custom) $('attachment').href = profile.url;
     $('configure').href = '/harbor#configure=' + profile.revision;
     $('online').href = '/harbor#play-now=' + profile.revision;
+    $('online').hidden = $('start').hidden = !!profile.technic;
+    $('configure').textContent = profile.technic ? 'Set up Prism and server' : 'Use this pack in Game settings';
     $('copied').textContent = $('manual').value = '';
     $('manual').hidden = $('started').hidden = true;
     $('launch').hidden = false;
@@ -294,7 +302,9 @@ dd{font-weight:680;color:var(--mint);font-size:1.15rem}
       'Review the pack and choose Install & join only if you trust it.' +
       '\nFor manual setup, paste the code below into Game Harbor Pack Helper.' :
       'Paste the code below into Game Harbor Pack Helper and select the attached .mrpack. Review it before importing.';
-    const hint = 'Minecraft Java ' + version + ' · ' + loader + link +
+    const hint = profile.technic ? profile.title + '\nMinecraft Java ' + version + ' · ' + loader +
+      '\nInstall this exact Technic release in Prism on each PC.\n' + profile.url :
+      'Minecraft Java ' + version + ' · ' + loader + link +
       (profile.syncCode ? '\n' + steps + '\n' + profile.syncCode : '');
     try {
       await navigator.clipboard.writeText(hint);

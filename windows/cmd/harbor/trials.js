@@ -5,6 +5,7 @@ function initTrials() {
   container.innerHTML = `
 <details class="panel" id="trialDetails"><summary>Safe Copy &amp; backups</summary>
  <p>Try a pack on a separate copy, or keep a backup. Your original world stays unchanged.</p>
+ <p>If a trial goes badly, keep playing your original world. To undo something in the original, restore an earlier backup below as a new world.</p>
  <label>Saved world<select id="trialWorld"></select></label>
  <div class="row"><button type="button" class="nightButton" id="trialBackup">Back up now</button></div>
  <h3>Try a pack</h3>
@@ -20,7 +21,9 @@ function initTrials() {
  <h3>Recent trials</h3>
  <div id="trialHistory"></div>
  <h3>Restore a backup</h3>
+ <p>Tekkit 2 and Hexxit II backups also keep the pack’s settings and scripts. Operators and lines you added to server.properties are not kept, so set those again in the new world.</p>
  <label>Backup<select id="trialRestoreFrom"></select></label>
+ <p id="trialRestoreNote"></p>
  <label>Name for the new world<input id="trialRestoreName" maxlength="60"></label>
  <div class="row"><button type="button" class="nightButton" id="trialRestore">Restore as new world</button></div>
  <p id="trialNotice" role="alert"></p>
@@ -52,7 +55,7 @@ function initTrials() {
   function buttons() {
     const world = !!chosen();
     el("trialBackup").disabled = working || !world;
-    el("trialCompare").disabled = working || !world;
+    el("trialCompare").disabled = working || !world || chosen().Bundled;
     el("trialStart").disabled = working || !world || data.busy || !el("trialAccepted").checked;
     el("trialStop").hidden = !data.active;
     el("trialStop").disabled = working;
@@ -61,18 +64,20 @@ function initTrials() {
   function packs() {
     const world = chosen();
     choices("trialPack",world ? [["","Keep original · "+world.Pack],
-      ...data.packs.filter(p => p.Game === world.Game).map(p => [p.Key,
+      ...data.packs.filter(p => p.Game === world.Game && !p.Bundled && !world.Bundled).map(p => [p.Key,
         p.Name+(p.Loader ? " · "+p.Family+" "+p.Loader+" · "+p.Mods+" mods" : " · vanilla server")])] : []);
   }
   function worldChanged() {
     packs();
     el("trialPlayers").value = chosen()?.Players || "";
     el("trialAccepted").checked = false;
-    el("trialComparison").replaceChildren();
+    el("trialComparison").replaceChildren(...(chosen()?.Bundled ?
+      [line("This world can only be tried with "+chosen().Pack+". Another pack would remove its blocks and items. The trial uses a copy of its pack settings.")] : []));
     buttons();
   }
   function restoreName() {
     const backup = data.backups.find(b => b.ID === el("trialRestoreFrom").value);
+    el("trialRestoreNote").textContent = backup ? "This makes a new world and changes nothing else."+backup.Note : "";
     el("trialRestoreName").value = backup ? [...backup.Name].slice(0,49).join("")+" (restored)" : "";
   }
   async function update() {
@@ -82,7 +87,7 @@ function initTrials() {
       data = await rpc("list");
       const world = el("trialWorld").value, backup = el("trialRestoreFrom").value;
       choices("trialWorld",data.worlds.map(w => [w.ID,w.Name+" · "+w.Game]));
-      choices("trialRestoreFrom",data.backups.map(b => [b.ID,b.Name+" · "+b.Game+" · "+when(b.At)]));
+      choices("trialRestoreFrom",data.backups.map(b => [b.ID,b.Name+" · "+(b.Pack === "Vanilla" ? b.Game : b.Pack)+" · "+when(b.At)]));
       if (el("trialWorld").value !== world) worldChanged();
       else packs();
       if (el("trialRestoreFrom").value !== backup) restoreName();

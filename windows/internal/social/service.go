@@ -20,6 +20,7 @@ import (
 )
 
 type Request struct {
+	MemoryGB                                                   int `json:",omitempty"` // local Fabric trial only
 	Op, Key, Name, Avatar, Minecraft, Target, Text, ID, Device string
 	Visible                                                    bool
 	Reasons                                                    bool `json:",omitempty"` // stream: reply with a streamReply
@@ -28,6 +29,7 @@ type Request struct {
 	Active                                                     []string
 	Mappings                                                   []GuestMapping `json:",omitempty"` // guestMap
 	SamePorts                                                  bool           `json:",omitempty"` // guestMap
+	PrismPlayer                                                string         `json:",omitempty"` // local play and installPack only
 	Custom                                                     *CustomRequest `json:",omitempty"` // shareCustom, never sent on
 }
 type Room struct {
@@ -48,6 +50,7 @@ type device struct {
 	Expires          int64
 }
 type account struct {
+	MinecraftLink *minecraftProfile `json:",omitempty"`
 	Person
 	Visible                     bool
 	RegistrationHash, FriendKey string
@@ -83,6 +86,7 @@ type database struct {
 	Invites map[string]*Invite
 }
 type Hub struct {
+	minecraftLinks     *minecraftLinks
 	public             bool
 	mu                 sync.Mutex
 	db                 database
@@ -288,6 +292,7 @@ func (h *Hub) apply(token string, q Request, source string) (View, error) {
 	}
 	now := time.Now().Unix()
 	dirty := h.prune(now)
+	var recovered device
 	key := hash(token)
 	// Reject unauthenticated operations before allocating a database snapshot.
 	if _, ok := h.db.Devices[key]; !ok && q.Op != "register" && q.Op != "recover" && q.Op != "link" {
@@ -314,7 +319,17 @@ func (h *Hub) apply(token string, q Request, source string) (View, error) {
 	} else if d, ok := h.db.Devices[key]; !ok {
 		return View{}, expired
 	} else {
+		// Check the limit before activation can revoke devices and rotate
+		// the recovery code. A refused request must leave recovery pending.
+		if q.Op != "poll" && q.Op != "heartbeat" {
+			stamp := h.rate[d.Owner]
+			if len(stamp) >= 15 && stamp[0] > now-10 {
+				return View{}, errors.New("Please wait a moment before trying again.")
+			}
+			h.rate[d.Owner] = append(stamp[max(0, len(stamp)-14):], now)
+		}
 		if user := h.db.Users[d.Owner]; user.Pending == key {
+			recovered = d
 			if before == nil {
 				before, _ = json.Marshal(h.db)
 			}
@@ -358,11 +373,6 @@ func (h *Hub) apply(token string, q Request, source string) (View, error) {
 			}
 		} else {
 			dirty = true
-			stamp := h.rate[d.Owner]
-			if len(stamp) >= 15 && stamp[0] > now-10 {
-				return View{}, errors.New("Please wait a moment before trying again.")
-			}
-			h.rate[d.Owner] = append(stamp[max(0, len(stamp)-14):], now)
 			e = h.change(d, key, q, &v, now)
 		}
 	}
@@ -379,6 +389,10 @@ func (h *Hub) apply(token string, q Request, source string) (View, error) {
 			_ = json.Unmarshal(before, &h.db)
 			return View{}, e
 		}
+	}
+	if recovered.ID != "" && h.minecraftLinks != nil {
+		// Only a committed recovery activation can authorize a lost-account unlink.
+		h.minecraftLinks.recoveredLocked(recovered)
 	}
 	if _, ok := h.db.Devices[key]; ok && q.Op != "recover" {
 		h.last[key] = now

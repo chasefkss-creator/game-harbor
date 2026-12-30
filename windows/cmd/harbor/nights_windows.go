@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	_ "embed"
@@ -16,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 //go:embed guest.html
@@ -40,6 +42,7 @@ type nightManager struct {
 	loaded, auto         bool
 	url, active, restart string
 	server               *http.Server
+	bound                preflight.Network
 	since                time.Time
 	Notice               string
 	accounts             accountManager
@@ -117,6 +120,13 @@ func (a *app) nights(op, payload string) (any, error) {
 		return nil, errors.New("Invalid request")
 	}
 	link := ""
+	if (op == "get" || op == "invite") && n.server != nil {
+		c, err := preflight.Load(a.home)
+		if err != nil || c.Network != n.bound || preflight.ValidateNetwork(n.bound) != nil {
+			a.pauseLAN()
+			return map[string]any{"plans": a.hostPlans(), "url": "", "link": "", "notice": "Home sharing paused because the selected network changed or is unavailable. Check your home network, then turn sharing on again."}, nil
+		}
+	}
 	switch op {
 	case "enable":
 		if e := a.enableLAN(); e != nil {
@@ -216,7 +226,7 @@ func (a *app) nights(op, payload string) (any, error) {
 }
 func (p *nightPlan) chat(name, text string) bool {
 	text = strings.TrimSpace(text)
-	if text == "" || len(text) > 500 {
+	if text == "" || utf8.RuneCountInString(text) > 500 {
 		return false
 	}
 	p.Chat = append(p.Chat, name+": "+text)
@@ -229,6 +239,7 @@ func (a *app) pauseLAN() {
 	a.stopAccounts()
 	if s := a.night.server; s != nil {
 		a.night.server = nil
+		a.night.bound = preflight.Network{}
 		a.night.url = ""
 		s.Close()
 	}
@@ -274,7 +285,7 @@ func (a *app) enableLAN() error {
 			return
 		}
 		// A slow guest must not hold the dashboard while the reply is sent.
-		reply, active := a.guestReply(s, q)
+		reply, active := a.guestReply(r.Context(), s, q)
 		if !active {
 			return
 		}
@@ -282,15 +293,31 @@ func (a *app) enableLAN() error {
 		w.Write(reply)
 	})
 	a.night.server = s
+	a.night.bound = c.Network
 	a.night.url = origin
 	go s.Serve(l)
 	a.startAccounts()
 	return nil
 }
-func (a *app) guestReply(s *http.Server, q nightInput) ([]byte, bool) {
-	a.gate.Lock()
+func (a *app) guestReply(ctx context.Context, s *http.Server, q nightInput) ([]byte, bool) {
+	// Native dialogs can hold the dashboard lock indefinitely. Never queue a
+	// one-use acceptance until after the client has given up.
+	if !a.gate.TryLock() {
+		wait, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		tick := time.NewTicker(25 * time.Millisecond)
+		defer tick.Stop()
+		for !a.gate.TryLock() {
+			select {
+			case <-wait.Done():
+				return []byte(`{"busy":true,"error":"Host is busy. Try again shortly. For an invitation, reopen the original link."}`), true
+			case <-tick.C:
+			}
+		}
+		ctx = wait
+	}
 	defer a.gate.Unlock()
-	if a.night.server != s {
+	if ctx.Err() != nil || a.night.server != s {
 		return nil, false
 	}
 	v, e := a.guest(q)
@@ -451,7 +478,8 @@ func (a *app) tickNight(now time.Time) {
 		}
 		if now.Unix() > p.When+600 {
 			p.Status = "Missed"
-		} else if going {
+		} else if going && a.minecraftIdle() {
+			// A busy host may free up during the remaining start window.
 			if e := a.launchNight(p); e != nil {
 				p.Status = e.Error()
 			}

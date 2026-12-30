@@ -58,13 +58,13 @@ function mountServerControls(container, game, start, stop, backup, recommend) {
     catch(e){note.textContent=String(e);}
     finally{copying=false;archive.disabled=!selected;}
   };
-  return ({profile, busy, stopping, endpoint, started, installed, hint, fresh, working})=>{
-    quick.hidden=!!busy;
+  return ({profile, busy, stopping, endpoint, started, expires, installed, hint, fresh, working, custom})=>{
+    quick.hidden=!!busy || !!custom;
     go.disabled=!!working || !installed || !!busy;
     title.textContent="New world · "+fresh;
     summary.textContent=!installed ? "Install the dedicated server in Steam first. Use the install button below." :
-      (game==="Valheim" ? "Vanilla · Automatic saves every 30 minutes." : "Standard · 8 players · No mods.")+
-      " Home network · Until stopped. No password. Anyone who can reach the game ports can join. Keep port forwarding off.";
+      game==="Valheim" ? "Vanilla · Automatic saves every 30 minutes. Home network · Until stopped. No password. Anyone who can reach the game ports can join. Keep port forwarding off." :
+      "Standard · 8 players · No mods. Home network · Until stopped. A new server password is generated each time you start.";
     const code=endpoint?.startsWith("Join code ");
     if (selected!==(profile?.ID || "") && !copying) note.textContent="";
     if(endpoint && !copying && !note.textContent)note.textContent="Choose Copy invite and send it to your friends.";
@@ -75,7 +75,9 @@ function mountServerControls(container, game, start, stop, backup, recommend) {
     connection.textContent=endpoint || (profile?.Network==="crossplay" ? "Crossplay" : "Home network");
     const seconds=Math.max(0,Math.floor((Date.now()-started)/1000));
     uptime.textContent=endpoint && started ? [Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(v=>String(v).padStart(2,"0")).join(":") : "—";
-    duration.textContent=!profile?.Hours ? "Manual" : started && endpoint ? new Date(started+profile.Hours*3600000).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"}) : profile.Hours+" h";
+    const deadline = expires ?? (profile?.Hours && started ? started+profile.Hours*3600000 : 0);
+    duration.textContent=endpoint ? (deadline ? new Date(deadline).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"}) : "Manual") :
+      profile?.Hours ? profile.Hours+" h" : "Manual";
     start.hidden=busy;
     stop.hidden=!busy;
     stop.disabled=stopping;
@@ -114,6 +116,12 @@ function renderDedicated(container, id) {
     ["bases","Bases per guild",1,10,1], ["raids","Enemy raids"]
   ];
   container.innerHTML = `
+    <details data-password hidden>
+      <summary>Show server password</summary>
+      <code style="user-select:text"></code>
+      <button type="button" class="nightButton">Copy password</button>
+      <p>Send this password privately. ${zombie ? "Use Server Password, separate from your player login." : "Enable the password option in Join Multiplayer Game."}</p>
+    </details>
     <form class="config">
       <div>
         <h2>Server profile</h2>
@@ -135,7 +143,7 @@ function renderDedicated(container, id) {
           <option value="0">When I stop it</option><option value="1">After 1 hour</option>
           <option value="2">After 2 hours</option><option value="4">After 4 hours</option>
         </select></label>
-        <p>Anyone who can reach this PC on the game ports can join. No password is required. Use a trusted network.</p>
+        <p>Each start creates a new server password. Send it privately, separately from your invite.</p>
         <p data-gameports></p>
         <button type="button" class="nightButton" name="install" hidden>Install dedicated server in Steam</button>
       </div>
@@ -191,6 +199,7 @@ function renderDedicated(container, id) {
   function displayMods() {
     const rows=modRows(), list=container.querySelector("[data-mod-list]");
     list.replaceChildren();
+    showControls();
     container.querySelector("[data-mod-count]").textContent = rows.length ? rows.length+" selected. Save this profile to keep them." : "No mods selected.";
     rows.forEach((row,i)=>{
       const item=document.createElement("p");
@@ -262,14 +271,44 @@ function renderDedicated(container, id) {
       }catch(e){panel.textContent=String(e);}
     };
   }
+  const custom = () => profile.value || field("room").value.trim() || (zombie && field("mods").value.trim()) ||
+    preset.value!=="standard" || field("hours").value!=="0" || fields.some(spec=>field(spec[0]).valueAsNumber!==spec[5]) ||
+    extra.some(([key])=>field(key).value!=="");
+  form.addEventListener("input",showControls);
+  const password=container.querySelector("[data-password]");
+  const secret=password.querySelector("code"), copySecret=password.querySelector("button");
+  copySecret.onclick=()=>{
+    if (!secret.textContent) return;
+    try {copyText(secret.textContent);copySecret.textContent="Password copied";}
+    catch {copySecret.textContent="Select the password to copy it";}
+  };
   const draw = mountServerControls(container,zombie?"Project Zomboid":"Palworld",field("start"),field("stop"),ID=>rpc("backup",{ID}),()=>{
-    if(working || state?.busy || !state?.installed)return;
+    if(working || state?.busy || !state?.installed || custom())return;
     choose("");
     field("room").value=freshName();
     run("start");
   });
   const freshName=()=>newServerName(zombie?"Knox County":"Pal Islands",state.profiles);
-  container.querySelector("form").before(status,error);
+  const timer = document.createElement("details");
+  timer.hidden = true;
+  timer.innerHTML = `<summary>Save and stop timer</summary>
+    <p>Choose how long to keep playing. The countdown starts now and replaces any timer for this session. Warn players before they disconnect.</p>`;
+  for (const [minutes,label] of [[15,"15 minutes"],[30,"30 minutes"],[60,"1 hour"],[120,"2 hours"],[0,"Cancel timer"]]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "nightButton";
+    button.textContent = label;
+    button.onclick = () => {
+      if (working || !state?.endpoint) return;
+      const room = state.profiles.find(item=>item.ID===state.active);
+      if (minutes && !confirm("Save and stop "+room.Name+" in "+label+"? Players will disconnect."+
+          (zombie ? "" : " Harbor waits up to 65 seconds for an autosave."))) return;
+      run("timer", "", minutes);
+    };
+    button.style.margin = "0 8px 8px 0";
+    timer.append(button);
+  }
+  container.querySelector("form").before(timer,status,error);
   field("start").disabled=true;
   function showControls() {
     if (!state) return;
@@ -277,7 +316,18 @@ function renderDedicated(container, id) {
     const port=Number(state.endpoint?.split(":").pop());
     const ports=port ? "UDP "+port+(zombie?" and "+(port+1):" for players, "+(port+1)+" for Steam queries") : "Game Harbor chooses free UDP ports automatically";
     container.querySelector("[data-gameports]").textContent=ports+". Allow the game on private networks if Windows asks.";
-    draw({profile:room,fresh:freshName(),working,busy:state.busy,stopping:state.status.startsWith("Stopping"),endpoint:state.endpoint,started:state.started,installed:state.installed});
+    timer.hidden = !state.endpoint || !room;
+    if (timer.hidden) timer.open = false;
+    timer.lastElementChild.hidden = !state.expires;
+    for (const button of timer.querySelectorAll("button")) button.disabled = working;
+    const value=state.endpoint && state.password || "";
+    if (value!==secret.textContent) {
+      password.open=false;
+      secret.textContent=value;
+      copySecret.textContent="Copy password";
+    }
+    password.hidden=!value;
+    draw({profile:room,custom:custom(),hint:"Ask the host privately for the server password.",fresh:freshName(),working,busy:state.busy,stopping:state.status.startsWith("Stopping"),endpoint:state.endpoint,started:state.started,expires:state.expires,installed:state.installed});
   }
   function update(result) {
     state = result;
@@ -346,6 +396,7 @@ function renderDedicated(container, id) {
     if (room) for (const [key] of fields) field(key).value = room.Settings[key];
     if (zombie) field("mods").value = (room?.Mods || []).map(m => [m.Workshop,m.ID,m.Map].filter(Boolean).join(" | ")).join("\n");
     if(zombie) displayMods();
+    else showControls();
   };
   field("template").onclick = () => {
     if (working || state.busy) return;
@@ -371,7 +422,7 @@ function renderDedicated(container, id) {
       note.textContent = copies.length ? "" : "No complete saves yet. Start this world and save and stop it first.";
     } catch(e) { note.textContent=String(e); }
   };
-  async function run(action, recoveryID = "") {
+  async function run(action, recoveryID = "", minutes) {
     if (working) {
       // A status refresh may be in flight when the user clicks Stop.
       if (action === "stop" && state?.busy) stopRequested = true;
@@ -389,6 +440,7 @@ function renderDedicated(container, id) {
       error.textContent = "";
       if (action === "install") return await call("install",{ID:id});
       if (action === "stop") return update(await rpc("stop"));
+      if (action === "timer") return update(await rpc("timer",{ID:state.active,Session:state.session,Minutes:minutes}));
       if (action === "restore") {
         const Name=field("restoredName").value.trim();
         if (!Name) throw new Error("Name the restored copy first.");

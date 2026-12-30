@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -49,7 +50,7 @@ func (a *app) socialAction(raw string) (any, error) {
 	if json.Unmarshal([]byte(raw), &q) != nil {
 		return nil, errors.New("Invalid request.")
 	}
-	if q.Op == "testConnection" {
+	if q.Op == "testConnection" || q.Op == "gameStatus" {
 		// It changes nothing, so chat and invitations need not wait for it.
 		return a.community.Handle(q, nil)
 	}
@@ -68,7 +69,7 @@ func (a *app) socialAction(raw string) (any, error) {
 		}
 	}
 	v, err := sendCommunityRequest(q, approve, func(req social.Request) (social.Screen, error) { return a.community.Handle(req, rooms) })
-	if err == nil && v.Code == "" {
+	if err == nil && v.Code == "" && q.Op != "startDirect" && q.Op != "confirmDirect" && q.Op != "cancelDirect" && q.Op != "clearPlayer" && q.Op != "statusDirect" && q.Op != "versionsDirect" {
 		if v.Alerts > a.alerts && a.window != nil {
 			user := syscall.NewLazyDLL("user32.dll")
 			foreground, _, _ := user.NewProc("GetForegroundWindow").Call()
@@ -92,7 +93,7 @@ func (a *app) communityRooms(q social.Request) ([]social.Room, func() error, err
 		rooms = append(rooms, room)
 	}
 	if state := a.host.Status(); state.State == "running" && !a.trialActive() {
-		room := a.live
+		room := a.inviteRoom()
 		room.Address = state.Address
 		rooms = append(rooms, room)
 		if q.Op == "invite" && q.Room.Session == room.Session {
@@ -158,4 +159,21 @@ func sendCommunityRequest(q social.Request, approve func() error, send func(soci
 		return screen, err
 	}
 	return screen, errors.New("The community did not confirm your invitation. Check Friends & chat.")
+}
+
+// Call with gate held. Keep the controls' session separate from the invitation.
+// A changed server no longer advertises a previously checked client release.
+func (a *app) inviteRoom() social.Room {
+	room := a.live
+	if a.world.Pack.BundledServer() {
+		if release := a.world.VerifiedTechnicRelease(a.home); release != "" {
+			room.Session = social.TechnicSession(room.Session, release)
+		} else {
+			room.Pack = "Modified or unverified pack - check mods with host"
+		}
+	} else if strings.HasPrefix(room.Session, "GP1.") && !a.world.VerifiedPackMods(a.home) {
+		room.Session = fmt.Sprintf("%x", sha256.Sum256([]byte(room.Session)))[:24]
+		room.Pack = "Modified or unverified pack - check mods with host"
+	}
+	return room
 }

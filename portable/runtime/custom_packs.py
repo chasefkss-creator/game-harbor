@@ -1,4 +1,4 @@
-"""Read a Prism Fabric instance locally and export references only.
+"""Inspect Prism mods locally and export references for Fabric only.
 
 Never run a mod, contact a service, copy a JAR or save into the instance.
 The host route authenticates the owner and keeps inspection results private.
@@ -9,6 +9,7 @@ import io
 import json
 import os
 import re
+import stat
 import struct
 import tomllib
 from urllib.parse import quote, unquote
@@ -92,31 +93,132 @@ def _source(data, hashes):
     return {}, {}
 
 
-def _descriptor(stream):
-    """Read only the top-level Fabric descriptor, with no extraction."""
+class _JarReader:
+    """Bound ZIP directory work before ZipFile materialises its entry list."""
+    def __init__(self, stream):
+        self.remaining = 4 << 20
+        self.stream = stream
+        self.seek, self.tell, self.seekable = stream.seek, stream.tell, stream.seekable
+
+    def read(self, n=-1):
+        if n > self.remaining:
+            raise ValueError
+        data = self.stream.read(self.remaining + 1 if n < 0 else n)
+        self.remaining -= len(data)
+        if self.remaining < 0:
+            raise ValueError
+        return data
+
+
+_DESCRIPTORS = {"fabric": "fabric.mod.json", "quilt": "quilt.mod.json",
+                "forge": "META-INF/mods.toml", "neoforge": "META-INF/neoforge.mods.toml"}
+
+
+def _maven_range(rule):
+    """Translate a single numeric Maven range to a conjunction for mod_library._judge."""
+    if not isinstance(rule, str):
+        raise ValueError
+    if re.fullmatch(r"\[[0-9.]+\]", rule):
+        return "=" + rule[1:-1]
+    match = re.fullmatch(r"(\[|\()([0-9.]*)\s*,\s*([0-9.]*)(\]|\))", rule)
+    if not match:
+        return "*" if not rule else None  # Other ranges are left to the loader.
+    left, lower, upper, right = match.groups()
+    terms = []
+    if lower:
+        terms.append((">=" if left == "[" else ">") + lower)
+    if upper:
+        terms.append(("<=" if right == "]" else "<") + upper)
+    return " ".join(terms) or "*"
+
+
+def _forge_descriptor(text):
+    # Never infer which ID to replace in a multi-mod file.
+    if sum(text.count(c) for c in "[{.") > 1024:
+        raise ValueError
+    data = tomllib.loads(text)
+    mod, = data["mods"]
+    ident = mod["modId"]
+    meta = dict(id=ident, version=mod.get("version"), depends={}, breaks={})
+    deps = data.get("dependencies", {}).get(ident, [])
+    if not isinstance(deps, list):
+        raise ValueError
+    for dep in deps:
+        kind = dep.get("type", "required" if dep.get("mandatory", True) else "optional")
+        if kind not in ("required", "optional", "discouraged", "incompatible"):
+            raise ValueError
+        if kind in ("optional", "discouraged") or dep.get("side") == "SERVER":
+            continue
+        key = "breaks" if kind == "incompatible" else "depends"
+        other = dep["modId"]
+        if not isinstance(other, str) or other in meta[key]:
+            raise ValueError
+        meta[key][other] = _maven_range(dep.get("versionRange", ""))
+    return meta
+
+
+def _quilt_descriptor(data):
+    mod = data["quilt_loader"]
+    meta = dict(id=mod["id"], version=mod.get("version"),
+                environment=data.get("minecraft", {}).get("environment", "*"))
+    for key in ("depends", "breaks"):
+        meta[key] = {}
+        deps = mod.get(key, [])
+        if not isinstance(deps, list):
+            raise ValueError
+        for dep in deps:
+            if isinstance(dep, str):
+                dep = dict(id=dep)
+            if isinstance(dep, list) or dep.get("optional") or "unless" in dep:
+                continue  # Leave conditional and alternative groups to Quilt.
+            other = dep["id"]
+            if not isinstance(other, str) or other in meta[key]:
+                raise ValueError
+            meta[key][other] = dep.get("versions", "*")
+    return meta
+
+
+def _descriptor(stream, family="fabric"):
+    """Require one bounded top-level descriptor for the active loader. Never extract."""
     try:
-        with zipfile.ZipFile(stream) as archive:
-            entries = [z for z in archive.infolist() if z.filename == "fabric.mod.json"]
-            if (len(entries) != 1 or entries[0].file_size > 1024**2
-                    or entries[0].compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)):
+        with zipfile.ZipFile(_JarReader(stream)) as archive:
+            if len(archive.infolist()) > 32768:
                 raise ValueError
-            with archive.open(entries[0]) as member:
+            filename = _DESCRIPTORS[family]
+            if family == "quilt" and filename not in archive.namelist():
+                filename = _DESCRIPTORS["fabric"]
+            entry, = [z for z in archive.infolist() if z.filename == filename]
+            if (entry.orig_filename != filename or entry.flag_bits & 1
+                    or max(entry.file_size, entry.compress_size) > 1024**2
+                    or stat.S_IFMT(entry.external_attr >> 16) not in (0, stat.S_IFREG)
+                    or entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)):
+                raise ValueError
+            with archive.open(entry) as member:
                 raw = member.read(1024**2 + 1)
-            if len(raw) > 1024**2:
+            if len(raw) != entry.file_size:
                 raise ValueError
-            # Some otherwise valid mods use literal line breaks in description text.
-            meta = json.loads(raw.decode("utf-8-sig"), strict=False,
-                              object_pairs_hook=client_packs._unique)
+            text = raw.decode("utf-8-sig")
+            if family in ("forge", "neoforge"):
+                meta = _forge_descriptor(text)
+            elif filename == _DESCRIPTORS["quilt"]:
+                meta = _quilt_descriptor(json.loads(text, object_pairs_hook=client_packs._unique))
+            else:
+                # Some Fabric mods use literal line breaks in description text.
+                meta = json.loads(text, strict=False, object_pairs_hook=client_packs._unique)
             if (not isinstance(meta, dict) or not isinstance(meta.get("id"), str) or not meta["id"].strip()
+                    or family != "fabric" and not re.fullmatch("[a-z][a-z0-9_-]{0,63}", meta["id"])
                     or meta.get("environment", "*") not in ("*", "client", "server")
                     or not isinstance(meta.get("depends", {}), dict)):
                 raise ValueError
             return meta
-    except (zipfile.BadZipFile, RuntimeError, ValueError, RecursionError, EOFError, struct.error, zlib.error):
-        raise ValueError("Each enabled mod needs one readable Fabric descriptor. Check the mods in Prism.") from None
+    except (zipfile.BadZipFile, RuntimeError, ValueError, KeyError, TypeError, AttributeError,
+            OverflowError, EOFError, struct.error, zlib.error):
+        label = {"quilt": "Quilt or Fabric", "neoforge": "NeoForge"}.get(family, family.title())
+        raise ValueError(f"Each enabled mod needs one readable {label} descriptor with a single mod ID. "
+                         "Check the mods in Prism.") from None
 
 
-def _read_mod(folder, row, data, optimized):
+def _read_mod(folder, row, data, optimized, family):
     name = row["file"]
     with os.fdopen(os.open(name, prism.READ_FLAGS, dir_fd=folder), "rb") as stream:
         info = os.fstat(stream.fileno())
@@ -128,7 +230,7 @@ def _read_mod(folder, row, data, optimized):
         while chunk := stream.read(1024**2):
             sha512.update(chunk)
             sha1.update(chunk)
-        descriptor = _descriptor(stream)
+        descriptor = _descriptor(stream, family)
         if prism._token(name, os.fstat(stream.fileno())) != row["id"]:
             raise ValueError(CHANGED)
     hashes = {"sha512": sha512.hexdigest(), "sha1": sha1.hexdigest()}
@@ -202,7 +304,38 @@ def _assign(rows, details, sides):
     return duplicate, conflict
 
 
-def _inspect(name, sides):
+def _update_versions(raw):
+    """Copies keep the entire manifest. Accept just one known loader and its standard components."""
+    try:
+        pack = json.loads(raw.decode(), object_pairs_hook=client_packs._unique)
+        parts = pack["components"]
+        if (not isinstance(parts, list) or type(pack.get("formatVersion", 1)) is not int
+                or pack.get("formatVersion", 1) != 1):
+            raise ValueError
+        uid, = [part["uid"] for part in parts if part["uid"] in prism.LOADERS]
+        family = prism.LOADERS[uid]
+        if family == "fabric":
+            game, version = client_packs._versions(raw)
+            return game, family, version.removeprefix("Fabric ")
+        allowed = {client_packs.MINECRAFT, uid, "org.lwjgl", "org.lwjgl3"}
+        if family == "quilt":
+            allowed.add(client_packs.INTERMEDIARY)
+        versions = {}
+        for part in parts:
+            key = part["uid"]
+            if key not in allowed or key in versions or part.get("disabled", False) is not False:
+                raise ValueError
+            versions[key] = part.get("version")
+        game, version = versions[client_packs.MINECRAFT], versions[uid]
+        if (not runtimes.MC.fullmatch(game) or versions.get(client_packs.INTERMEDIARY, game) != game
+                or not re.fullmatch(r"[0-9]{1,4}(?:\.[0-9]{1,5}){1,4}(?:-[A-Za-z0-9.-]{1,32})?", version)):
+            raise ValueError
+        return game, family, version
+    except (KeyError, ValueError, TypeError, AttributeError, RecursionError):
+        raise ValueError("Update copies need a supported instance with one mod loader. Check it in Prism.") from None
+
+
+def _inspect(name, sides, *, updates=False):
     if (not isinstance(name, str) or not name or not name.isprintable() or name.startswith(".")
             or len(name) > 255 or any(c in name for c in "/\\:")):
         raise ValueError("Choose a local Prism instance.")
@@ -212,7 +345,11 @@ def _inspect(name, sides):
         with prism._directory(path) as folder:
             cfg, config_stat = prism._read(folder, "instance.cfg")
             raw, manifest_stat = prism._read(folder, "mmc-pack.json", client_packs.MAX_BYTES)
-            game, loader = client_packs._versions(raw)
+            if updates:
+                game, family, loader = _update_versions(raw)
+            else:
+                game, loader = client_packs._versions(raw)
+                family = "fabric"
             settings = prism._config(cfg)
         optimized = (settings.get("ManagedPackID") == FO and settings.get("ManagedPackType") == "modrinth")
         records = _index(mods)
@@ -225,12 +362,17 @@ def _inspect(name, sides):
             files = {f for f in os.listdir(folder) if f.lower().endswith((".jar", ".jar.disabled"))} if folder is not None else set()
             expected = {r["file"] + ("" if r["enabled"] else ".disabled") for r in rows}
             if files != expected or any(not _safe(r["file"]) for r in rows):
-                raise ValueError("Remove linked mods and use simple, portable .jar filenames before sharing.")
+                raise ValueError("Remove linked mods and use simple, portable .jar filenames.")
             for row in rows:
                 if not row["enabled"]:
                     row.update(side="client", fixed=True, available=False, sharedDependency=False)
                     continue
-                details[row["id"]] = _read_mod(folder, row, records.get(row["file"], {}), optimized)
+                record = records.get(row["file"], {})
+                if updates:
+                    # An ambiguous index may hide a lock on either record.
+                    row["locked"] = (row["file"] in records and not record
+                                     or record.get("x-prismlauncher-lock-update") is True)
+                details[row["id"]] = _read_mod(folder, row, record, optimized, family)
                 total += row["size"]
                 if len(details) > runtimes.MAX_MODS or total > runtimes.MAX_TOTAL:
                     raise ValueError("Limit the selection to 500 enabled mods and 1.5 GiB.")
@@ -242,9 +384,16 @@ def _inspect(name, sides):
                     rows, [(key, value[1]) for key, value in details.items()]]
         revision = hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
         duplicate, conflict = _assign(rows, details, sides)
-        return dict(name=name, minecraft=game, loader=loader.removeprefix("Fabric "),
-                    revision=revision, mods=rows, duplicate=duplicate, conflict=conflict), details
+        profile = dict(name=name, minecraft=game, loader=loader.removeprefix("Fabric "),
+                       revision=revision, mods=rows, duplicate=duplicate, conflict=conflict)
+        if updates:
+            if duplicate:
+                raise ValueError("Two enabled mods have the same ID, name or contents. Review them in Prism.")
+            profile["family"] = family
+        return profile, details
     except (OSError, KeyError, TypeError, AttributeError, RecursionError, UnicodeError):
+        if updates:
+            raise ValueError("Choose an available instance with readable mods in Prism.") from None
         raise ValueError("Choose an available Fabric instance with readable mods in Prism.") from None
 
 

@@ -28,18 +28,25 @@ func main() {
 			w.Close()
 			return
 		}
-		w.Network(home, true, func() {
-			ensureRuntime(w, func() {
-				target, err := install.Run(home, body)
-				if err != nil {
-					w.Error(fmt.Errorf("Windows could not finish installing Game Harbor. Check your app folder and Start menu, then retry.\n\n%w", err))
-					return
-				}
-				if !w.Open(target) {
-					w.Error(errors.New("Game Harbor installed. Open it from the Windows Start menu."))
-				}
-				w.Close()
-			})
-		}, w.Close)
+		setup := func() {
+			w.Network(home, true, func() {
+				ensureRuntime(w, func() {
+					target, err := install.Run(home, body)
+					if err != nil {
+						w.Error(fmt.Errorf("Windows could not finish installing Game Harbor. Check your app folder and Start menu, then retry.\n\n%w", err))
+						return
+					}
+					if !w.Open(target) {
+						w.Error(errors.New("Game Harbor installed. Open it from the Windows Start menu."))
+					}
+					w.Close()
+				})
+			}, w.Close)
+		}
+		if install.Found(home) {
+			installedPage(w, home, setup)
+			return
+		}
+		setup()
 	})
 }

@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 import dedicated
@@ -28,6 +29,26 @@ class Creator(unittest.TestCase):
             with self.assertRaises(ValueError):
                 host.handle('owner', 'local', True, '', dict(body, id='../bad'))
 
+    def test_new_session_and_password_on_resume(self):
+        for game in ('palworld', 'zomboid'):
+            with self.subTest(game=game), tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(dedicated.subprocess, 'run'), mock.patch.object(dedicated, 'free_port', return_value=8211):
+                host = dedicated.Dedicated(tmp)
+                server = host.root / game / 'server'
+                server.mkdir()
+                (server / games.GAMES[game]['exe']).touch()
+                def run(body):
+                    room, = host.handle('owner', 'local', True, '192.168.1.2', body)['rooms']
+                    self.assertFalse(room['password'])
+                    folder = host.root / game / 'rooms' / room['id']
+                    dedicated.write_status(folder, 'stopped', 'Saved')
+                    return dedicated.read(folder / 'room.json')
+                first = run(dict(action='start', game=game, network='online', name='Sunday'))
+                second = run(dict(action='resume', id=first['id']))
+                self.assertTrue(first['password'] and second['password'])
+                self.assertNotEqual(first['password'], second['password'])
+                self.assertNotEqual(first['session'], second['session'])
+
     def test_generated_settings(self):
         with tempfile.TemporaryDirectory() as tmp:
             engine = Path(tmp) / 'engine'
@@ -36,12 +57,12 @@ class Creator(unittest.TestCase):
             preset.parent.mkdir(parents=True)
             preset.write_text("return {\nDayLength = 3,\nZombies = 2,\nGlobal = 1,\nPopulationMultiplier = 1,\n"
                               "StarterKit = false,\nMultiHitZombies = false,\nStartMonth = 7,\n}\n")
-            room = dict(game='zomboid', name='Sunday', password='', admin='secret', settings={
+            room = dict(game='zomboid', name='Sunday', password='private', admin='secret', settings={
                 'startMonth': 4, 'starterKit': 1, 'multiHit': 1, 'pvp': 1, 'pauseEmpty': 0, 'saveMinutes': 10})
             games.validate(room)
             games._zomboid(engine, world, room)
             config = (world/'Server/harbor.ini').read_text()
-            for field in ['PVP=true', 'PauseEmpty=false', 'SaveWorldEveryMinutes=10']:
+            for field in ['Password=private', 'PVP=true', 'PauseEmpty=false', 'SaveWorldEveryMinutes=10']:
                 self.assertIn(field, config)
             lua = (world/'Server/harbor_SandboxVars.lua').read_text()
             for field in ['StartMonth = 4,', 'MultiHitZombies = true,', 'StarterKit = true,']:
@@ -52,7 +73,7 @@ class Creator(unittest.TestCase):
             args = games._palworld(engine, world, room)
             self.assertIn('-QueryPort=8212', args)
             config = (world/'Saved/Config/LinuxServer/PalWorldSettings.ini').read_text()
-            for field in ['BaseCampMaxNumInGuild=6', 'bEnableInvaderEnemy=False',
+            for field in ['ServerPassword="private"', 'BaseCampMaxNumInGuild=6', 'bEnableInvaderEnemy=False',
                           'PalSpawnNumRate=2', 'BuildObjectDeteriorationDamageRate=0']:
                 self.assertIn(field, config)
 

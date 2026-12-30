@@ -77,9 +77,9 @@ func (c *Client) directState(l login, q Request, s *Screen) error {
 
 // One connected local socket per player endpoint per game port. The remote
 // peer cannot select a destination. A dropped stream ends just that player.
-func (m *mcShare) serveDatagrams(l login, id string) {
+func (m *mcShare) serveDatagrams(l login, id string, check func(Room) bool) {
 	ctx, cancel := context.WithCancel(m.ctx)
-	b := bridge{pace: normalPace, cancel: cancel, queue: make(chan datagram, maxQueued)}
+	b := bridge{localReady: func() bool { return check(m.room) }, pace: normalPace, cancel: cancel, queue: make(chan datagram, maxQueued)}
 	defer func() { b.close(); b.wg.Wait() }()
 	if b.openPorts(m.room.Game, m.room.Address) != nil {
 		return
@@ -97,7 +97,7 @@ func (m *mcShare) serveTCP(l login, id string, check func(Room) bool) {
 	m.carryTCP(l, id, "tcp4", m.room.Address, func() bool { return check(m.room) })
 }
 func (m *mcShare) carryTCP(l login, id, network, address string, check func() bool) {
-	remote, _, _ := l.stream(m.ctx, id)
+	remote, _, _ := l.joinStream(m.ctx, id)
 	if remote == nil {
 		return
 	}

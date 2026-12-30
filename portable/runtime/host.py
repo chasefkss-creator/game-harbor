@@ -28,7 +28,7 @@ import story_photos
 from discord_login import DiscordLogin
 import integrations  # Remove optional provider key from the child process environment.
 from access import OWNER, MAX_AGE, write
-from app import GameHarbor, HOME, PAGES, GUEST_PAGES, UnknownRoute
+from app import GameHarbor, HOME, PAGES, GUEST_PAGES, UnknownRoute, minecraft_rooms
 import harbor
 import home_network
 import minecraft_versions
@@ -309,6 +309,52 @@ def home_state(app, net):
     os.environ.update(GAME_HARBOR_BIND=app.harbor.bind, GAME_HARBOR_SUBNET=app.home_subnet)
 
 
+def firewall_ports(app, address):
+    """Only local listeners, matched against the ports each launcher allocates."""
+    import dedicated_games
+    import valheim
+    if app.home_paused or app.harbor.bind != address or app.access.lan != f"http://{address}:{app.guest_port}":
+        raise ValueError("Home sharing is paused.")
+    ports = []
+    if app.guest_port in (PORT, ALTERNATE_PORT):
+        ports.append(("Game Night and guest invitations", "tcp", app.guest_port))
+
+    def port(endpoint, allowed):
+        if isinstance(endpoint, str) and endpoint.startswith(address + ":"):
+            text = endpoint[len(address)+1:]
+            if re.fullmatch("[1-9][0-9]{3,4}", text) and int(text) in allowed:
+                return int(text)
+
+    for room in minecraft_rooms(app.harbor, address):
+        # Both ordinary games and Game Night bind to the selected home IP.
+        number = port(room["Address"], range(harbor.PORT, 25629))
+        if number:
+            ports.append(("Minecraft Java", "tcp", number))
+    for room in app.terraria.rooms(address):
+        number = port(room["Address"], range(7777, 7817))
+        if number:
+            ports.append(("Terraria", "tcp", number))
+    for source in (app.valheim, app.dedicated):
+        for row in source.handle(OWNER, OWNER, True, address)["rooms"]:
+            if (row.get("location", "local") != "local" or row.get("network") != "lan"
+                    or row.get("status") != "running"):
+                continue
+            if source is app.valheim:
+                name, base = "Valheim", valheim.PORT
+            elif row.get("game") in dedicated_games.GAMES:
+                game = dedicated_games.GAMES[row["game"]]
+                name, base = game["name"], game["port"]
+            else:
+                continue
+            number = port(row.get("address"), range(base, base+40, 2))
+            if number:
+                ports.append((name, "udp", number))
+                # Palworld's adjacent port is for Steam queries, not direct joins.
+                if source is app.valheim or row.get("game") == "zomboid":
+                    ports.append((name, "udp", number+1))
+    return ports
+
+
 def run(settings):
     saved = settings["network"]
     try:
@@ -336,6 +382,7 @@ def run(settings):
         signal.signal(sig, lambda *_: stopped.set())
     with contextlib.ExitStack() as stack:
         local = stack.enter_context(endpoint(("127.0.0.1", 0), ipaddress.ip_network("127.0.0.1/32"), name, app, Owner()))
+        app.workshop_port = local.server_port
         guest = None
         servers = [local]
         if net:
@@ -362,15 +409,27 @@ def run(settings):
             threading.Thread(target=server.serve_forever, daemon=True).start()
             stack.callback(server.shutdown)
         print("Keep this window open for invitations and Game Night. Press Enter for a fresh owner link.\n"
+              "Can’t join at home? Type network to check local game ports, or firewall to review LAN rules.\n"
               "Closing this terminal saves and stops Terraria. Other servers may keep running.\n"
               "Save and stop them in Game Harbor before updating.\n"
               "Press Ctrl+C to close the dashboard.")
         open_owner(local)
         def reopen():
-            for _ in sys.stdin:
+            for line in sys.stdin:
                 if stopped.is_set():
                     break
-                open_owner(local)
+                if line.strip().casefold() == "network":
+                    try:
+                        home_network.check_listeners(saved, lambda address: firewall_ports(app, address))
+                    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
+                        print("Check the selected home network and turn on sharing before retrying.", flush=True)
+                elif line.strip().casefold() == "firewall":
+                    try:
+                        home_network.review_firewall(saved, lambda address: firewall_ports(app, address), stopped)
+                    except (EOFError, OSError, ValueError, KeyError, TypeError, sqlite3.Error):
+                        print("Could not finish the firewall check. Verify your network and running servers.", flush=True)
+                elif not line.strip():
+                    open_owner(local)
         if sys.stdin.isatty():
             threading.Thread(target=reopen, daemon=True).start()
         while not stopped.wait(10 if guest else 5):

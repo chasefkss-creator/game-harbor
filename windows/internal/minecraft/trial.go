@@ -25,6 +25,7 @@ const (
 	trialRecord  = "harbor-trial.json"
 	backupRecord = "harbor-backup.json"
 	backupPin    = "harbor-pinned"
+	packFolder   = "pack-settings"
 	openMarker   = "harbor-open"
 	keepBackups  = 6
 	// MaxPinned limits the backups of one world that clean-up must never touch.
@@ -48,7 +49,9 @@ type Backup struct {
 	Kind  string `json:",omitempty"`
 	// Listing identifies the saved files, so an unchanged world is not copied twice.
 	Listing string `json:",omitempty"`
-	Pinned  bool   `json:"-"`
+	// PackSettings is set when a bundled pack's own settings were saved too.
+	PackSettings bool `json:",omitempty"`
+	Pinned       bool `json:"-"`
 }
 
 // Trial describes a disposable copy. ReadySeconds covers Java launch through
@@ -195,10 +198,6 @@ func saveBackup(root string, w World, kind string) (Backup, error) {
 	options := w.Settings(root)
 	w.Options = &options
 	b := Backup{ID: id, World: w, At: time.Now().UTC(), Kind: kind, Listing: listing}
-	data, err := json.Marshal(b)
-	if err != nil {
-		return Backup{}, err
-	}
 	parent := backupRoot(root)
 	if err = os.MkdirAll(parent, 0700); err != nil {
 		return Backup{}, err
@@ -209,6 +208,19 @@ func saveBackup(root string, w World, kind string) (Backup, error) {
 	}
 	defer os.RemoveAll(temp)
 	if err = copySave(filepath.Join(source, "world"), filepath.Join(temp, "world")); err != nil {
+		return Backup{}, err
+	}
+	settings := filepath.Join(temp, packFolder)
+	b.PackSettings, err = copyPackSettings(w.Pack, source, settings)
+	if errors.Is(err, errPackLink) {
+		// A linked settings folder must not stop the world itself from being saved.
+		b.PackSettings, err = false, os.RemoveAll(settings)
+	}
+	if err != nil {
+		return Backup{}, err
+	}
+	data, err := json.Marshal(b)
+	if err != nil {
 		return Backup{}, err
 	}
 	if err = writeText(temp, backupRecord, string(data)); err != nil {
@@ -358,11 +370,20 @@ func RestoreBackup(root, id, name string) (World, error) {
 	if err != nil {
 		return World{}, err
 	}
-	return PlaceWorld(root, b.World, filepath.Join(source, "world"), name)
+	settings := ""
+	if b.PackSettings {
+		settings = filepath.Join(source, packFolder)
+	}
+	return placeWorld(root, b.World, filepath.Join(source, "world"), settings, name)
 }
 
 // PlaceWorld copies a saved world folder into the library under a new ID.
 func PlaceWorld(root string, w World, source, name string) (World, error) {
+	return placeWorld(root, w, source, "", name)
+}
+
+// placeWorld also puts saved pack settings back when settings is not empty.
+func placeWorld(root string, w World, source, settings, name string) (World, error) {
 	info, err := os.Lstat(filepath.Join(source, "level.dat"))
 	if err != nil || !info.Mode().IsRegular() {
 		return World{}, errors.New("This copy has no complete Minecraft world.")
@@ -386,6 +407,15 @@ func PlaceWorld(root string, w World, source, name string) (World, error) {
 	if err = copySave(source, filepath.Join(temp, "world")); err != nil {
 		return World{}, err
 	}
+	if settings != "" {
+		saved, err := copyPackSettings(w.Pack, settings, temp)
+		if err != nil {
+			return World{}, err
+		}
+		if !saved {
+			return World{}, errors.New("The pack settings in this backup are missing or damaged, so it was not used. Try another one.")
+		}
+	}
 	if err = writeText(temp, "harbor-world.json", string(data)); err != nil {
 		return World{}, err
 	}
@@ -402,6 +432,9 @@ func CreateTrial(root string, w World, p Pack) (World, error) {
 	}
 	if p.Game != w.Pack.Game {
 		return World{}, errors.New("Choose a pack for the exact Minecraft version of this save.")
+	}
+	if (w.Pack.BundledServer() || p.BundledServer()) && w.Pack.Name != p.Name {
+		return World{}, fmt.Errorf("This world needs %s. Another pack would remove its blocks and items.", w.Pack.Name)
 	}
 	if !hasSave(w.directory(root)) {
 		return World{}, errors.New("Start and save this world first.")
@@ -422,6 +455,10 @@ func CreateTrial(root string, w World, p Pack) (World, error) {
 	options.Hours = 1
 	trial.Options, trial.Pack = &options, p
 	data, err := json.Marshal(Trial{ID: trial.ID, Name: w.Name, Source: w.ID, Pack: p, At: time.Now().UTC()})
+	if err == nil {
+		// Try the pack with the settings this world is really played with.
+		_, err = copyPackSettings(p, w.directory(root), staged)
+	}
 	if err == nil {
 		err = trial.Store(root)
 	}

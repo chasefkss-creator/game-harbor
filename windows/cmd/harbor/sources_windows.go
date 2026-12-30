@@ -1,7 +1,6 @@
 package main
 
 import (
-	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -59,12 +58,13 @@ var (
 	curseLink    = regexp.MustCompile(`^https://edge\.forgecdn\.net/files/([0-9]{1,7})/([0-9]{1,3})/[^/?#\\]+$`)
 	modrinthSlug = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
 
-	errSourceItem    = errors.New("Choose a published Fabric mod for this Minecraft version.")
+	errSourceItem    = errors.New("Choose a published mod for this mod loader and Minecraft version.")
 	errSourceChanged = errors.New("The Prism profile changed. Choose the mod and review it again.")
 	errSourceJar     = errors.New("Each enabled mod needs one readable Fabric descriptor. Check the mods in Prism.")
 
 	// Tests replace these two functions. downloadsFolder is in export_windows.go.
 	sourcesCopy     = copyPrismForMods
+	sourcesReplace  = copyPrismReplacing
 	sourceDownloads = downloadsFolder
 
 	// Read once at startup and removed so the game and other tools never inherit it.
@@ -100,6 +100,7 @@ type sourceRequest struct {
 
 type sourceProject struct {
 	source, id, title, slug string
+	loader                  string // The instance's loader. Empty means Fabric.
 	client, server          string
 	distribute              bool
 }
@@ -110,22 +111,28 @@ type sourceItem struct {
 	source, project, release, title, slug string
 	name, number, kind, file, side        string
 	sha1, sha512, link                    string
+	loader                                string // As in sourceProject.
 	published                             time.Time
 	size                                  int64
-	reuse                                 bool // An installed copy of this library is acceptable.
-	deps                                  []sourceDep
+	reuse                                 bool   // An installed copy of this library is acceptable.
+	replaces                              string // Lowercase name of the JAR an update takes over from.
+	deps, conflicts                       []sourceDep
 }
 
 // A file without an exact, verifiable CDN link can only be downloaded by hand.
 func (i sourceItem) manual() bool { return i.source != "local" && i.link == "" }
 
 type sourcePlan struct {
+	packs              prismPackSelection
 	instance, revision string
 	expires            time.Time
 	items              []sourceItem
+	drop               map[string]bool // Lowercase names of JARs an update leaves out.
+	reviewed           string          // Prism's revision of the profile an update was reviewed against.
 }
 
-type sourceClient struct{ key string }
+// Only updates set a loader. Adding mods supports Fabric only.
+type sourceClient struct{ key, loader string }
 
 func (a *app) sources(op, raw string) (any, error) {
 	var q sourceRequest
@@ -178,16 +185,17 @@ func (a *app) sources(op, raw string) (any, error) {
 		plan, ok := sourcePlans[q.Plan]
 		delete(sourcePlans, q.Plan)
 		sourcePlansMu.Unlock()
-		if !ok || plan.instance != q.Instance || time.Now().After(plan.expires) {
+		// An update approval only works through the update step.
+		if !ok || len(plan.drop) > 0 || plan.instance != q.Instance || time.Now().After(plan.expires) {
 			return nil, errors.New("This review expired. Choose the mod and review it again.")
 		}
-		c := sourceClient{a.curseKey()}
-		return startModJob(20*time.Minute, func(ctx context.Context) (any, error) { return c.add(ctx, plan, q.Name) })
+		c := sourceClient{key: a.curseKey()}
+		return startModJob(20*time.Minute, func(ctx context.Context) (any, error) { return c.add(ctx, plan, q.Name, a.home) })
 	case "search", "versions", "plan":
 		if q.Source != "modrinth" && q.Source != "curseforge" {
 			return nil, errors.New("Choose Modrinth or CurseForge.")
 		}
-		c := sourceClient{a.curseKey()}
+		c := sourceClient{key: a.curseKey()}
 		if op == "search" {
 			query := strings.TrimSpace(q.Query)
 			if len([]rune(query)) > 60 || strings.ContainsFunc(query, func(r rune) bool { return !unicode.IsPrint(r) }) {
@@ -485,9 +493,10 @@ func (i sourceItem) check(published string) (sourceItem, error) {
 
 func (r sourceRelease) item(p sourceProject, game string) (sourceItem, error) {
 	i := sourceItem{source: p.source, project: p.id, title: p.title, slug: p.slug, release: r.ID,
-		name: modText(r.Name, 128), number: modText(r.Number, 128), kind: r.Type, side: "both"}
+		name: modText(r.Name, 128), number: modText(r.Number, 128), kind: r.Type, side: "both", loader: p.loader}
+	fits := slices.ContainsFunc(sourceLoaders(p.loader), func(l string) bool { return slices.Contains(r.Loaders, l) })
 	if r.ProjectID != p.id || r.Status != "listed" || !modrinthID.MatchString(r.ID) || len(r.Files) == 0 ||
-		!slices.Contains(r.Loaders, "fabric") || !slices.Contains(r.GameVersions, game) || len(r.Dependencies) > 500 {
+		!fits || !slices.Contains(r.GameVersions, game) || len(r.Dependencies) > 500 {
 		return i, errSourceItem
 	}
 	// Modrinth uses the first file when none is marked as primary.
@@ -524,14 +533,21 @@ func (r sourceRelease) item(p sourceProject, game string) (sourceItem, error) {
 		}
 	}
 	for _, d := range r.Dependencies {
-		if d.Type != "required" {
+		if d.Type != "required" && d.Type != "incompatible" {
 			continue
+		}
+		if d.Type == "incompatible" && d.Project == "" && d.Version == "" {
+			continue // A filename alone cannot identify a provider project.
 		}
 		if (d.Project == "" && d.Version == "") || (d.Project != "" && !modrinthID.MatchString(d.Project)) ||
 			(d.Version != "" && !modrinthID.MatchString(d.Version)) {
 			return i, errors.New("A dependency has no project ID. Review the author’s instructions.")
 		}
-		i.deps = append(i.deps, sourceDep{d.Project, d.Version})
+		if d.Type == "incompatible" {
+			i.conflicts = append(i.conflicts, sourceDep{d.Project, d.Version})
+		} else {
+			i.deps = append(i.deps, sourceDep{d.Project, d.Version})
+		}
 	}
 	return i.check(r.Published)
 }
@@ -539,10 +555,11 @@ func (r sourceRelease) item(p sourceProject, game string) (sourceItem, error) {
 func (f curseFile) item(p sourceProject, game string) (sourceItem, error) {
 	name := modText(f.DisplayName, 128)
 	i := sourceItem{source: p.source, project: p.id, title: p.title, slug: p.slug, release: strconv.FormatInt(f.ID, 10),
-		name: name, number: name, file: f.FileName, size: f.FileLength, side: "both"}
+		name: name, number: name, file: f.FileName, size: f.FileLength, side: "both", loader: p.loader}
+	fits := slices.ContainsFunc(sourceLoaders(p.loader), func(l string) bool { return slices.Contains(f.GameVersions, modLoaders[l].name) })
 	if strconv.FormatInt(f.ModID, 10) != p.id || f.GameID != 432 || !validSourceID(p.source, i.release) || !f.IsAvailable ||
 		(f.FileStatus != 4 && f.FileStatus != 10) || f.IsServerPack || f.IsEarlyAccessContent ||
-		!slices.Contains(f.GameVersions, game) || !slices.Contains(f.GameVersions, "Fabric") ||
+		!slices.Contains(f.GameVersions, game) || !fits ||
 		f.ReleaseType < 1 || f.ReleaseType > 3 || len(f.Dependencies) > 500 {
 		return i, errSourceItem
 	}
@@ -561,14 +578,18 @@ func (f curseFile) item(p sourceProject, game string) (sourceItem, error) {
 		}
 	}
 	for _, d := range f.Dependencies {
-		if d.RelationType != 3 {
+		if d.RelationType != 3 && d.RelationType != 5 {
 			continue
 		}
 		id := strconv.FormatInt(d.ModID, 10)
 		if !validSourceID(p.source, id) {
 			return i, errSourceItem
 		}
-		i.deps = append(i.deps, sourceDep{project: id})
+		if d.RelationType == 5 {
+			i.conflicts = append(i.conflicts, sourceDep{project: id})
+		} else {
+			i.deps = append(i.deps, sourceDep{project: id})
+		}
 	}
 	return i.check(f.FileDate)
 }
@@ -595,6 +616,7 @@ func (c sourceClient) project(ctx context.Context, source, id string) (sourcePro
 	if err == nil && p.id != id {
 		err = errSourceItem
 	}
+	p.loader = c.loader
 	return p, err
 }
 
@@ -622,17 +644,26 @@ func (c sourceClient) releases(ctx context.Context, source, project, game string
 	var rows []json.RawMessage
 	if source == "modrinth" {
 		games, _ := json.Marshal([]string{game})
+		loaders, _ := json.Marshal(sourceLoaders(c.loader))
 		err = modrinthAPI(ctx, "project/"+project+"/version", url.Values{
-			"loaders": {`["fabric"]`}, "game_versions": {string(games)}, "include_changelog": {"false"}}, &rows)
+			"loaders": {string(loaders)}, "game_versions": {string(games)}, "include_changelog": {"false"}}, &rows)
 	} else {
-		err = c.curseData(ctx, "/"+project+"/files", url.Values{"gameVersion": {game}, "modLoaderType": {"4"}, "pageSize": {"50"}}, &rows)
+		// CurseForge filters by one loader at a time.
+		for _, loader := range sourceLoaders(c.loader) {
+			var page []json.RawMessage
+			if err = c.curseData(ctx, "/"+project+"/files", url.Values{"gameVersion": {game}, "modLoaderType": {modLoaders[loader].curse}, "pageSize": {"50"}}, &page); err != nil {
+				break
+			}
+			rows = append(rows, page...)
+		}
 	}
 	if err != nil {
 		return nil, err
 	}
 	var items []sourceItem
 	for _, raw := range rows {
-		if item, err := decodeItem(raw, p, game); err == nil {
+		item, err := decodeItem(raw, p, game)
+		if err == nil && !slices.ContainsFunc(items, func(i sourceItem) bool { return i.release == item.release }) {
 			items = append(items, item)
 		}
 	}
@@ -785,10 +816,16 @@ type sourceMeta struct {
 	id, environment string
 	minecraft       json.RawMessage
 	sha1, sha512    string
+	version         string
+	depends, breaks map[string]json.RawMessage
+	others          []sourceID   // Further mods in the same Forge or NeoForge file.
+	provides        []string     // Aliases, for Quilt instances only.
+	rules           []sourceRule // Requirements in the Quilt, Forge and NeoForge formats.
 }
 
-// readSourceJar hashes a JAR and reads its Fabric descriptor. It never extracts or runs it.
-func readSourceJar(in io.ReaderAt, size int64) (sourceMeta, error) {
+// readSourceJar hashes a JAR and reads its descriptor for this loader. It
+// never extracts or runs it. The hashes are set even without a descriptor.
+func readSourceJar(in io.ReaderAt, size int64, loader string) (sourceMeta, error) {
 	var m sourceMeta
 	short, long := sha1.New(), sha512.New()
 	n, err := io.Copy(io.MultiWriter(short, long), io.NewSectionReader(in, 0, size))
@@ -796,54 +833,8 @@ func readSourceJar(in io.ReaderAt, size int64) (sourceMeta, error) {
 		return m, errors.New("A mod file could not be read in full.")
 	}
 	m.sha1, m.sha512 = fmt.Sprintf("%x", short.Sum(nil)), fmt.Sprintf("%x", long.Sum(nil))
-	archive, err := zip.NewReader(in, size)
-	if err != nil {
-		return m, errSourceJar
-	}
-	var entry *zip.File
-	for _, member := range archive.File {
-		if member.Name == "fabric.mod.json" {
-			if entry != nil {
-				return m, errSourceJar
-			}
-			entry = member
-		}
-	}
-	if entry == nil || !entry.Mode().IsRegular() || entry.UncompressedSize64 > 1<<20 {
-		return m, errSourceJar
-	}
-	body, err := entry.Open()
-	if err != nil {
-		return m, errSourceJar
-	}
-	defer body.Close()
-	raw, err := io.ReadAll(io.LimitReader(body, 1<<20+1))
-	if err != nil || len(raw) > 1<<20 {
-		return m, errSourceJar
-	}
-	raw = bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf"))
-	for i, b := range raw { // Some working mods have literal line breaks in descriptions.
-		if b < 0x20 {
-			raw[i] = ' '
-		}
-	}
-	// Maps keep the exact key case that Fabric requires.
-	var fields, depends map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil || json.Unmarshal(fields["id"], &m.id) != nil || strings.TrimSpace(m.id) == "" {
-		return m, errSourceJar
-	}
-	m.environment = "*"
-	if value, ok := fields["environment"]; ok && json.Unmarshal(value, &m.environment) != nil {
-		return m, errSourceJar
-	}
-	if !slices.Contains([]string{"*", "client", "server"}, m.environment) {
-		return m, errSourceJar
-	}
-	if value, ok := fields["depends"]; ok && json.Unmarshal(value, &depends) != nil {
-		return m, errSourceJar
-	}
-	m.minecraft = depends["minecraft"]
-	return m, nil
+	err = m.describe(in, size, loader)
+	return m, err
 }
 
 // checkSourceVersion rejects only a definite mismatch. Fabric evaluates the rest.
@@ -968,7 +959,7 @@ func sourceRecords(mods *os.Root) map[string]map[string]string {
 		if !strings.HasSuffix(entry.Name(), ".pw.toml") {
 			continue
 		}
-		raw, err := readPrism(folder, entry.Name(), 65536)
+		raw, _, err := readPrismToken(folder, entry.Name(), 65536)
 		if err != nil {
 			continue
 		}
@@ -1011,13 +1002,51 @@ type sourceProfile struct {
 	prismProfile
 	revision string
 	files    map[string]bool   // Lowercase names of enabled JARs.
-	ids      map[string]bool   // Fabric mod IDs.
+	ids      map[string]bool   // Mod IDs.
+	aliases  map[string]bool   // Other IDs that mods in a Quilt instance provide.
 	hashes   map[string]bool   // SHA-1 and SHA-512.
 	projects map[string]string // "provider/project" to release.
 	total    int64
+	jars     map[string]sourceJar // Enabled JARs by lowercase filename.
+	drop     map[string]bool
+	reviewed string
 }
 
-func openSourceProfile(id string) (*os.Root, prismProfile, error) {
+type sourceJar struct {
+	meta             sourceMeta
+	size             int64
+	project, release string
+	file             string // Original spelling.
+}
+
+// without forgets the JARs that an update will leave out of the new copy.
+func (s sourceProfile) without(drop map[string]bool) sourceProfile {
+	out := s
+	out.drop = drop
+	out.files, out.ids, out.hashes, out.projects, out.total = map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]string{}, 0
+	out.aliases = map[string]bool{}
+	for name, jar := range s.jars {
+		if drop[name] {
+			continue
+		}
+		out.files[name] = true
+		for _, mod := range jar.meta.mods() {
+			out.ids[mod.id] = true
+		}
+		for _, alias := range jar.meta.provides {
+			out.aliases[alias] = true
+		}
+		out.hashes[jar.meta.sha1], out.hashes[jar.meta.sha512] = true, true
+		out.total += jar.size
+		if jar.project != "" {
+			out.projects[jar.project] = jar.release
+		}
+	}
+	return out
+}
+
+// openSourceProfile accepts other loaders for updates only.
+func openSourceProfile(id string, update bool) (*os.Root, prismProfile, error) {
 	var p prismProfile
 	if id == "" || len(id) > 255 || strings.HasPrefix(id, ".") || strings.ContainsAny(id, "/\\:\x00") {
 		return nil, p, errors.New("Choose a Prism profile from the list.")
@@ -1043,25 +1072,34 @@ func openSourceProfile(id string) (*os.Root, prismProfile, error) {
 		instance.Close()
 		return nil, p, missing
 	}
-	if !p.Fabric || !sourceGame.MatchString(p.Minecraft) {
+	if !p.Fabric && !update || !sourceGame.MatchString(p.Minecraft) {
 		instance.Close()
+		if update {
+			return nil, p, errors.New("Choose a profile for Minecraft 1.20.5–1.21.x or 26.x.")
+		}
 		return nil, p, errors.New("Choose a Fabric profile for Minecraft 1.20.5–1.21.x or 26.x.")
 	}
 	return instance, p, nil
 }
 
 func sourceProfileOnly(id string) (prismProfile, error) {
-	root, p, err := openSourceProfile(id)
+	root, p, err := openSourceProfile(id, false)
 	if err == nil {
 		root.Close()
 	}
 	return p, err
 }
 
-// inspectSources reads every enabled mod. Its revision changes with any of them.
+// inspectSources reads every enabled mod in a Fabric profile. Its revision
+// changes with any of them.
 func inspectSources(ctx context.Context, id string) (sourceProfile, error) {
-	s := sourceProfile{files: map[string]bool{}, ids: map[string]bool{}, hashes: map[string]bool{}, projects: map[string]string{}}
-	instance, p, err := openSourceProfile(id)
+	return inspectModSources(ctx, id, false)
+}
+
+// inspectModSources also reads the other loaders when making an update.
+func inspectModSources(ctx context.Context, id string, update bool) (sourceProfile, error) {
+	s := sourceProfile{files: map[string]bool{}, ids: map[string]bool{}, aliases: map[string]bool{}, hashes: map[string]bool{}, projects: map[string]string{}, jars: map[string]sourceJar{}}
+	instance, p, err := openSourceProfile(id, update)
 	if err != nil {
 		return s, err
 	}
@@ -1075,6 +1113,10 @@ func inspectSources(ctx context.Context, id string) (sourceProfile, error) {
 	manifest, err := readPrism(instance, "mmc-pack.json", 2<<20)
 	if err != nil {
 		return s, unreadable
+	}
+	loader := manifestLoader(manifest)
+	if loader == "" {
+		return s, errMixedLoaders
 	}
 	mark := sha256.New()
 	fmt.Fprintf(mark, "%q\n%q\n", config, manifest)
@@ -1114,21 +1156,27 @@ func inspectSources(ctx context.Context, id string) (sourceProfile, error) {
 		if disabled {
 			continue
 		}
-		file, size, err := openPrism(mods, entry.Name(), maxPrismJar)
+		file, size, _, err := openPrismToken(mods, entry.Name(), maxPrismJar)
 		if err != nil {
 			return s, errors.New("An enabled mod is a link, is unreadable or exceeds 256 MB: " + modText(name, 160))
 		}
-		meta, err := readSourceJar(file, size)
+		meta, err := readSourceJar(file, size, loader)
 		file.Close()
 		if err != nil {
 			return s, errors.New(modText(name, 160) + ": " + err.Error())
 		}
-		if s.ids[meta.id] {
-			return s, errors.New("Turn off duplicate copies of " + modText(meta.id, 100) + " in Prism before adding mods.")
+		for _, mod := range meta.mods() {
+			if s.ids[mod.id] {
+				return s, errors.New("Turn off duplicate copies of " + modText(mod.id, 100) + " in Prism before adding mods.")
+			}
+			s.ids[mod.id] = true
+		}
+		for _, alias := range meta.provides {
+			s.aliases[alias] = true
 		}
 		s.total += size
 		s.files[strings.ToLower(name)] = true
-		s.ids[meta.id], s.hashes[meta.sha1], s.hashes[meta.sha512] = true, true, true
+		s.hashes[meta.sha1], s.hashes[meta.sha512] = true, true
 		if len(s.files) > maxSourceMods || s.total > maxSourceTotal {
 			return s, errors.New("Use up to 500 mods and 1.5 GB per profile.")
 		}
@@ -1136,6 +1184,7 @@ func inspectSources(ctx context.Context, id string) (sourceProfile, error) {
 		if project != "" {
 			s.projects[project] = release
 		}
+		s.jars[strings.ToLower(name)] = sourceJar{meta, size, project, release, name}
 		fmt.Fprintf(mark, "%s %q %q\n", meta.sha512, project, release)
 	}
 	s.revision = fmt.Sprintf("%x", mark.Sum(nil))
@@ -1157,6 +1206,10 @@ func (c sourceClient) resolve(ctx context.Context, source, project, release stri
 		if n := slices.IndexFunc(items, func(i sourceItem) bool { return i.project == project }); n >= 0 {
 			if release != "" && items[n].release != release {
 				return errors.New("Two mods need different versions of a dependency.")
+			}
+			if release != "" {
+				// A later exact requirement rules out reusing an arbitrary installed version.
+				items[n].reuse = false
 			}
 			return nil
 		}
@@ -1215,7 +1268,62 @@ func (c sourceClient) plan(ctx context.Context, source, instance, project, relea
 	return savePlan(s, items, "Harbor reuses installed libraries when no exact release is required. Check the authors’ notes before playing.")
 }
 
+// Check the proposed copy before granting approval. Only the visual summary is capped.
+func dependencyReview(s sourceProfile, items []sourceItem) ([]map[string]any, error) {
+	files := map[string]updateInstalled{}
+	releases := map[string]string{}
+	for name, jar := range s.jars {
+		if jar.project != "" && !s.drop[name] {
+			files[jar.project] = updateInstalled{jar.release, jar.file}
+		}
+	}
+	for _, item := range items {
+		if item.source != "local" {
+			files[item.source+"/"+item.project] = updateInstalled{item.release, item.file}
+		}
+	}
+	for project, row := range files {
+		source, _, _ := strings.Cut(project, "/")
+		releases[source+"/"+row.release] = row.file
+	}
+	links := []map[string]any{}
+	for _, item := range items {
+		for _, dep := range item.conflicts {
+			row := files[item.source+"/"+dep.project]
+			other := row.file
+			if dep.project == "" {
+				other = releases[item.source+"/"+dep.release]
+			} else if dep.release != "" && dep.release != row.release {
+				continue
+			}
+			if other != "" {
+				return nil, errors.New(item.file + " is marked incompatible with " + other + ". Choose a different release.")
+			}
+		}
+		if item.manual() {
+			continue
+		}
+		for _, dep := range item.deps {
+			if len(links) >= 300 {
+				break
+			}
+			key := item.source + "/" + dep.project
+			target := files[key].file
+			if target == "" {
+				target = key // Fabric API aliases and exact hash matches may bypass lookup.
+			}
+			links = append(links, map[string]any{"parent": item.file, "target": target, "pin": dep.release, "kept": s.files[strings.ToLower(target)]})
+		}
+	}
+	return links, nil
+}
+
 func savePlan(s sourceProfile, items []sourceItem, message string) (any, error) {
+	links, err := dependencyReview(s, items)
+	if err != nil {
+		return nil, err
+	}
+
 	names, size, manual := map[string]bool{}, int64(0), false
 	rows := []map[string]any{}
 	for _, i := range items {
@@ -1236,6 +1344,14 @@ func savePlan(s sourceProfile, items []sourceItem, message string) (any, error) 
 	if size > maxSourceAdd {
 		return nil, errors.New("Add up to 512 MB of mods at a time.")
 	}
+	var packs prismPackSelection
+	var summary map[string]any
+	if len(s.drop) > 0 && !manual {
+		packs, summary, err = reviewPrismPacks(s.ID)
+		if err != nil {
+			return nil, err
+		}
+	}
 	token := ""
 	if manual {
 		message = "The author or provider requires a separate download. Open the file page, save the JAR and choose it from Downloads. Check its dependencies separately."
@@ -1252,9 +1368,9 @@ func savePlan(s sourceProfile, items []sourceItem, message string) (any, error) 
 			}
 			delete(sourcePlans, oldest)
 		}
-		sourcePlans[token] = sourcePlan{s.ID, s.revision, time.Now().Add(10 * time.Minute), items}
+		sourcePlans[token] = sourcePlan{packs, s.ID, s.revision, time.Now().Add(10 * time.Minute), items, s.drop, s.reviewed}
 	}
-	return map[string]any{"plan": token, "message": message, "mods": rows, "profile": s.Name, "game": s.Minecraft}, nil
+	return map[string]any{"packs": summary, "plan": token, "message": message, "mods": rows, "dependencies": links, "profile": s.Name, "game": s.Minecraft}, nil
 }
 
 // Downloads folder
@@ -1327,7 +1443,7 @@ func planLocal(ctx context.Context, instance, id string) (any, error) {
 		return nil, errors.New("Could not read this file. Choose it again.")
 	}
 	defer file.Close()
-	meta, err := readSourceJar(file, size)
+	meta, err := readSourceJar(file, size, "fabric")
 	if errors.Is(err, errSourceJar) {
 		return nil, errors.New("This file is not a Fabric mod. Choose the Fabric download.")
 	}
@@ -1340,8 +1456,21 @@ func planLocal(ctx context.Context, instance, id string) (any, error) {
 	if s.ids[meta.id] {
 		return nil, errors.New("This mod is already enabled in the profile.")
 	}
+	if err = s.checkChanges([]sourceMeta{meta}); err != nil {
+		return nil, err
+	}
 	item := sourceItem{source: "local", title: modText(meta.id, 128), file: files[n].File, size: size, sha1: meta.sha1, sha512: meta.sha512}
 	return savePlan(s, []sourceItem{item}, "Local file. Check the author, version and required dependencies yourself before playing.")
+}
+
+func (s sourceProfile) checkChanges(added []sourceMeta) error {
+	var kept []sourceMeta
+	for name, jar := range s.jars {
+		if !s.drop[name] {
+			kept = append(kept, jar.meta)
+		}
+	}
+	return checkModSet(kept, added, s.Loader, s.Minecraft)
 }
 
 // Install
@@ -1373,6 +1502,44 @@ func (c sourceClient) fetch(ctx context.Context, i sourceItem) ([]byte, error) {
 	return out.Bytes(), err
 }
 
+func (c sourceClient) verifiedMod(ctx context.Context, home string, i sourceItem) ([]byte, sourceMeta, error) {
+	if i.source != "local" {
+		if i.manual() || sourceCDN(i.source, i.project, i.release, i.file, i.link) != i.link ||
+			i.size <= 0 || i.size > maxPrismJar || !sourceSHA1.MatchString(i.sha1) ||
+			(i.source == "modrinth" && !modrinthHash.MatchString(i.sha512)) {
+			return nil, sourceMeta{}, errSourceItem
+		}
+		if i.source == "curseforge" && c.key == "" {
+			return nil, sourceMeta{}, errCurseBrowser
+		}
+		if data, meta := cachedMod(ctx, home, i); data != nil {
+			return data, meta, nil
+		}
+	}
+	data, err := c.fetch(ctx, i)
+	if err != nil {
+		return nil, sourceMeta{}, fmt.Errorf("%s: %w", i.file, err)
+	}
+	if int64(len(data)) != i.size {
+		return nil, sourceMeta{}, errors.New(i.file + " was incomplete. No profile was created.")
+	}
+	meta, err := readSourceJar(bytes.NewReader(data), i.size, i.loader)
+	if !i.matches(meta) {
+		return nil, sourceMeta{}, errors.New(i.file + " did not match its checksum. No profile was created.")
+	}
+	if err != nil {
+		name := "Fabric"
+		if i.loader != "" {
+			name = modLoaders[i.loader].name
+		}
+		return nil, sourceMeta{}, errors.New(i.file + " is not a readable " + name + " mod. No profile was created.")
+	}
+	if i.source != "local" {
+		rememberMod(ctx, home, i, data)
+	}
+	return data, meta, nil
+}
+
 // packwizRecord keeps the source details Prism needs. JSON strings are valid TOML strings.
 func packwizRecord(i sourceItem, meta sourceMeta) []byte {
 	quote := func(s string) string {
@@ -1397,29 +1564,24 @@ func packwizRecord(i sourceItem, meta sourceMeta) []byte {
 
 // add verifies every file before Prism's folder is touched, then makes a new
 // profile. The reviewed profile stays unchanged.
-func (c sourceClient) add(ctx context.Context, plan sourcePlan, name string) (any, error) {
-	s, err := inspectSources(ctx, plan.instance)
+func (c sourceClient) add(ctx context.Context, plan sourcePlan, name, home string) (any, error) {
+	update := len(plan.drop) > 0
+	s, err := inspectModSources(ctx, plan.instance, update)
 	if err != nil {
 		return nil, err
 	}
 	if s.revision != plan.revision {
 		return nil, errSourceChanged
 	}
+	if update {
+		s = s.without(plan.drop)
+	}
 	extras, seen := map[string][]byte{}, map[string]bool{}
+	var added []sourceMeta
 	for _, i := range plan.items {
-		data, err := c.fetch(ctx, i)
+		data, meta, err := c.verifiedMod(ctx, home, i)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", i.file, err)
-		}
-		if int64(len(data)) != i.size {
-			return nil, errors.New(i.file + " was incomplete. No profile was created.")
-		}
-		meta, err := readSourceJar(bytes.NewReader(data), i.size)
-		if meta.sha1 != i.sha1 || (i.sha512 != "" && meta.sha512 != i.sha512) {
-			return nil, errors.New(i.file + " did not match its checksum. No profile was created.")
-		}
-		if err != nil {
-			return nil, errors.New(i.file + " is not a readable Fabric mod. No profile was created.")
+			return nil, err
 		}
 		if err = checkSourceVersion(meta.minecraft, s.Minecraft); err != nil {
 			return nil, err
@@ -1427,28 +1589,44 @@ func (c sourceClient) add(ctx context.Context, plan sourcePlan, name string) (an
 		if (i.side == "client" && meta.environment == "server") || (i.side == "server" && meta.environment == "client") {
 			return nil, errors.New("The mod conflicts with its published client or server settings. Choose a different release.")
 		}
-		if s.ids[meta.id] && i.reuse {
+		if i.replaces != "" && !meta.succeeds(s.jars[i.replaces].meta) {
+			return nil, errors.New(i.file + " is a different mod from " + s.jars[i.replaces].file + ". Update it in Prism.")
+		}
+		all, some := s.supplies(meta)
+		if all && i.reuse {
 			continue // The installed library already provides this mod.
 		}
-		if s.ids[meta.id] || seen[meta.id] {
+		if some || slices.ContainsFunc(meta.mods(), func(m sourceID) bool { return seen[m.id] }) {
 			return nil, errors.New("This selection duplicates an installed mod. Turn off the older copy first.")
 		}
-		seen[meta.id] = true
+		for _, mod := range meta.mods() {
+			seen[mod.id] = true
+		}
+		added = append(added, meta)
 		extras[i.file] = data
 		if i.source != "local" {
 			extras[".index/harbor-"+meta.sha512[:32]+".pw.toml"] = packwizRecord(i, meta)
 		}
 	}
+	if err := s.checkChanges(added); err != nil {
+		return nil, err
+	}
 	// Downloads can take minutes. Check that the reviewed profile is still the same.
-	if s, err = inspectSources(ctx, plan.instance); err != nil {
+	if s, err = inspectModSources(ctx, plan.instance, update); err != nil {
 		return nil, err
 	}
 	if s.revision != plan.revision {
 		return nil, errSourceChanged
 	}
-	id, err := sourcesCopy(plan.instance, name, extras)
+	var id string
+	skipped := 0
+	if update {
+		id, skipped, err = sourcesReplace(ctx, plan.instance, name, plan.reviewed, extras, plan.drop, plan.packs)
+	} else {
+		id, err = sourcesCopy(plan.instance, name, extras)
+	}
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"instance": id, "added": len(seen)}, nil
+	return map[string]any{"instance": id, "added": len(added), "skipped": skipped, "copiedPacks": len(plan.packs["resources"]) + len(plan.packs["shaders"])}, nil
 }

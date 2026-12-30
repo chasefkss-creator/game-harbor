@@ -33,7 +33,7 @@ def allowed():
 
 
 def major_for(version):
-    if version == "1.16.5":
+    if version in ("1.12.2", "1.16.5"):
         return 8
     return 25 if version.startswith("26.") else 17 if version == "1.20.1" else 21
 
@@ -76,7 +76,8 @@ def sandbox(directory):
     # Fedora uses /etc/java and a system Java policy. Bind only the trust
     # store and policy file Java uses, never the whole PKI directory.
     for path in ("/usr/bin", "/usr/lib", "/usr/share", "/etc/java", "/etc/java-openjdk",
-                 "/etc/java17-openjdk", "/etc/java-17-openjdk", "/etc/java21-openjdk", "/etc/java-21-openjdk", "/etc/java-27-openjdk",
+                 "/etc/java8-openjdk", "/etc/java-8-openjdk", "/etc/java17-openjdk", "/etc/java-17-openjdk",
+                 "/etc/java21-openjdk", "/etc/java-21-openjdk", "/etc/java-27-openjdk",
                  "/etc/java25-openjdk", "/etc/java-25-openjdk", "/etc/java27-openjdk", "/etc/java-latest-openjdk",
                  "/etc/ssl/certs/java/cacerts", "/etc/pki/java/cacerts",
                  "/etc/pki/ca-trust/extracted/java/cacerts", "/etc/crypto-policies/back-ends/java.config",

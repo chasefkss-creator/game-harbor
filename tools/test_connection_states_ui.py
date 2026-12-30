@@ -108,7 +108,7 @@ const realNow=Date.now;let skip=0;Date.now=()=>realNow()+skip;
  if(location.search==='?look')return;
  // Never leave "Connected" standing when it can no longer be checked.
  state.Links={a:'ready',mine:'ready'};await poll();
- assert(shown(0)===guest.ready&&shown(1)==='Connected through Game Harbor.','ready '+shown(1));
+ assert(shown(0)===guest.ready&&shown(1)==='Connected through Game Harbor. Check the server’s player list to see whether your friend has joined.','ready '+shown(1));
  down=results.unreachable;await poll();
  assert($('socialAlert').textContent===down&&!shown(0)&&!shown(1)&&find(0,'Test my connection'),'stale '+shown(0));
  down='';skip=13000;await poll();

@@ -289,3 +289,22 @@ func TestCompareLocalMagicLive(t *testing.T) {
 	}
 	t.Log("Local and invited Magic and rituals check the same files", len(p.Files))
 }
+
+func TestPrismAdditionalLibraries(t *testing.T) {
+	dir := comparisonHome(t)
+	base := filepath.Dir(dir)
+	compareWrite(t, filepath.Join(base, "prismlauncher.cfg"), []byte(`AdditionalInstanceDirs="[\"extra\",\"extra\",\"missing\"]"`))
+	fixture829(t, dir, "game", "26.3", "", "", "")
+	fixture829(t, filepath.Join(base, "extra"), "game", "26.3", "", "", "")
+	dirs := PrismLibraries(base)
+	if len(dirs) != 3 || dirs[0] != dir || dirs[1] != filepath.Join(base, "extra") {
+		t.Fatal(dirs)
+	}
+	result, err := ComparePrism("")
+	if err != nil || len(result.Profiles) != 2 || result.Profiles[0].ID == result.Profiles[1].ID {
+		t.Fatal(result, err)
+	}
+	if !strings.Contains(result.Profiles[0].Pack+result.Profiles[1].Pack, "shadowed") {
+		t.Fatal(result.Profiles)
+	}
+}

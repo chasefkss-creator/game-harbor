@@ -17,6 +17,36 @@ import (
 	"gameharbor/windows/internal/preflight"
 )
 
+func qaPasswordMatches(ini, want string) bool {
+	if want == "" {
+		return false
+	}
+	found := false
+	for _, line := range strings.Split(ini, "\n") {
+		key, value, ok := strings.Cut(strings.TrimSuffix(line, "\r"), "=")
+		if ok && strings.TrimSpace(key) == "Password" {
+			if found || value != want {
+				return false
+			}
+			found = true
+		}
+	}
+	return found
+}
+
+func TestQAConfigPassword(t *testing.T) {
+	for _, ini := range []string{"Password=fresh\nOther=1\n", "Other=1\r\nPassword=fresh\r\n"} {
+		if !qaPasswordMatches(ini, "fresh") {
+			t.Fatal("password missed")
+		}
+	}
+	for _, ini := range []string{"RCONPassword=fresh\n", "Password=old\n", "Password=\n", "Password=fresh\nPassword=old\n"} {
+		if qaPasswordMatches(ini, "fresh") {
+			t.Fatal("accepted unprotected or conflicting configuration")
+		}
+	}
+}
+
 // Requires the installed Build 42 tool and room for two private engine
 // copies. No Steam login, public discovery or real saved worlds. Local
 // Workshop copies are loaded only with GH_ZOMBOID_LOCAL_MODS=1.
@@ -40,6 +70,7 @@ func TestZomboidIsolatedSmoke(t *testing.T) {
 		room.Mods = []DedicatedMod{{Workshop: "3508537032", ID: "NeatUI_Framework"}, {Workshop: "3451167732", ID: "ModernStatus"}}
 	}
 	for _, stage := range stages {
+		room.sessionPassword = rand.Text()[:16]
 		for _, port := range []int{room.port, room.port + 1} {
 			c, e := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: port})
 			if e != nil {
@@ -81,7 +112,12 @@ func TestZomboidIsolatedSmoke(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			b := strings.Replace(string(data), "\nPassword=\n", "\nPassword="+rand.Text()+"\n", 1)
+			b := string(data)
+			// The order of generated INI entries is unspecified, including the first key.
+			if !qaPasswordMatches(b, room.sessionPassword) {
+				t.Fatal("missing generated server password")
+			}
+
 			if modded {
 				// Offline QA uses private copies in the cache, avoiding Steam
 				// downloads, subscription changes or Workshop auto-updates.
@@ -94,9 +130,6 @@ func TestZomboidIsolatedSmoke(t *testing.T) {
 						t.Fatal(e)
 					}
 				}
-			}
-			if !strings.Contains(b, "\nPassword=") || strings.Contains(b, "\nPassword=\n") {
-				t.Fatal("unable to lock down QA server")
 			}
 			if err = os.WriteFile(config, []byte(b), 0600); err != nil {
 				t.Fatal(err)
@@ -146,7 +179,7 @@ func TestPalworldIsolatedSmoke(t *testing.T) {
 	}
 	var secret [14]byte
 	rand.Read(secret[:])
-	room := HostRoom{ID: strings.Repeat("e", 32), Name: "Local QA", Admin: hex.EncodeToString(secret[:]), Game: Palworld, Network: "lan", Preset: "standard", port: 37641,
+	room := HostRoom{ID: strings.Repeat("e", 32), Name: "Local QA", Admin: hex.EncodeToString(secret[:]), Game: Palworld, Network: "lan", Preset: "standard", port: 37641, sessionPassword: rand.Text()[:16],
 		Settings: map[string]float64{"players": 2, "xp": 1, "resources": 1, "capture": 1, "raids": 0, "spawn": 0.5, "daySpeed": 2}}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
@@ -168,12 +201,9 @@ func TestPalworldIsolatedSmoke(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		body := strings.Replace(string(raw), "ServerPassword=\"\"", "ServerPassword=\""+rand.Text()+"\"", 1)
-		if body == string(raw) || !strings.Contains(body, "RCONEnabled=False") || !strings.Contains(body, "RESTAPIEnabled=False") {
+		body := string(raw)
+		if !strings.Contains(body, "ServerPassword=\""+room.sessionPassword+"\"") || !strings.Contains(body, "RCONEnabled=False") || !strings.Contains(body, "RESTAPIEnabled=False") {
 			t.Fatal("cannot secure QA server")
-		}
-		if e = os.WriteFile(config, []byte(body), 0600); e != nil {
-			t.Fatal(e)
 		}
 	}, signalServer)
 	if err != nil || !ready {

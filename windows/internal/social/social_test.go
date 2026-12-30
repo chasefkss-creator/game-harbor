@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -209,7 +210,18 @@ func TestDatagramGame(t *testing.T) {
 		}
 	}()
 	room := Room{Game: "Palworld", Address: server.LocalAddr().String(), Session: secret()}
-	id := must(t, a, Request{Op: "invite", Target: "sam", Room: Room{Session: room.Session, Relay: true}}, room).Invites[0].ID
+	invite := Request{Op: "invite", Target: "sam", Room: Room{Session: room.Session, Relay: true}}
+	if _, err := a.Handle(invite, []Room{room}); err == nil {
+		t.Fatal("relayed an unverified game")
+	}
+	var live atomic.Bool
+	a.GameRunning = func(r Room) bool { return r == room && live.Load() }
+	state := must(t, a, Request{Op: "poll"}, room)
+	if len(state.HomeSessions) != 1 || state.HomeSessions[0] != room.Session {
+		t.Fatal("missing home-only warning")
+	}
+	live.Store(true)
+	id := must(t, a, invite, room).Invites[0].ID
 	addr := must(t, b, Request{Op: "join", ID: id}).Invites[0].Room.Address
 	must(t, a, Request{Op: "poll"}, room)
 	c, e := net.Dial("udp4", addr)
@@ -228,6 +240,14 @@ func TestDatagramGame(t *testing.T) {
 		if e != nil || string(buf[:n]) != want {
 			t.Fatal("UDP failed", e)
 		}
+	}
+	live.Store(false)
+	c.SetDeadline(time.Now().Add(250 * time.Millisecond))
+	if _, e = c.Write([]byte("stale")); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = c.Read(make([]byte, 128)); !isTimeoutMC(e) {
+		t.Fatal("relay survived a change of session", e)
 	}
 	must(t, a, Request{Op: "close", ID: id}, room)
 }

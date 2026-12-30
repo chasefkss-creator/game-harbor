@@ -23,6 +23,20 @@ import workshop
 
 
 class Workshop(unittest.TestCase):
+    def test_favourites_survive_reopen_and_preserve_invalid_data(self):
+        def star(name, on):
+            return workshop.handle(self.h, dict(action="favourite", instance=name, enabled=on))
+        star("Home", True)
+        star("Weekend", True)
+        star("Home", False)
+        self.assertEqual(workshop.handle(harbor.Harbor(self.h.root), None)["favourites"], ["Weekend"])
+        file = self.h.root / "prism-favourites.json"
+        file.write_text("{broken")
+        self.assertIsNone(workshop.handle(self.h, None)["favourites"])
+        with self.assertRaises(ValueError):
+            star("Other", True)
+        self.assertEqual(file.read_text(), "{broken")
+
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.h = harbor.Harbor(root/"host")
@@ -115,6 +129,16 @@ class Workshop(unittest.TestCase):
             process.assert_not_called()
             self.assertTrue(self.call("play",revision=self.rev,confirm=True)["ok"])
             self.assertEqual(process.call_args.args[0],[workshop.LAUNCHER,"-l",self.name])
+
+    def test_play_without_backup_requires_explicit_confirmation(self):
+        with patch.object(prism, "_busy", return_value="Close Prism first."), patch.object(workshop.subprocess, "Popen") as process:
+            with self.assertRaisesRegex(ValueError, "Prism backup unavailable"):
+                self.call("play", revision=self.rev, confirm=True)
+            with self.assertRaises(ValueError):
+                self.call("play", revision=self.rev, skipBackup=True)
+            process.assert_not_called()
+            self.assertTrue(self.call("play", revision=self.rev, confirm=True, skipBackup=True)["ok"])
+            process.assert_called_once()
 
     def test_no_user_paths_or_fixed_side_override(self):
         for invalid in ("../file","-I",".hidden","a/b"):
@@ -238,3 +262,31 @@ class Workshop(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 app.GameHarbor.api(self,"/api/workshop",actor,dict(action="files", instance=self.name,
                                     section="worlds"),scope,"")
+
+    def test_skip_prelaunch_retry_still_watches_readable_worlds(self):
+        with patch.object(prism,"_busy",return_value=""), patch.object(workshop.subprocess,"Popen"), \
+             patch.object(workshop.prism_worlds,"after_play") as watch:
+            self.assertTrue(self.call("play", revision=self.rev, confirm=True, skipBackup=True)["ok"])
+            watch.assert_called_once()
+            self.assertIsInstance(watch.call_args.args[2],dict)
+
+class HostedJoin(unittest.TestCase):
+    def test_server_owns_the_address_and_release(self):
+        from types import SimpleNamespace
+        h = SimpleNamespace(root=Path("/unused"))
+        room = dict(Session="GT1.0123456789abcdef.hexxit-ii.1.6.1", Address="192.168.0.2:25565")
+        with patch.object(app, "minecraft_rooms", return_value=[room]) as rooms, patch.object(workshop, "_start_packhub") as start:
+            workshop.handle(h, dict(action="joinHosted", server="live"))
+            rooms.assert_called_once_with(h, required_id="live")
+            _, request, get_address = start.call_args.args
+            self.assertEqual((request["Project"], request["Version"]), ("hexxit-ii", "1.6.1"))
+            self.assertEqual(get_address(), room["Address"])
+            room["Address"] = "192.168.0.2:25566"
+            with self.assertRaises(ValueError):
+                get_address()
+            room["Session"] = "unverified"
+            with self.assertRaises(ValueError):
+                workshop.handle(h, dict(action="joinHosted", server="live"))
+            with self.assertRaises(ValueError):
+                workshop.handle(h, dict(action="joinHosted", server="live", address="other"))
+            start.assert_called_once()

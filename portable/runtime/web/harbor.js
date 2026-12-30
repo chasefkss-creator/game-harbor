@@ -350,10 +350,120 @@ function confirmStop(request, send, done) {
 }
 
 // Buttons carry only the action. The current server record supplies the invite on click.
-function inviteActions(away = true, home = true) {
+function inviteActions(away = true, home = true, minecraft = false) {
+  if (minecraft) {
+    return (away ? '<a class="nightButton primary" href="/games#community">Invite online</a>' : '') +
+      (home ? '<button type="button" class="nightButton" data-invite>Copy home network invite</button>' : '');
+  }
   return (home ? '<span class="homeInvite">At home <button type="button" class="nightButton" data-invite aria-label="Copy Discord invite for friends at home">Copy Discord invite</button></span>' : '') +
     (away ? '<button type="button" class="nightButton primary" data-away aria-haspopup="dialog">Friends away</button>' : '');
 }
+
+function serverHealthText(health) {
+  if (!health) return '';
+  const {uptime, cpu, ram, disk} = health;
+  const minutes = Math.floor(uptime / 60);
+  const age = minutes ? (minutes >= 60 ? Math.floor(minutes / 60) + 'h ' : '') + minutes % 60 + 'm' : uptime + 's';
+  const values = ['Up ' + age];
+  if (cpu != null) values.push((cpu / 100).toFixed(2) + ' CPU cores');
+  if (ram != null) values.push((ram / 2**30).toFixed(2) + ' GiB RAM');
+  if (disk != null) values.push((disk / 2**30).toFixed(1) + ' GiB disk free');
+  return values.join(' · ');
+}
+
+// Health history. Keep this block identical in the Linux and Windows dashboards.
+// Points are readings the host reported while this page was open. Nothing is saved or filled in.
+const healthLimits = {window:600, points:120, gap:20, settle:180, needed:20};
+function recordHealth(samples, health) {
+  if (!health || !Number.isFinite(health.uptime)) return samples;
+  const {uptime, cpu = null, ram = null, budget = 0, warnings} = health;
+  const last = samples.at(-1);
+  if (last?.uptime === uptime) return samples;
+  const kept = last && uptime < last.uptime ? [] : samples; // A lower uptime is a new run.
+  const lag = (warnings || []).some(text => text.startsWith('Minecraft fell behind'));
+  return [...kept, {uptime, cpu, ram, budget, lag}]
+    .filter(sample => uptime - sample.uptime <= healthLimits.window).slice(-healthLimits.points);
+}
+const healthValues = (samples, key) => samples.map(sample => sample[key]).filter(value => value != null);
+const healthMean = values => values.reduce((sum, value) => sum + value, 0) / values.length;
+const healthGiB = bytes => (bytes / 2**30).toFixed(2) + ' GiB';
+
+// Break the line wherever a reading is missing or the page was not polling.
+function healthSegments(samples, key) {
+  const lines = [];
+  let last = null;
+  for (const sample of samples) {
+    if (sample[key] == null) { last = null; continue; }
+    if (!last || sample.uptime - last.uptime > healthLimits.gap) lines.push([]);
+    lines.at(-1).push(sample);
+    last = sample;
+  }
+  return lines;
+}
+function healthChart(samples, key, label, color, top, limit) {
+  const segments = healthSegments(samples, key);
+  if (!segments.length) return '<p>' + label + ' readings unavailable.</p>';
+  const end = samples.at(-1).uptime;
+  const y = value => (46 - value / top * 42).toFixed(1);
+  const lines = segments.map(points => {
+    const line = points.map(point =>
+      (296 - (end - point.uptime) / healthLimits.window * 292).toFixed(1) + ',' + y(point[key]));
+    if (line.length === 1) line.push(line[0]); // Round caps draw a lone reading as a dot.
+    return '<polyline points="' + line.join(' ') + '" fill="none" stroke="' + color +
+      '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>';
+  }).join('');
+  const guide = limit ? '<line x1="4" x2="296" y1="' + y(limit) + '" y2="' + y(limit) +
+    '" stroke="#ffc2d3" stroke-dasharray="5 4"/>' : '';
+  return '<svg role="img" aria-label="' + label + ' over the last 10 minutes" viewBox="0 0 300 50" ' +
+    'style="display:block;width:100%;max-width:420px;height:auto;margin-top:8px">' +
+    '<line x1="4" x2="296" y1="46" y2="46" stroke="#66708f"/>' + guide + lines + '</svg>';
+}
+function healthTrend(values) {
+  if (values.length < 12) return '';
+  const part = Math.floor(values.length / 4);
+  const change = healthMean(values.slice(-part)) - healthMean(values.slice(0, part));
+  return Math.abs(change) < 2**28 ? ', steady' :
+    (change > 0 ? ', rising ' : ', falling ') + healthGiB(Math.abs(change));
+}
+// Java's heap limit is 1 GB below the budget on both systems.
+function healthSizing(samples) {
+  const budget = samples.at(-1)?.budget;
+  if (!(budget > 0) || !healthValues(samples, 'ram').length) return '';
+  const settled = samples.filter(sample => sample.uptime >= healthLimits.settle && sample.ram != null);
+  if (settled.length < healthLimits.needed) return 'Sizing guidance needs a few minutes of readings after startup.';
+  const peak = Math.max(...healthValues(settled, 'ram'));
+  const lag = settled.some(sample => sample.lag);
+  const used = 'RAM peaked at ' + healthGiB(peak) + ' of the ' + budget + ' GB budget. ';
+  if (peak >= (budget - .5) * 2**30) {
+    if (!lag) return used + 'Java can hold memory it no longer needs. Raise the budget only if lag or memory errors repeat.';
+    const next = [3,4,6,8].find(size => size > budget);
+    return used + 'Minecraft also fell behind. ' + (next ? 'If this repeats, try ' + next +
+      ' GB next time if this PC has memory to spare.' : 'If this repeats, lower view distance or use fewer mods.');
+  }
+  if (peak < (budget - 1) * 2**30) {
+    return used + (lag ? 'Minecraft fell behind with RAM to spare, so more is unlikely to help. Lower simulation distance first.' :
+      'There is room to spare. More RAM is unlikely to help.');
+  }
+  return used + (lag ? 'Minecraft fell behind. Lower simulation distance first, then review RAM if this repeats.' :
+    'The budget suits recent activity.');
+}
+function healthHistoryHTML(samples) {
+  if (!samples.length) return '';
+  const {uptime, budget} = samples.at(-1);
+  const span = uptime - samples[0].uptime;
+  const cpu = healthValues(samples, 'cpu'), ram = healthValues(samples, 'ram');
+  const cpuText = cpu.length ? 'CPU · average ' + (healthMean(cpu) / 100).toFixed(2) + ', peak ' +
+    (Math.max(...cpu) / 100).toFixed(2) + ' cores' : '';
+  const ramText = ram.length ? 'RAM · peak ' + healthGiB(Math.max(...ram)) + healthTrend(ram) +
+    (budget > 0 ? ' · Dashed line is the ' + budget + ' GB budget' : '') : '';
+  const sizing = healthSizing(samples);
+  return '<p>' + (samples.length === 1 ? '1 reading' : samples.length + ' readings over ' +
+      (span < 60 ? span + 's' : Math.floor(span / 60) + 'm')) + '. Kept only while this page is open.</p>' +
+    healthChart(samples, 'cpu', 'CPU', '#88f6cf', Math.max(100, ...cpu)) + (cpuText && '<p>' + cpuText + '</p>') +
+    healthChart(samples, 'ram', 'RAM', '#c4abff', Math.max(2**30, budget * 2**30, ...ram), budget * 2**30) +
+    (ramText && '<p>' + ramText + '</p>') + (sizing && '<p data-sizing>' + sizing + '</p>');
+}
+// End of health history.
 
 function mountActiveServers() {
   const panel = $('activeServers'), list = $('activeServerList'), problem = $('activeServerError');
@@ -361,6 +471,7 @@ function mountActiveServers() {
   const active = ['starting', 'running', 'stopping'];
   let servers = [], view = '', reading = false, sending = false, revision = 0;
   let confirmedServer, confirmAction;
+  const history = new Map(); // Session only, one entry per active run.
   const find = ({id,kind}) => servers.find(server => server.id === id && server.kind === kind);
   const canStop = server => server?.canStop && server.status !== 'stopping';
   const gameId = server => server.kind === 'dedicated' ?
@@ -381,18 +492,44 @@ function mountActiveServers() {
             <span class="status ${server.status}">${statusText[server.status]}</span>
           </div>
           <p>${esc(details.join(' · '))}</p>
+          ${server.health ? '<p data-health title="Minecraft service including cache and supervisor"></p><strong data-warning role="status"></strong>' +
+            '<details data-history><summary style="display:list-item;list-style:revert;min-height:0;padding:8px 0;font-size:14px">Recent CPU and RAM</summary><div></div></details>' : ''}
         </div>
         ${server.status === 'running' && server.roomId ?
           '<button type="button" class="nightButton joinServer" data-join-server aria-haspopup="dialog">How to join</button>' : ''}
-        ${server.status === 'running' && state?.owner ? inviteActions(!!server.roomId && !!gameId(server), !!server.share) : ''}
+        ${server.status === 'running' && state?.owner ? inviteActions(!!server.roomId && !!gameId(server), !!server.share, server.kind === 'minecraft') : ''}
         ${canStop(server) ? '<button type="button" class="stop" aria-label="Stop server ' +
           esc(name) + '">Stop server</button>' : ''}
       </article>`;
     }).join('');
     panel.hidden = !servers.length;
-    if (view === nextView) return;
-    view = nextView;
-    list.innerHTML = view;
+    const rebuilt = view !== nextView;
+    if (rebuilt) {
+      view = nextView;
+      list.innerHTML = view;
+    }
+    for (const id of history.keys()) {
+      if (!servers.some(server => server.id === id)) history.delete(id);
+    }
+    // Refresh readings without replacing focused join or stop buttons.
+    servers.forEach(({id, health}, index) => {
+      if (!health) return;
+      const card = list.children[index];
+      card.querySelector('[data-health]').textContent = serverHealthText(health);
+      const warning = card.querySelector('[data-warning]');
+      const text = health.warnings.join(' ');
+      if (warning.textContent !== text) warning.textContent = text;
+      const entry = history.get(id) || {samples:[], open:false};
+      const samples = recordHealth(entry.samples, health);
+      const details = card.querySelector('[data-history]');
+      if (rebuilt) {
+        details.open = entry.open;
+        details.ontoggle = () => { entry.open = details.open; };
+      }
+      if (rebuilt || samples !== entry.samples) details.querySelector('div').innerHTML = healthHistoryHTML(samples);
+      entry.samples = samples;
+      history.set(id, entry);
+    });
   }
 
   async function refresh() {

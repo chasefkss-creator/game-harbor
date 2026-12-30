@@ -57,19 +57,23 @@ type savedCopy struct {
 	path   string
 }
 type savedWorld struct {
-	Game     string      `json:"game"`
-	ID       string      `json:"id"`
-	Name     string      `json:"name"`
-	Status   string      `json:"status"` // running, crashed, gone or empty
-	LastGood int64       `json:"lastGood"`
-	Copies   []savedCopy `json:"copies"`
-	profile  any
+	Game      string      `json:"game"`
+	ID        string      `json:"id"`
+	Name      string      `json:"name"`
+	Status    string      `json:"status"` // running, crashed, gone or empty
+	LastGood  int64       `json:"lastGood"`
+	Instance  string      `json:"instance,omitempty"`
+	CanBackup bool        `json:"canBackup,omitempty"`
+	Copies    []savedCopy `json:"copies"`
+	Retention *int        `json:"retention,omitempty"`
+	roomDir   string
+	profile   any
 }
 
 func (w *savedWorld) finish() {
 	slices.SortStableFunc(w.Copies, func(a, b savedCopy) int { return int(b.At - a.At) })
 	for _, c := range w.Copies {
-		if c.Kind != "start" && c.Kind != "unsure" {
+		if c.Kind != "start" && c.Kind != "unsure" && c.Kind != "after" {
 			w.LastGood = c.At
 			break
 		}
@@ -118,6 +122,26 @@ func copySize(path string) int64 {
 	return total
 }
 
+// A world keeps its pack for life, so one label fits all of its copies.
+func savedPackLabel(p minecraft.Pack) string {
+	if p.Name == "Vanilla" {
+		return "Vanilla " + p.Game
+	}
+	return p.Name
+}
+
+// packNote says what a restore brings back beside the world. Only bundled packs
+// save their settings, and copies made before that hold just the world.
+func packNote(b minecraft.Backup) string {
+	switch {
+	case !b.World.Pack.BundledServer():
+		return ""
+	case b.PackSettings:
+		return " It uses " + b.World.Pack.Name + " with the pack settings saved in this copy."
+	}
+	return " It uses " + b.World.Pack.Name + " with the pack’s default settings, because this copy has none saved."
+}
+
 func (a *app) savedMinecraft() ([]savedWorld, error) {
 	library, problem := minecraft.Library(a.home)
 	backups, err := minecraft.Backups(a.home)
@@ -129,7 +153,7 @@ func (a *app) savedMinecraft() ([]savedWorld, error) {
 	var worlds []savedWorld
 	index := map[string]int{}
 	for _, w := range library {
-		item := savedWorld{Game: "minecraft", ID: w.ID, Name: w.Name}
+		item := savedWorld{Game: "minecraft", ID: w.ID, Name: w.Name, Instance: savedPackLabel(w.Pack)}
 		if w.ID == running {
 			item.Status = "running"
 		} else if w.Interrupted(a.home) {
@@ -143,7 +167,7 @@ func (a *app) savedMinecraft() ([]savedWorld, error) {
 		if !ok {
 			i = len(worlds)
 			index[b.World.ID] = i
-			worlds = append(worlds, savedWorld{Game: "minecraft", ID: b.World.ID, Name: b.World.Name, Status: "gone"})
+			worlds = append(worlds, savedWorld{Game: "minecraft", ID: b.World.ID, Name: b.World.Name, Status: "gone", Instance: savedPackLabel(b.World.Pack)})
 		}
 		_, path, err := minecraft.BackupFiles(a.home, b.ID)
 		if err != nil {
@@ -179,10 +203,14 @@ func (a *app) savedDedicated(game DedicatedGame) ([]savedWorld, error) {
 	for _, room := range rooms {
 		item := savedWorld{Game: string(game), ID: room.ID, Name: room.Name, profile: room}
 		// Reading a room must not create its folder.
-		if directPath(filepath.Join(local, "GameHarborWorlds", string(game), room.ID)) {
+		dir := filepath.Join(local, "GameHarborWorlds", string(game), room.ID)
+		if directPath(dir) {
 			copies, err := dedicatedCopies(a.home, local, room)
 			if err != nil {
 				problem = errors.New("Could not read the saves of " + room.Name + ". Its files are still on this PC.")
+			} else {
+				keep := dedicatedRetention(dir)
+				item.Retention, item.roomDir = &keep, dir
 			}
 			for _, c := range copies {
 				kind := "manual"
@@ -306,6 +334,8 @@ func (a *app) savedWorlds(game string) ([]savedWorld, error) {
 	switch game {
 	case "minecraft":
 		worlds, err = a.savedMinecraft()
+	case "prism":
+		worlds, err = a.savedPrism()
 	case "valheim":
 		worlds, err = a.savedValheim()
 	case "terraria":
@@ -322,8 +352,10 @@ func (a *app) savedWorlds(game string) ([]savedWorld, error) {
 }
 
 type backupsRequest struct {
+	Template, Version                      string
 	Game, World, Copy, Name, Drive, Folder string
-	Pinned                                 bool
+	Pinned, Confirm, Quick                 bool
+	Retention                              int
 }
 
 func (a *app) findCopy(q backupsRequest) (savedWorld, savedCopy, error) {
@@ -342,12 +374,13 @@ func (a *app) findCopy(q backupsRequest) (savedWorld, savedCopy, error) {
 
 // Copying a large world can take minutes, so one job runs beside the dashboard.
 type backupJob struct {
-	ID      int    `json:"id"`
-	Busy    bool   `json:"busy"`
-	Message string `json:"message"`
-	Error   string `json:"error"`
-	Done    int64  `json:"done"`
-	Total   int64  `json:"total"`
+	Restored *restoredWorld `json:"restored,omitempty"`
+	ID       int            `json:"id"`
+	Busy     bool           `json:"busy"`
+	Message  string         `json:"message"`
+	Error    string         `json:"error"`
+	Done     int64          `json:"done"`
+	Total    int64          `json:"total"`
 }
 
 var backupWork struct {
@@ -355,6 +388,12 @@ var backupWork struct {
 	backupJob
 	done chan struct{}
 	stop context.CancelFunc
+}
+
+func setRestoredWorld(target *restoredWorld) {
+	backupWork.Lock()
+	defer backupWork.Unlock()
+	backupWork.Restored = target
 }
 
 func currentJob() backupJob {
@@ -418,7 +457,7 @@ func (a *app) backups(operation, payload string) (any, error) {
 	switch operation {
 	case "list":
 		worlds, warnings := []savedWorld{}, []string{}
-		for _, game := range []string{"minecraft", "valheim", "zomboid", "palworld", "terraria"} {
+		for _, game := range []string{"minecraft", "prism", "valheim", "zomboid", "palworld", "terraria"} {
 			found, err := a.savedWorlds(game)
 			if err != nil {
 				warnings = append(warnings, err.Error())
@@ -430,20 +469,124 @@ func (a *app) backups(operation, payload string) (any, error) {
 		return currentJob(), nil
 	case "drives":
 		return driveCopies(a.home), nil
+	case "play":
+		target := currentJob().Restored
+		if target == nil || !q.Confirm || q.World != target.ID {
+			return nil, errors.New("Confirm the restored world before playing.")
+		}
+		return started(startJob("Backing up worlds before play…", 0, func(ctx context.Context, _ func(int64)) (string, error) {
+			setRestoredWorld(target)
+			request := prismRequest{Instance: target.Instance, Revision: target.revision, Confirm: true}
+			_, err := launchPrism(ctx, a.home, request, target, q.Quick)
+			return "Launch requested from Prism. If Minecraft shows the menu, choose Singleplayer and the folder “" + target.Folder + "”.", prismFailure(err)
+		}))
+	case "manual":
+		if q.Game != "prism" {
+			return nil, errInvalid
+		}
+		worlds, err := a.savedPrism()
+		if err != nil {
+			return nil, err
+		}
+		for _, w := range worlds {
+			if w.ID == q.World && w.CanBackup {
+				return started(startJob("Backing up "+w.Name+"…", 0, func(ctx context.Context, _ func(int64)) (string, error) {
+					return "Saved a copy of " + w.Name + ".", prismFailure(manualPrismWorld(ctx, a.home, w.profile.(prismWorldProfile)))
+				}))
+			}
+		}
+		return nil, errGone
+	case "retention":
+		if (q.Game != "zomboid" && q.Game != "palworld") || !validRetention(q.Retention) {
+			return nil, errInvalid
+		}
+		worlds, err := a.savedDedicated(DedicatedGame(q.Game))
+		for _, w := range worlds {
+			if w.ID == q.World && w.roomDir != "" {
+				keptMu.Lock()
+				defer keptMu.Unlock()
+				return nil, writeValheim(filepath.Join(w.roomDir, "retention.json"), q.Retention)
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+		return nil, errGone
 	case "pin":
 		w, c, err := a.findCopy(q)
 		if err != nil {
 			return nil, err
 		}
 		return nil, a.pinCopy(w, c, q.Pinned)
+	case "serverPlan", "serverCopy":
+		if q.Game != "prism" {
+			return nil, errInvalid
+		}
+		_, c, err := a.findCopy(q)
+		if err != nil {
+			return nil, err
+		}
+		version, err := serverSaveVersion(c.path)
+		if err != nil {
+			return nil, err
+		}
+		choices := []map[string]string{}
+		packs := map[string]minecraft.Pack{}
+		add := func(id, label string, p minecraft.Pack) {
+			packs[id] = p
+			choices = append(choices, map[string]string{"id": id, "label": label})
+		}
+		if _, ok := minecraft.FindRelease(version); ok && version != "1.16.5" {
+			add("vanilla", "Vanilla · no gameplay mods", minecraft.Vanilla(version))
+		}
+		library, err := minecraft.Library(a.home)
+		if err != nil {
+			return nil, err
+		}
+		for _, w := range library {
+			if w.Pack.Game == version && w.Pack.Name != "Vanilla" {
+				add(w.ID, w.Pack.Name+" · from "+w.Name, w.Pack)
+			}
+		}
+		if operation == "serverPlan" {
+			return map[string]any{"version": version, "choices": choices}, nil
+		}
+		pack, ok := packs[q.Template]
+		name := strings.TrimSpace(q.Name)
+		if !ok || !q.Confirm || version != q.Version || !minecraft.ValidWorldTitle(name) {
+			return nil, errors.New("Review the matching server settings and name again.")
+		}
+		return started(startJob("Copying to a new server…", 0, func(ctx context.Context, _ func(int64)) (string, error) {
+			return a.serverCopy(ctx, c, pack, name)
+		}))
+	case "verify":
+		if q.Game != "prism" {
+			return nil, errInvalid
+		}
+		w, c, err := a.findCopy(q)
+		if err != nil {
+			return nil, err
+		}
+		return started(startJob("Checking "+w.Name+"…", c.Bytes, func(ctx context.Context, progress func(int64)) (string, error) {
+			return verifyPrismWorld(ctx, c.path, c.path, progress)
+		}))
 	case "restore":
 		w, c, err := a.findCopy(q)
 		if err != nil {
 			return nil, err
 		}
-		return started(startJob("Restoring "+w.Name+"…", 0, func(context.Context, func(int64)) (string, error) {
-			name, err := a.restoreCopy(w, c, q.Name)
-			return "Restored as " + name + ". The original world was not changed.", err
+		return started(startJob("Restoring "+w.Name+"…", 0, func(ctx context.Context, _ func(int64)) (string, error) {
+			note := ""
+			if w.Game == "minecraft" {
+				if b, _, err := minecraft.BackupFiles(a.home, c.ID); err == nil {
+					note = packNote(b)
+				}
+			}
+			name, err := a.restoreCopyWithContext(ctx, w, c, q.Name)
+			if err == nil && w.Game == "prism" {
+				setRestoredWorld(restoredPrismWorld(w.profile.(prismWorldProfile).Instance, name))
+			}
+			return "Restored as " + name + ". The original world was not changed." + note, err
 		}))
 	case "export":
 		w, c, err := a.findCopy(q)
@@ -455,7 +598,21 @@ func (a *app) backups(operation, payload string) (any, error) {
 			return nil, err
 		}
 		return started(startJob("Saving "+w.Name+" to "+target.Label+"…", c.Bytes, func(ctx context.Context, progress func(int64)) (string, error) {
-			return "Saved " + w.Name + " to " + target.Label + ".", a.exportCopy(ctx, w, c, target, progress)
+			note := ""
+			if w.Game == "minecraft" {
+				if b, _, err := minecraft.BackupFiles(a.home, c.ID); err == nil && b.PackSettings {
+					note = " It holds the world and pack version. Changed pack settings stay on this PC."
+				}
+			}
+			return "Saved " + w.Name + " to " + target.Label + "." + note, a.exportCopy(ctx, w, c, target, progress)
+		}))
+	case "check":
+		dir, record, err := openDriveCopy(a.home, q.Drive, q.Folder)
+		if err != nil {
+			return nil, err
+		}
+		return started(startJob("Checking "+record.World+"…", record.Bytes, func(ctx context.Context, progress func(int64)) (string, error) {
+			return checkCopy(ctx, dir, record, progress)
 		}))
 	case "import":
 		dir, record, err := openDriveCopy(a.home, q.Drive, q.Folder)
@@ -464,6 +621,12 @@ func (a *app) backups(operation, payload string) (any, error) {
 		}
 		return started(startJob("Bringing back "+record.World+"…", record.Bytes, func(ctx context.Context, progress func(int64)) (string, error) {
 			name, err := a.importCopy(ctx, dir, record, q.Name, progress)
+			if err == nil && record.Game == "prism" {
+				var profile prismWorldProfile
+				if json.Unmarshal(record.Profile, &profile) == nil {
+					setRestoredWorld(restoredPrismWorld(profile.Instance, name))
+				}
+			}
 			return "Brought back as " + name + ". The copy on your drive was not changed.", err
 		}))
 	}
@@ -479,6 +642,36 @@ func (a *app) pinCopy(w savedWorld, c savedCopy, on bool) error {
 		return minecraft.PinBackup(a.home, c.ID, on)
 	case "zomboid", "palworld":
 		return pinDedicated(filepath.Dir(filepath.Dir(c.path)), filepath.Base(c.path), on)
+	}
+	if w.Game == "prism" {
+		if !prismMu.TryLock() {
+			return errors.New("Wait for the Prism copy to finish.")
+		}
+		defer prismMu.Unlock()
+		if !directPath(c.path) {
+			return errGone
+		}
+		if on {
+			pinned := 0
+			for _, copy := range w.Copies {
+				if copy.ID != c.ID && regularFile(copy.path+pinSuffix) {
+					pinned++
+				}
+			}
+			if pinned >= maxPinned {
+				return errPinned
+			}
+			marker := c.path + pinSuffix
+			if regularFile(marker) {
+				return nil
+			}
+			f, err := os.OpenFile(marker, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+			if err != nil {
+				return prismFailure(err)
+			}
+			_, err = f.WriteString("1")
+			return errors.Join(prismFailure(err), prismFailure(f.Close()))
+		}
 	}
 	if !on {
 		if err := os.Remove(c.path + pinSuffix); err != nil && !os.IsNotExist(err) {
@@ -509,12 +702,14 @@ func (a *app) pinCopy(w savedWorld, c savedCopy, on bool) error {
 	return nil
 }
 
-func (a *app) restoreCopy(w savedWorld, c savedCopy, name string) (string, error) {
+func (a *app) restoreCopyWithContext(ctx context.Context, w savedWorld, c savedCopy, name string) (string, error) {
 	send := func(value any) string { raw, _ := json.Marshal(value); return string(raw) }
 	var err error
 	switch w.Game {
 	case "minecraft":
 		_, err = minecraft.RestoreBackup(a.home, c.ID, name)
+	case "prism":
+		err = prismFailure(restorePrismWorld(ctx, c.path, w.profile.(prismWorldProfile), strings.TrimSpace(name)))
 	case "zomboid", "palworld":
 		_, err = handleDedicated(a.home, "restore", send(map[string]any{"ID": w.ID, "Game": w.Game, "Name": name, "Backup": c.ID}))
 	case "valheim":
@@ -642,7 +837,7 @@ func driveCopies(home string) any {
 		Bytes  int64  `json:"bytes"`
 		Usable bool   `json:"usable"`
 	}
-	drives, copies := listDrives(home), []row{}
+	drives, copies, unreadable := listDrives(home), []row{}, 0
 	if drives == nil {
 		drives = []drive{}
 	}
@@ -654,11 +849,13 @@ func driveCopies(home string) any {
 			}
 			if r, err := readDriveCopy(filepath.Join(d.root, driveFolder, entry.Name())); err == nil {
 				copies = append(copies, row{d.ID, entry.Name(), r.Game, r.World, r.Kind, r.At, r.Bytes, r.App == "windows"})
+			} else {
+				unreadable++
 			}
 		}
 	}
 	slices.SortStableFunc(copies, func(a, b row) int { return int(b.At - a.At) })
-	return map[string]any{"drives": drives, "copies": copies}
+	return map[string]any{"drives": drives, "copies": copies, "unreadable": unreadable}
 }
 
 func openDriveCopy(home, id, folder string) (string, driveCopy, error) {
@@ -686,26 +883,35 @@ func copyChecked(ctx context.Context, in io.Reader, target string, progress func
 	if err != nil {
 		return driveFile{}, err
 	}
+	file, err := hashCopy(ctx, in, out, progress)
+	if err == nil {
+		err = out.Sync()
+	}
+	return file, errors.Join(err, out.Close())
+}
+
+func hashCopy(ctx context.Context, in io.Reader, out io.Writer, progress func(int64)) (driveFile, error) {
 	hash := sha256.New()
 	var size int64
 	buffer := make([]byte, 1<<20)
-	for err == nil {
-		if err = ctx.Err(); err != nil {
-			break
+	for {
+		if err := ctx.Err(); err != nil {
+			return driveFile{}, err
 		}
-		var n int
-		n, err = in.Read(buffer)
+		n, err := in.Read(buffer)
 		hash.Write(buffer[:n])
 		if _, e := out.Write(buffer[:n]); e != nil {
-			err = e
+			return driveFile{}, e
 		}
 		size += int64(n)
 		progress(int64(n))
+		if err == io.EOF {
+			return driveFile{size, hex.EncodeToString(hash.Sum(nil))}, nil
+		}
+		if err != nil {
+			return driveFile{}, err
+		}
 	}
-	if err == io.EOF {
-		err = out.Sync()
-	}
-	return driveFile{size, hex.EncodeToString(hash.Sum(nil))}, errors.Join(err, out.Close())
 }
 
 // Game Harbor writes these again at every start, or the game does not need them.
@@ -741,7 +947,7 @@ func (a *app) exportCopy(ctx context.Context, w savedWorld, c savedCopy, d drive
 	case HostRoom:
 		p.Admin, p.Password = "", ""
 		profile = p
-	case valheimProfile, terrariaProfile:
+	case valheimProfile, terrariaProfile, prismWorldProfile:
 		profile = p
 	default:
 		b, _, err := minecraft.BackupFiles(a.home, c.ID)
@@ -814,6 +1020,9 @@ func (a *app) exportCopy(ctx context.Context, w savedWorld, c savedCopy, d drive
 			if err != nil || rel == "." {
 				return err
 			}
+			if w.Game == "prism" && !directPath(path) {
+				return errPrismLink
+			}
 			if e.IsDir() {
 				return os.Mkdir(filepath.Join(data, rel), 0700)
 			}
@@ -829,6 +1038,12 @@ func (a *app) exportCopy(ctx context.Context, w savedWorld, c savedCopy, d drive
 	if seen != c.Bytes || len(record.Files) == 0 {
 		return errGone // Clean-up removed it while it was being read.
 	}
+	if w.Game == "prism" {
+		// Compare staged bytes with the local checksum before publishing.
+		if _, err := verifyPrismWorld(ctx, c.path, data, nil); err != nil {
+			return err
+		}
+	}
 	if err = writeValheim(filepath.Join(stage, driveRecord), record); err != nil {
 		return fail(err)
 	}
@@ -840,39 +1055,147 @@ func (a *app) exportCopy(ctx context.Context, w savedWorld, c savedCopy, d drive
 	return nil
 }
 
-// importCopy checks every file against the record before a world is created.
-func (a *app) importCopy(ctx context.Context, dir string, record driveCopy, name string, progress func(int64)) (string, error) {
-	name = strings.TrimSpace(name)
-	stage, err := os.MkdirTemp(a.home, ".import-")
+var (
+	errDamaged    = errors.New("This copy is damaged or incomplete, so it was not used. Try another one.")
+	errUnsafeFile = errors.New("This copy lists an unsafe file, so it was not used.")
+	errSettings   = errors.New("The settings in this copy cannot be read, so it was not used.")
+)
+
+// importSpace is the free space on the drive that holds path. Replaced in tests.
+var importSpace = func(path string) (int64, error) {
+	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
-		return name, err
+		return 0, err
 	}
-	defer os.RemoveAll(stage)
-	damaged := errors.New("This copy is damaged or incomplete, so it was not used. Try another one.")
-	if !directPath(filepath.Join(dir, "data")) {
-		return name, damaged
+	var free uint64
+	err = windows.GetDiskFreeSpaceEx(name, &free, nil, nil)
+	return int64(free), err
+}
+
+// openReadyCopy finds missing, resized or unsafe files and unreadable server
+// settings before anything is copied. The root refuses links and junctions that
+// lead out of the copy.
+func openReadyCopy(dir string, record driveCopy) (*os.Root, error) {
+	data := filepath.Join(dir, "data")
+	if !directPath(data) {
+		return nil, errDamaged
 	}
-	// Refuses links and junctions that lead out of the copy.
-	root, err := os.OpenRoot(filepath.Join(dir, "data"))
+	root, err := os.OpenRoot(data)
 	if err != nil {
-		return name, damaged
+		return nil, errDamaged
+	}
+	if err = readyCopy(root, data, record); err != nil {
+		root.Close()
+		return nil, err
+	}
+	return root, nil
+}
+
+func readyCopy(root *os.Root, data string, record driveCopy) error {
+	var total int64
+	for rel, want := range record.Files {
+		local, err := filepath.Localize(rel)
+		if err != nil {
+			return errUnsafeFile
+		}
+		info, err := root.Lstat(local)
+		if err != nil || !directPath(filepath.Join(data, local)) || !info.Mode().IsRegular() || info.Size() != want.Size {
+			return errDamaged
+		}
+		total += info.Size()
+	}
+	if total != record.Bytes {
+		return errDamaged
+	}
+	switch record.Game {
+	case "minecraft":
+		if _, ok := record.Files["level.dat"]; !ok {
+			return errDamaged
+		}
+		var w minecraft.World
+		if json.Unmarshal(record.Profile, &w) != nil || w.Options != nil && w.Options.Validate() != nil {
+			return errSettings
+		}
+		if _, ok := w.Pack.Release(); !ok {
+			return errors.New("This build of Game Harbor does not have the Minecraft version in this copy. Update it and try again.")
+		}
+	case "prism", "zomboid", "palworld", "valheim", "terraria":
+	default:
+		return errSettings
+	}
+	return nil
+}
+
+// checkCopy reads a whole copy and compares it with its record. It writes nothing.
+func checkCopy(ctx context.Context, dir string, record driveCopy, progress func(int64)) (string, error) {
+	root, err := openReadyCopy(dir, record)
+	if err != nil {
+		return "", err
 	}
 	defer root.Close()
 	for rel, want := range record.Files {
 		local, err := filepath.Localize(rel)
 		if err != nil {
-			return name, errors.New("This copy lists an unsafe file, so it was not used.")
+			return "", errUnsafeFile
+		}
+		in, err := root.Open(local)
+		if err != nil {
+			return "", errDamaged
+		}
+		got, err := hashCopy(ctx, in, io.Discard, progress)
+		in.Close()
+		if ctx.Err() != nil {
+			return "", errors.New("The check was cancelled.")
+		}
+		if err != nil {
+			return "", errors.New("Could not read this copy. Check the drive and try again.")
+		}
+		if got != want {
+			return "", errDamaged
+		}
+	}
+	settings := ""
+	if record.Game == "minecraft" {
+		settings = " and the server settings can be read"
+	}
+	return "Check passed. Every file matches its saved checksum" + settings + ". No world was created.", nil
+}
+
+// importCopy checks every file against the record before a world is created.
+func (a *app) importCopy(ctx context.Context, dir string, record driveCopy, name string, progress func(int64)) (string, error) {
+	name = strings.TrimSpace(name)
+	if record.Game == "minecraft" && !minecraft.ValidWorldTitle(name) {
+		return name, errors.New("Give this server a name of 1–60 characters without & or backslashes.")
+	}
+	root, err := openReadyCopy(dir, record)
+	if err != nil {
+		return name, err
+	}
+	defer root.Close()
+	need := record.Bytes + 64<<20
+	if record.Game == "minecraft" { // Copied once more before the checked files are removed.
+		need += record.Bytes
+	}
+	if free, err := importSpace(a.home); err == nil && free < need {
+		return name, errors.New("There is not enough free space on this PC to bring this world back.")
+	}
+	stage, err := os.MkdirTemp(a.home, ".import-")
+	if err != nil {
+		return name, err
+	}
+	defer os.RemoveAll(stage)
+	for rel, want := range record.Files {
+		local, err := filepath.Localize(rel)
+		if err != nil {
+			return name, errUnsafeFile
 		}
 		target := filepath.Join(stage, local)
-		if info, e := root.Lstat(local); e != nil || !directPath(filepath.Join(dir, "data", local)) || !info.Mode().IsRegular() || info.Size() != want.Size {
-			return name, damaged
-		}
 		if err = os.MkdirAll(filepath.Dir(target), 0700); err != nil {
 			return name, err
 		}
 		in, err := root.Open(local)
 		if err != nil {
-			return name, damaged
+			return name, errDamaged
 		}
 		got, err := copyChecked(ctx, in, target, progress)
 		in.Close()
@@ -880,10 +1203,10 @@ func (a *app) importCopy(ctx context.Context, dir string, record driveCopy, name
 			return name, errors.New("Could not copy the world to this PC. Check the drive and free disk space.")
 		}
 		if got != want {
-			return name, damaged
+			return name, errDamaged
 		}
 	}
-	bad := errors.New("The settings in this copy cannot be read, so it was not used.")
+	bad := errSettings
 	switch record.Game {
 	case "minecraft":
 		var w minecraft.World
@@ -891,6 +1214,12 @@ func (a *app) importCopy(ctx context.Context, dir string, record driveCopy, name
 			return name, bad
 		}
 		_, err = minecraft.PlaceWorld(a.home, w, stage, name)
+	case "prism":
+		var p prismWorldProfile
+		if json.Unmarshal(record.Profile, &p) != nil || !validPrismID(p.Instance) {
+			return name, bad
+		}
+		err = prismFailure(restorePrismWorld(ctx, stage, p, name))
 	case "zomboid", "palworld":
 		var room HostRoom
 		if json.Unmarshal(record.Profile, &room) != nil || string(room.Game) != record.Game {
@@ -958,4 +1287,66 @@ func (a *app) placeTerraria(p terrariaProfile, source, name string) error {
 		return err
 	}
 	return os.Rename(stage, filepath.Join(root, p.ID))
+}
+
+var serverSaveRelease = regexp.MustCompile(`^[0-9]+([.][0-9]+){1,2}$`)
+
+func serverSaveVersion(path string) (string, error) {
+	dir, err := openPrismDir(path)
+	if err != nil {
+		return "", prismFailure(err)
+	}
+	defer dir.Close()
+	data, _, err := readPrismToken(dir, "level.dat", 2<<20)
+	if err != nil {
+		return "", prismFailure(err)
+	}
+	version := prismLevelField(data, true)
+	if !serverSaveRelease.MatchString(version) {
+		return "", errors.New("Could not read a release version from level.dat. Save the world in its original version and back it up again.")
+	}
+	return version, nil
+}
+
+func (a *app) serverCopy(ctx context.Context, c savedCopy, p minecraft.Pack, name string) (string, error) {
+	free, err := prismFree(a.home)
+	if err != nil {
+		return "", err
+	}
+	if c.Bytes < 0 || uint64(c.Bytes) > free/2 || free-2*uint64(c.Bytes) < 64<<20 {
+		return "", errors.New("There is not enough free space to copy this world.")
+	}
+	temp, err := os.MkdirTemp(a.home, ".import-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(temp)
+	err = func() error {
+		prismMu.Lock()
+		defer prismMu.Unlock()
+		expected, e := expectedPrismChecksum(c.path)
+		if e != nil {
+			return e
+		}
+		if expected == "" {
+			return errors.New("Make a fresh backup with a checksum first.")
+		}
+		return publishPrismWorld(ctx, c.path, temp, "save", func() error { return ctx.Err() }, prismWorldInventory{})
+	}()
+	if err != nil {
+		return "", prismFailure(err)
+	}
+	path := filepath.Join(temp, "save")
+	version, err := serverSaveVersion(path)
+	if err != nil || version != p.Game {
+		return "", errors.New("The world version changed. Review the copy again.")
+	}
+	options := minecraft.Defaults()
+	if err = ctx.Err(); err != nil {
+		return "", err
+	}
+	if _, err = minecraft.PlaceWorld(a.home, minecraft.World{Pack: p, Options: &options}, path, name); err != nil {
+		return "", err
+	}
+	return "Created " + name + " for Minecraft " + version + ". Open Servers and choose this saved world to start it. Your singleplayer save is unchanged.", nil
 }

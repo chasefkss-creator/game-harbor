@@ -318,7 +318,7 @@ class IdleWatch:
             proc.stdin.write(b"list\n")
             proc.stdin.flush()
             reply = read_reply(stream, "players", guard_join=True)
-            if not re.fullmatch(r"There are 0 of a max of [1-9]\d* players online: *", reply or ""):
+            if not game_night.empty_list(game_night.PLAYER_LIST.fullmatch(reply or "")):
                 self.reset()
                 return False
         if not final:

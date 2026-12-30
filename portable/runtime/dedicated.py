@@ -7,6 +7,7 @@ import re
 import secrets
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -29,6 +30,8 @@ SAVE_TIMEOUT = 180
 TERM_TIMEOUT = 30
 UNIT_STOP_TIMEOUT = 65 + SAVE_TIMEOUT + TERM_TIMEOUT + 90
 REQUEST_TTL = 3600  # As for Minecraft and Valheim requests.
+BACKUP_LIMITS = (6, 12, 24)
+STOP_MINUTES = (0, 15, 30, 60, 120)
 ID = re.compile('[0-9a-f]{32}')
 NAME = re.compile('[a-zA-Z0-9_][a-zA-Z0-9 _-]{0,39}')
 
@@ -86,10 +89,27 @@ def wait_for_pal_save(world,proc,timeout=65):
         time.sleep(1)
     return False
 
+def backup_limit(folder):
+    """Missing settings use the original limit. Unreadable settings suspend rotation."""
+    path = folder/'retention.json'
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return BACKUP_LIMITS[0]
+    except OSError:
+        return None
+    if not stat.S_ISREG(info.st_mode) or info.st_size > 128:
+        return None
+    try:
+        keep = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    return keep if type(keep) is int and keep in BACKUP_LIMITS else None
+
 def backup(folder, proven=True, manual=False):
     """Copy a changed world. proven means a server loaded it and then shut down cleanly.
 
-    Each kind keeps its own six, so failed starts cannot rotate out good backups.
+    Each kind has its own allowance, so failed starts cannot rotate out good backups.
     """
     base = folder/'backups'
     base.mkdir(exist_ok=True)
@@ -117,11 +137,14 @@ def backup(folder, proven=True, manual=False):
         copies.unproven(base, key).unlink(missing_ok=True)
         copies.manual(base, key).unlink(missing_ok=True)
         raise
-    # Pinned saves and those made by hand stay and do not use up either set of six.
+    keep = backup_limit(folder)
+    if keep is None:
+        return key
+    # Pinned and manual saves stay outside both allowances.
     spare = sorted(p for p in base.iterdir() if p.name.isdecimal() and not copies.pinned(base, p.name)
                    and not copies.manual(base, p.name).exists())
     doubtful = [p for p in spare if copies.unproven(base, p.name).exists()]
-    for old in [p for p in spare if p not in doubtful][:-6]+doubtful[:-6]:
+    for old in [p for p in spare if p not in doubtful][:-keep]+doubtful[:-keep]:
         copies.retire(base, old.name)
     return key
 
@@ -257,6 +280,8 @@ class Dedicated:
                 folder=self.root/row['game']/'rooms'/row['id']
                 item={k:v for k,v in row.items() if k not in ('admin','creator','members','password','invite','hostDevice','hostAddress','createdOn')}
                 remote = row.get('location') == 'windows'
+                if not owner or remote or not live:
+                    item.pop('timerToken', None)
                 item['editable'] = bool(owner and not remote and not row.get('createdOn'))
                 if direct and not remote and manager and row.get('createdOn') == native_device:
                     item['canManage'] = True
@@ -393,6 +418,16 @@ class Dedicated:
             if action=='stop' and state=='pending':
                 discard_request(folder)  # Withdrawn by the player who asked.
                 return
+            if action=='timer':
+                token = current.get('timerToken')
+                minutes = b.get('minutes')
+                if (state != 'running' or not token or b.get('timerToken') != token
+                        or (folder/'stop').exists() or (folder/'timer.json').exists()):
+                    raise ValueError('Refresh the running world before changing its timer.')
+                if type(minutes) is not int or minutes not in STOP_MINUTES:
+                    raise ValueError('Choose a listed stop time or cancel the timer.')
+                _write(folder/'timer.json', dict(token=token, minutes=minutes))
+                return
             if action in ('stop','save'):
                 if state not in (('starting','running') if action=='stop' else ('running',)):
                     raise ValueError('Refresh the world first.')
@@ -474,9 +509,9 @@ class Dedicated:
         # ports for PalServer. The latter must not conflict with other games.
         row['port']=free_port(spec['port'],2,1 if relayed else 20)
         folder.mkdir(mode=0o700,exist_ok=True)
-        for flag in ('stop','save'):
+        for flag in ('stop','save','timer.json'):
             (folder/flag).unlink(missing_ok=True)
-        row.update(invite=secrets.token_hex(6).upper(),members=[],password=secrets.token_hex(8) if row['network']=='online' else '')
+        row.update(session=secrets.token_hex(16),invite=secrets.token_hex(6).upper(),members=[],password=secrets.token_hex(8) if row['network']=='online' else '')
         # Status first: a world without one would be unreadable after an interruption.
         write_status(folder,'starting','Preparing the world…')
         _write(folder/'room.json',row)
@@ -492,8 +527,31 @@ class Dedicated:
 def unit(row):
     return 'game-harbor-local-'+row['game']+'.service'
 
-def write_status(folder,status,message,expires=0,players=None):
-    _write(folder/'status.json',dict(status=status,message=message,updated=int(time.time()),expires=expires,players=players or []))
+def write_status(folder,status,message,expires=0,players=None,*,timer_token=None):
+    state = dict(status=status,message=message,updated=int(time.time()),expires=expires,players=players or [])
+    if timer_token and status == 'running':
+        state['timerToken'] = timer_token
+    _write(folder/'status.json',state)
+
+def take_timer(folder, token):
+    """Only accept a request for the current worker and current deadline."""
+    path = folder/'timer.json'
+    try:
+        if not path.is_file():
+            return None
+        try:
+            if path.is_symlink() or path.stat().st_size > 256:
+                return None
+            request = read(path)
+        finally:
+            path.unlink()
+    except (OSError, ValueError):
+        return None  # A bad command must never stop a running world.
+    if isinstance(request, dict) and request.get('token') == token:
+        minutes = request.get('minutes')
+        if type(minutes) is int and minutes in STOP_MINUTES:
+            return minutes
+    return None
 
 def track_mods(pending,line):
     match=re.match(r'^LOG\s*:\s*Mod\s+[^>]*> loading (.+)$',line.rstrip())
@@ -537,11 +595,12 @@ def worker(folder):
     signal.signal(signal.SIGTERM,lambda *_:stop.set())
     proc=None
     expiry=0
+    timer_token=secrets.token_hex(16)
     live=False
     asked=False
     def update(state,msg):
         try:
-            write_status(folder,state,msg,expiry)
+            write_status(folder,state,msg,expiry,timer_token=timer_token)
         except OSError:
             if not proc or proc.poll() is not None:
                 raise
@@ -598,6 +657,12 @@ def worker(folder):
                 live=True
                 expiry=int(time.time())+3600*row['hours'] if row['hours'] else 0
                 heartbeat=0
+            if live:
+                minutes = take_timer(folder, timer_token)
+                if minutes is not None:
+                    expiry = int(time.time()) + 60 * minutes if minutes else 0
+                    timer_token = secrets.token_hex(16)
+                    heartbeat = 0
             if stop.is_set() or (folder/'stop').exists() or (expiry and time.time()>=expiry):
                 fresh=True
                 if game=='palworld' and live:

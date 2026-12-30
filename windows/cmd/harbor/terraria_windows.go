@@ -44,6 +44,7 @@ type terrariaSession struct {
 
 	done      chan struct{}
 	session   string
+	program   string
 	pid, port int
 	ip        netip.Addr
 }
@@ -399,7 +400,7 @@ func (a *app) terraria(action, payload string) (any, error) {
 	if err := recordProcess(record, proc.Pid); err != nil {
 		os.Remove(record)
 	}
-	*s = terrariaSession{terrariaState: terrariaState{Active: true, ID: p.ID, Name: p.Name, Status: "Starting. New worlds may take several minutes."}, done: make(chan struct{}), session: hex.EncodeToString(nonce[16:]), pid: proc.Pid, ip: ip, port: port}
+	*s = terrariaSession{terrariaState: terrariaState{Active: true, ID: p.ID, Name: p.Name, Status: "Starting. New worlds may take several minutes."}, done: make(chan struct{}), session: hex.EncodeToString(nonce[16:]), pid: proc.Pid, ip: ip, port: port, program: cmd.Path}
 	go superviseTerraria(proc, dir, cwd, file.Name(), lock)
 	return s.terrariaState, nil
 }

@@ -8,7 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import ANY, patch
+from unittest.mock import ANY, Mock, patch
 import zipfile
 
 import catalog
@@ -20,6 +20,7 @@ import pack_choice
 import profile_session
 import runtimes
 import share
+import technic_server
 from access import OWNER
 
 PROJECT = "Pack0123"
@@ -263,6 +264,122 @@ class PackChoice(unittest.TestCase):
                     catalog.verified_pack(PROJECT,VERSION)
         self.transfer.assert_not_called()
 
+    def test_technic_server_preparation_approval_and_resume(self):
+        from app import GameHarbor
+        from types import SimpleNamespace
+        def packs(body=None, actor=OWNER, scope="local"):
+            return GameHarbor.api(SimpleNamespace(harbor=self.h), "/api/packs", actor, body, scope, "")
+        self.assertEqual([(p["project"], p["release"]) for p in packs()["technic"]],
+                         [("tekkit-2", "1.2.6"), ("hexxit-ii", "1.6.1")])
+        body = dict(action="prepare", project="tekkit-2", version="1.2.6")
+        for actor, scope in [("Guest", "guest"), (OWNER, "guest")]:
+            with self.assertRaises(PermissionError):
+                packs(body, actor, scope)
+        for extra in [dict(version="1.2.7"), dict(url="https://example.invalid/"), dict(project="other-pack")]:
+            with self.assertRaises(ValueError):
+                packs(dict(body, **extra))
+        self.transfer.assert_not_called()
+        raw = archive({technic_server.LAUNCHER:b"forge", technic_server.MINECRAFT:b"minecraft",
+                       "libraries/lib.jar":b"lib", "mods/a.jar":b"a", "mods/1.12.2/b.jar":b"b", "config/mod.cfg":b"config",
+                       "scripts/recipes.zs":b"recipe", "server.properties":b"online-mode=false",
+                       "LaunchServer.sh":b"bad", "RestoreBackup.bat":b"bad", "world/level.dat":b"bad"})
+        pin = technic_server.SERVERS["tekkit-2"]._replace(size=len(raw), digest=sha512(raw))
+        self.enterContext(patch.dict(technic_server.SERVERS, {"tekkit-2": pin}))
+        def fetch(host, path, limit, *, sink, timeout):
+            self.assertEqual((host, path, limit), ("servers.technicpack.net", pin.path, len(raw)))
+            sink.write(raw)
+        self.transfer.side_effect = fetch
+        ready = self.finish(packs(body))
+        self.assertEqual(ready["state"], "ready", ready)
+        self.assertEqual(ready["title"], "Tekkit 2 · 1.2.6")
+        self.assertEqual(ready["url"], pin.page)
+        self.assertEqual(ready["syncCode"], "")
+        self.assertEqual(packs()["profiles"], [ready])
+        self.assertEqual(profile_session.major_for(ready["version"]), 8)
+        self.assertNotIn(technic_server.KEY, forge_server.PINS)
+        self.assertIsNone(runtimes.MC.fullmatch(ready["version"]))
+        start = dict(action="start", revision=ready["revision"])
+        with self.assertRaisesRegex(ValueError, "EULA"):
+            packs(start)
+        self.launch.assert_not_called()
+        harbor.EULA.write_text("eula=true\n")
+        row = packs(start)
+        self.assertEqual(row["pack_title"], ready["title"])
+        self.assertIn(pin.page, share.minecraft_text("10.0.0.5", "", row["pack_title"]))
+        with self.h._db() as db, patch.object(forge_server, "_legacy_logging") as logging:
+            target = self.h._prepare(self.h._get(db, row["id"]))
+            logging.assert_called_once_with(target)
+            db.execute("UPDATE requests SET status='stopped',backup=1 WHERE id=?", (row["id"],))
+        self.assertEqual((target / "mods/1.12.2/b.jar").read_bytes(), b"b")
+        self.assertEqual((target / "scripts/recipes.zs").read_bytes(), b"recipe")
+        self.assertEqual((target / "config/mod.cfg").read_bytes(), b"config")
+        for name in ("LaunchServer.sh", "RestoreBackup.bat", "world", "server.zip"):
+            self.assertFalse((target / name).exists())
+        settings = (target / "server.properties").read_text().splitlines()
+        for line in ("online-mode=true", "enable-query=false", "difficulty=1", "gamemode=0", "level-type=default"):
+            self.assertIn(line, settings)
+        self.assertNotIn("online-mode=false", settings)
+        args = technic_server.command(target, "-Xmx3G", "/usr/lib/jvm/bin/java")
+        self.assertEqual(args[-3:], ["-Xmx3G", "-jar", technic_server.LAUNCHER])
+        (target / "backup").mkdir()
+        (target / "backup/level.dat").write_bytes(b"saved")
+        resumed = self.h.resume(row["id"], OWNER, owner=True)
+        self.assertEqual(resumed["mod_revision"], ready["revision"])
+        self.assertEqual(resumed["world"], "copy:" + row["id"])
+        self.api.assert_not_called()
+        self.transfer.assert_called_once()
+        cached = self.root / "profiles" / ready["revision"] / "server.zip"
+        cached.write_bytes(b"x" * len(raw))
+        with self.assertRaises(ValueError):
+            runtimes.stage(self.root, ready["revision"], self.root)
+        self.assertEqual(self.finish(packs(body)), ready)
+        self.assertEqual(cached.read_bytes(), raw)
+
+    def test_worker_uses_the_installations_home(self):
+        with patch.object(harbor.subprocess, "run") as run:
+            harbor.Harbor._launch(Mock(root=Path("/test")), "a"*32, 0, 6)
+        command = run.call_args.args[0]
+        self.assertIn(f"--setenv=HOME={Path.home()}", command)
+        self.assertIn("-B", command)
+
+    def test_technic_startup_budget_does_not_change_other_profiles(self):
+        harbor.EULA.write_text("eula=true\n")
+        key = pack_choice.handle(self.h, dict(action="start", revision=self.prepare()["revision"]))["id"]
+        with self.h._db() as db:
+            row = dict(self.h._get(db, key))
+        for loader, elapsed, status in [("Fabric 0.16.10", 181, "failed"),
+                                        ("Forge 14.23.5.2860", 299, "stopped"),
+                                        ("Forge 14.23.5.2860", 300, "failed")]:
+            with self.h._db() as db:
+                db.execute("UPDATE requests SET status='starting' WHERE id=?", (key,))
+            profile = dict(title="Fixture", version="1.12.2" if loader.startswith("Forge") else "1.21.4",
+                           loader=loader)
+            row.update(modpack="catalog", _profile=json.dumps(profile))
+            directory = self.root / str(elapsed)
+            directory.mkdir()
+            proc = Mock()
+            proc.poll.return_value = None
+            proc.wait.return_value = 0
+            with patch.object(self.h, "_prepare", return_value=directory), \
+                    patch.object(harbor.subprocess, "Popen", return_value=proc), \
+                    patch.object(harbor, "time", wraps=time) as clock:
+                clock.monotonic.side_effect = [0, elapsed]
+                result = self.h._serve_java(row, Mock(side_effect=[False, True]), None, "/usr/lib/jvm/bin/java")
+            self.assertEqual(result[0], status, result)
+
+    def test_technic_rejects_unverified_bytes_and_unsafe_entries(self):
+        self.transfer.side_effect = lambda *args, **kwargs: kwargs["sink"].write(b"unverified")
+        result = self.finish(pack_choice.handle(self.h, dict(action="prepare", project="hexxit-ii", version="1.6.1")))
+        self.assertEqual(result["state"], "failed")
+        self.assertFalse(self.h.prepared_packs())
+        link = zipfile.ZipInfo("config/link")
+        link.external_attr = 0o120777 << 16
+        for name in ("../escape", "/absolute", "config/../outside", "mods/a\\b.jar", link, "MODS/A.jar"):
+            raw = archive({technic_server.LAUNCHER:b"forge", technic_server.MINECRAFT:b"game",
+                           "mods/a.jar":b"mod", name:b"unsafe"})
+            with zipfile.ZipFile(io.BytesIO(raw)) as z, self.assertRaisesRegex(ValueError, "Unsafe"):
+                technic_server._members(z)
+
     def test_host_dropdown_pack_options(self):
         from app import GameHarbor
         from types import SimpleNamespace
@@ -437,6 +554,14 @@ class PackChoice(unittest.TestCase):
             host.home_state(games, net)
             before = community.report()
             self.assertEqual(before, dict(IP=net["address"], Rooms=[room]))
+            console = directory / "console.log"
+            console.write_bytes(b"[12:00:00] [Server thread/INFO]: Done (1.0s)!\n"
+                                b"[12:00:01] [Server thread/INFO]: Sam joined the game\n")
+            self.assertEqual(community.report()["Rooms"][0]["Online"], ["Sam"])
+            (directory/"server.properties").write_text(properties.replace("online-mode=true", "online-mode=false"))
+            self.assertNotIn("Online", community.report()["Rooms"][0])
+            (directory/"server.properties").write_text(properties)
+            console.unlink()
             host.home_state(games, None)
             self.assertEqual(self.h.bind, "")
             for _ in range(2):
@@ -638,3 +763,42 @@ class PackChoice(unittest.TestCase):
         with self.assertRaises(ValueError):
             pack_choice.handle(self.h, dict(action="start", revision=revision))
         self.launch.assert_not_called()
+
+class InviteFiles(unittest.TestCase):
+    def test_real_files_control_invite_setup(self):
+        import os
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root)
+            mods = folder / "mods"
+            mods.mkdir()
+            jar = mods / "a.jar"
+            jar.write_bytes(b"mod")
+            record = hashlib.sha256(b"mod").hexdigest() + "  mods/a.jar\n"
+            pin = hashlib.sha256(record.encode()).hexdigest()
+            meta = dict(version="1.12.2", loader="Forge 14.23.5.2860", project="tekkit-2",
+                        release="1.2.6", technic=True)
+            def scan():
+                return runtimes.verified_invite(folder, folder, "rev", "live", meta["version"], meta["loader"])
+            with patch.object(runtimes, "_load", return_value=(None, meta)), patch.dict(
+                    runtimes._TECHNIC_MODS, {"tekkit-2": {pin}}):
+                self.assertTrue(scan()[0].endswith(".tekkit-2.1.2.6"))
+                old = jar.stat()
+                jar.write_bytes(b"bad")
+                os.utime(jar, ns=(old.st_atime_ns, old.st_mtime_ns))
+                self.assertIsNone(scan())
+                jar.write_bytes(b"mod")
+                extra = mods / "nested"
+                extra.mkdir()
+                (extra / "more.jar").write_bytes(b"extra")
+                self.assertIsNone(scan())
+                (extra / "more.jar").unlink()
+                (extra / "link").symlink_to(jar)
+                self.assertIsNone(scan())
+                (extra / "link").unlink()
+                digest = hashlib.sha512(b"mod").hexdigest()
+                jar.rename(mods / (digest + ".jar"))
+                meta.update(technic=False, project="1234abcd", release="abcd1234", pack="d"*128,
+                            loader="Fabric 0.16.14", files={digest: 3})
+                self.assertTrue(scan()[1].startswith("GH1.1234abcd.abcd1234."))
+                (mods / "mod_list.json").write_bytes(b"{}")
+                self.assertIsNone(scan())

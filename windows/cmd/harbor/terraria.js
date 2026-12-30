@@ -125,6 +125,7 @@ function initTerraria(){
   f("Stop").hidden=!state.Active;
   f("Stop").disabled=busy||state.Stopping;
   f("Save").hidden=f("Address").hidden=f("Copy").hidden=!state.Ready;
+  firewallButton(f("Copy"),state.Ready && !state.Stopping);
   f("Save").disabled=busy;
   f("Status").textContent=[state.Name,state.Status].filter(Boolean).join(" · ")||"Stopped";
   f("Join").textContent=state.Ready?"Multiplayer → Join via IP · "+state.Address:"";

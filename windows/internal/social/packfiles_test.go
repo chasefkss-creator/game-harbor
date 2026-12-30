@@ -857,3 +857,169 @@ func TestRetryDiskFullFallback(t *testing.T) {
 		})
 	}
 }
+
+func TestDirectFabricRelaunch(t *testing.T) {
+	root := t.TempDir()
+	p := installFixture(t, "")
+	client := &http.Client{Transport: packTestSource(func(r *http.Request) *http.Response {
+		return &http.Response{StatusCode: 200, ContentLength: 4, Body: io.NopCloser(strings.NewReader("demo"))}
+	})}
+	install := func(direct bool) string {
+		t.Helper()
+		id, err := installPackWithRetry(t.Context(), client, root, "26.3", p, nil, "", direct)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	first := install(true)
+	game := filepath.Join(root, first, "minecraft")
+	write := func(name string) {
+		f := filepath.Join(game, name)
+		if err := os.MkdirAll(filepath.Dir(f), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte("saved"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(".fabric/processedMods/mixinextras.jar")
+	write(".fabric/remappedJars/1.21/client-intermediary.jar")
+	write("saves/home/level.dat")
+	write("options.txt")
+	if install(true) != first {
+		t.Fatal("lost played profile")
+	}
+	if _, err := os.Lstat(filepath.Join(game, ".fabric")); !os.IsNotExist(err) {
+		t.Fatal("reused unverified generated code")
+	}
+	for _, name := range []string{"saves/home/level.dat", "options.txt"} {
+		if data, err := os.ReadFile(filepath.Join(game, name)); err != nil || string(data) != "saved" {
+			t.Fatal(name)
+		}
+	}
+	retired := func() []string {
+		t.Helper()
+		matches, err := filepath.Glob(filepath.Join(root, ".retired-fabric-*"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return matches
+	}
+	if len(retired()) != 1 {
+		t.Fatal("missing original cache")
+	}
+	original := retired()[0]
+	const processed = "processedMods/mixinextras.jar"
+	const remapped = "remappedJars/1.21/client-intermediary.jar"
+	for i := range 5 {
+		write(".fabric/" + processed)
+		write(".fabric/" + remapped)
+		when := time.Unix(1000+int64(i), 0)
+		if err := os.Chtimes(filepath.Join(game, ".fabric", processed), when, when); err != nil {
+			t.Fatal(err)
+		}
+		if install(true) != first || len(retired()) != 1 || retired()[0] != original {
+			t.Fatal("kept duplicate cache or replaced original", retired())
+		}
+	}
+	write(".fabric/" + processed)
+	write(".fabric/" + remapped)
+	write(".fabric/processedMods/notes.txt")
+	if err := os.WriteFile(filepath.Join(game, ".fabric", processed), []byte("other"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if install(true) != first || len(retired()) != 2 {
+		t.Fatal("lost changed cache", retired())
+	}
+	for _, dir := range retired() {
+		want := "saved"
+		if dir != original {
+			want = "other"
+			if _, err := os.Lstat(filepath.Join(dir, remapped)); !os.IsNotExist(err) {
+				t.Fatal("kept duplicate alongside changed files")
+			}
+			if b, err := os.ReadFile(filepath.Join(dir, "processedMods/notes.txt")); err != nil || string(b) != "saved" {
+				t.Fatal("lost unknown file")
+			}
+		} else if b, err := os.ReadFile(filepath.Join(dir, remapped)); err != nil || string(b) != "saved" {
+			t.Fatal("lost remapped jar")
+		}
+		if b, err := os.ReadFile(filepath.Join(dir, processed)); err != nil || string(b) != want {
+			t.Fatal("lost distinct processed jar")
+		}
+	}
+	write(".fabric/processedMods/mixinextras.jar")
+	write("mods/extra.jar")
+	if install(true) == first {
+		t.Fatal("unreviewed mod accepted")
+	}
+	if _, err := os.Stat(filepath.Join(game, ".fabric")); err != nil {
+		t.Fatal("modified rejected profile")
+	}
+}
+
+func TestRetireFabricPreservesLegacyAndLinks(t *testing.T) {
+	packs := t.TempDir()
+	root, err := os.OpenRoot(packs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	const id = "GameHarbor-aaaaaaaaaaaaaaaa-ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	const old = id + "/minecraft/.fabric"
+	const legacy = ".retired-fabric-ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	const jar = "processedMods/a.jar"
+	write := func(dir string) {
+		t.Helper()
+		if err := root.MkdirAll(dir+"/processedMods", 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := root.WriteFile(dir+"/"+jar, []byte("same"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	retire := func() {
+		t.Helper()
+		entries, err := os.ReadDir(packs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := retireFabric(t.Context(), root, id, entries); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(legacy)
+	write(old)
+	retire()
+	entries, err := os.ReadDir(packs)
+	if err != nil || len(entries) != 3 {
+		t.Fatal("used legacy retirement for cleanup", entries, err)
+	}
+	if err := root.MkdirAll(old+"/processedMods", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.WriteFile(old+"/processedMods/keep", []byte("same"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Symlink("keep", old+"/"+jar); err != nil {
+		t.Skip(err)
+	}
+	retire()
+	matches, err := filepath.Glob(filepath.Join(packs, ".retired-fabric-*", jar))
+	if err != nil || len(matches) != 3 {
+		t.Fatal("removed linked or legacy file", matches, err)
+	}
+	links := 0
+	for _, name := range matches {
+		if target, err := os.Readlink(name); err == nil && target == "keep" {
+			links++
+		}
+		if b, err := os.ReadFile(name); err != nil || string(b) != "same" {
+			t.Fatal("changed retired data", name, err)
+		}
+	}
+	if links != 1 {
+		t.Fatal("failed to preserve link")
+	}
+}

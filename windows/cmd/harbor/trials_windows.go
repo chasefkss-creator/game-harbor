@@ -28,13 +28,17 @@ type trialRequest struct {
 type trialPack struct {
 	Key, Name, Game, Loader, Family string
 	Mods                            int
+	Bundled                         bool // Only for worlds that already use it.
 }
 
-type trialWorld struct{ ID, Name, Game, Pack, Players string }
+type trialWorld struct {
+	ID, Name, Game, Pack, Players string
+	Bundled                       bool
+}
 
 type trialBackup struct {
-	ID, Name, Game, Pack string
-	At                   time.Time
+	ID, Name, Game, Pack, Note string
+	At                         time.Time
 }
 
 type trialResult struct {
@@ -68,7 +72,9 @@ func (a *app) trialPacks(worlds []minecraft.World) ([]minecraft.Pack, error) {
 		}
 	}
 	for _, w := range worlds {
-		add(minecraft.Vanilla(w.Pack.Game))
+		if _, ok := minecraft.FindRelease(w.Pack.Game); ok {
+			add(minecraft.Vanilla(w.Pack.Game))
+		}
 	}
 	for _, p := range a.packs {
 		add(p)
@@ -170,12 +176,16 @@ func (a *app) trials(operation, payload string) (any, error) {
 		found := false
 		packs, _ := a.trialPacks(worlds)
 		for _, p := range packs {
-			if trialPackKey(p) == q.Pack && p.Game == world.Pack.Game {
+			if trialPackKey(p) == q.Pack && p.Game == world.Pack.Game &&
+				(p.Name == world.Pack.Name || !p.BundledServer() && !world.Pack.BundledServer()) {
 				pack, found = p, true
 				break
 			}
 		}
 		if !found {
+			if world.Pack.BundledServer() {
+				return nil, errors.New("Keep the original pack for this world. Another pack would remove its blocks and items.")
+			}
 			return nil, errors.New("Choose a pack for the exact Minecraft version of this save.")
 		}
 	}
@@ -204,20 +214,20 @@ func (a *app) trialList() any {
 				}
 				players += name
 			}
-			worlds = append(worlds, trialWorld{ID: w.ID, Name: w.Name, Game: w.Pack.Game, Pack: w.Pack.Name, Players: players})
+			worlds = append(worlds, trialWorld{ID: w.ID, Name: w.Name, Game: w.Pack.Game, Pack: w.Pack.Name, Players: players, Bundled: w.Pack.BundledServer()})
 		}
 	}
 	available, err := a.trialPacks(library)
 	note(err)
 	packs := []trialPack{}
 	for _, p := range available {
-		packs = append(packs, trialPack{Key: trialPackKey(p), Name: p.Name, Game: p.Game, Loader: p.Loader, Family: loaderLabel(p), Mods: len(p.Mods)})
+		packs = append(packs, trialPack{Key: trialPackKey(p), Name: p.Name, Game: p.Game, Loader: p.Loader, Family: loaderLabel(p), Mods: len(p.Mods), Bundled: p.BundledServer()})
 	}
 	saved, err := minecraft.Backups(a.home)
 	note(err)
 	backups := []trialBackup{}
 	for _, b := range saved {
-		backups = append(backups, trialBackup{ID: b.ID, Name: b.World.Name, Game: b.World.Pack.Game, Pack: b.World.Pack.Name, At: b.At})
+		backups = append(backups, trialBackup{ID: b.ID, Name: b.World.Name, Game: b.World.Pack.Game, Pack: b.World.Pack.Name, Note: packNote(b), At: b.At})
 	}
 	history, err := minecraft.Trials(a.home)
 	note(err)

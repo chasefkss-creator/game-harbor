@@ -204,6 +204,10 @@ initializeDashboard();
  ` + modrinthCheck + `
  el("closeMods").click();
  el("backHome").click();
+ el("openPrism").click();
+ const stuck=el("prismTools").querySelector("[data-recovery] button");
+ if(stuck?.textContent!=="Find a stuck game"||!stuck.getClientRects().length)throw Error("Stuck game recovery unavailable");
+ el("closeMods").click();
  for(const button of document.querySelectorAll("[data-tool]")){
    button.click();
    if(!visible(button.dataset.tool)||visible("serverHome"))throw Error("Tool navigation "+button.dataset.tool);

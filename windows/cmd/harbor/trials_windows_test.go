@@ -106,6 +106,44 @@ func TestCompareAndTrialCopy(t *testing.T) {
 	}
 }
 
+func TestBundledPackStaysWithItsWorld(t *testing.T) {
+	f := newBackupsFixture(t)
+	f.packs = minecraft.Catalog()
+	packs := minecraft.TechnicServers()
+	w, err := minecraft.Create(f.home, "Paired", packs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.write(w.Directory(f.home), "world", "level.dat", "good")
+	if _, err = f.trials("compare", trialPayload(t, trialRequest{World: w.ID, Pack: trialPackKey(packs[1])})); err == nil || !strings.Contains(err.Error(), "original pack") {
+		t.Fatal("offered another pack for this world", err)
+	}
+	if _, err = f.trials("compare", trialPayload(t, trialRequest{World: w.ID, Pack: trialPackKey(packs[0])})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = minecraft.BackupWorld(f.home, w); err != nil {
+		t.Fatal(err)
+	}
+	saved := f.worldNamed("minecraft", "Paired")
+	if saved.Instance != packs[0].Name || len(saved.Copies) != 1 {
+		t.Fatal(saved)
+	}
+	if err = f.call("restore", backupsRequest{Game: "minecraft", World: w.ID, Copy: saved.Copies[0].ID, Name: "Earlier"}); err != nil {
+		t.Fatal(err)
+	}
+	// This world never finished setup, so its copy has no pack settings.
+	if text := currentJob().Message; !strings.Contains(text, packs[0].Name) || !strings.Contains(text, "default settings") {
+		t.Fatal(text)
+	}
+	if note := packNote(minecraft.Backup{World: w, PackSettings: true}); !strings.Contains(note, "saved in this copy") {
+		t.Fatal(note)
+	}
+	if restored := f.worldNamed("minecraft", "Earlier"); restored.ID == w.ID || restored.Instance != packs[0].Name {
+		t.Fatal(restored)
+	}
+	wantFile(t, filepath.Join(w.Directory(f.home), "world", "level.dat"), "good")
+}
+
 func TestTrialRequiresConsentPlayersAndCopy(t *testing.T) {
 	a, w, _ := trialFixture(t)
 	for _, q := range []trialRequest{

@@ -38,6 +38,7 @@ func (m *mcShare) describe(s *Screen) {
 		return
 	}
 	s.MinecraftAddress = m.address
+	s.GuestSession = m.room.Session
 	if pin := sessionPin.FindStringSubmatch(m.room.Session); pin != nil {
 		s.GuestPackURL = "https://modrinth.com/modpack/" + pin[1] + "/version/" + pin[2]
 	}
@@ -167,7 +168,7 @@ func (m *mcShare) listen(remote net.Conn, l login, check func(Room) bool) {
 					return
 				}
 				if udpGame(m.room.Game) {
-					m.serveDatagrams(l, id)
+					m.serveDatagrams(l, id, check)
 					return
 				}
 				b := bridge{pace: normalPace, localReady: func() bool { return check(m.room) }}

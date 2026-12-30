@@ -249,7 +249,7 @@ func TestGuestReplyReleasesGate(t *testing.T) {
 	a.night.loaded = true
 	s := &http.Server{}
 	a.night.server = s
-	reply, ok := a.guestReply(s, nightInput{Op: "get", Token: "x"})
+	reply, ok := a.guestReply(context.Background(), s, nightInput{Op: "get", Token: "x"})
 	var v map[string]string
 	if !ok || json.Unmarshal(reply, &v) != nil || v["error"] == "" {
 		t.Fatal(string(reply))
@@ -258,7 +258,7 @@ func TestGuestReplyReleasesGate(t *testing.T) {
 		t.Fatal("the reply still holds the dashboard")
 	}
 	a.gate.Unlock()
-	if _, ok = a.guestReply(&http.Server{}, nightInput{}); ok {
+	if _, ok = a.guestReply(context.Background(), &http.Server{}, nightInput{}); ok {
 		t.Fatal("answered for a closed server")
 	}
 }
@@ -297,4 +297,47 @@ func TestServerInheritsWorldLock(t *testing.T) {
 		t.Fatal("lock was not released after game exit", err)
 	}
 	again.Close()
+}
+
+func TestGameNightStaleSharing(t *testing.T) {
+	for _, op := range []string{"get", "invite"} {
+		a := &app{home: t.TempDir()}
+		a.night.server = &http.Server{}
+		a.night.url = "http://192.168.1.2:18880"
+		a.night.loaded = true
+		v, err := a.nights(op, "{}")
+		if err != nil || a.night.server != nil || a.night.url != "" || v.(map[string]any)["notice"] == "" || v.(map[string]any)["link"] != "" {
+			t.Fatalf("%s: %v %v", op, v, err)
+		}
+	}
+}
+
+func TestGameNightBusyGuest(t *testing.T) {
+	a := &app{home: t.TempDir()}
+	s := &http.Server{}
+	a.night.server = s
+	a.night.loaded = true
+	a.night.Plans = []nightPlan{{Guests: []nightGuest{{Invite: nightHash("fresh"), Until: time.Now().Add(time.Hour).Unix()}}}}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	a.gate.Lock()
+	reply, ok := a.guestReply(ctx, s, nightInput{Op: "accept", Token: "fresh"})
+	a.gate.Unlock()
+	var out struct{ Busy bool }
+	if !ok || json.Unmarshal(reply, &out) != nil || !out.Busy {
+		t.Fatalf("%s", reply)
+	}
+	if _, ok := a.guestReply(ctx, s, nightInput{Op: "accept", Token: "fresh"}); ok {
+		t.Fatal("processed disconnected guest")
+	}
+	if a.night.Plans[0].Guests[0].Invite != nightHash("fresh") {
+		t.Fatal("lost invitation")
+	}
+}
+
+func TestGameNightUnicodeChat(t *testing.T) {
+	var p nightPlan
+	if !p.chat("Guest", strings.Repeat("界", 500)) || p.chat("Guest", strings.Repeat("界", 501)) || len(p.Chat) != 1 {
+		t.Fatal("chat must count characters")
+	}
 }

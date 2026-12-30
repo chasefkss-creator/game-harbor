@@ -74,8 +74,8 @@ func TestSavedClientLive(t *testing.T) {
 	if e != nil || len(packs) != 1 || !reflect.DeepEqual(packs[0], p) || p.Game != "26.4.1" || p.ClientRelease == "" {
 		t.Fatal(packs, e)
 	}
-	addr := os.Getenv("GH_TEST_ADDRESS")
-	if addr == "" {
+	addr, player := os.Getenv("GH_TEST_ADDRESS"), os.Getenv("GH_TEST_PLAYER")
+	if addr == "" || player == "" {
 		return
 	}
 	world, e := minecraft.Create(root, "Light Craft QA", packs[0])
@@ -89,7 +89,7 @@ func TestSavedClientLive(t *testing.T) {
 	port := l.Addr().(*net.TCPAddr).Port
 	l.Close()
 	h := minecraft.New()
-	if e = h.Start(minecraft.Launch{World: world, DataDirectory: root, Address: addr, Java: os.Getenv("GH_TEST_JAVA"), Port: port, Name: "Preview QA", Players: []string{"PapaBoofC"}}); e != nil {
+	if e = h.Start(minecraft.Launch{World: world, DataDirectory: root, Address: addr, Java: os.Getenv("GH_TEST_JAVA"), Port: port, Name: "Preview QA", Players: []string{player}}); e != nil {
 		t.Fatal(e)
 	}
 	defer func() {

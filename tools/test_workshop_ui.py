@@ -21,7 +21,7 @@ const mods = [
   {id:'mod3', name:'Fast lighting', file:'fast.jar',version:'3.0', enabled:false}
 ];
 const instance = {id:'hills', name:'My hills', minecraft:'26.3', loader:'fabric',loader_version:'0.20.1',
-  revision:cfg, playRevision:'f'.repeat(64), lastPlayed:1735700400000, playTime:8190, minimum:'512', maximum:'4096', override:false, mods};
+  revision:cfg, inventoryRevision:'f'.repeat(64), playRevision:'f'.repeat(64), lastPlayed:1735700400000, playTime:8190, minimum:'512', maximum:'4096', override:false, mods};
 const listing = {instances:[{...instance, id:'old', name:'Old world',loader:'forge',lastPlayed:0},instance],
   skipped:1,locked:''};
 const inspected = {name:'My hills', minecraft:'26.3', loader:'0.20.1', revision, mods:[
@@ -31,10 +31,10 @@ const inspected = {name:'My hills', minecraft:'26.3', loader:'0.20.1', revision,
 ]};
 const delay = window.setTimeout.bind(window);
 let advance, copied, exporting, fail, waiting;
-window.setTimeout = (fn,ms) => {if(ms===1000) advance=fn;else return delay(fn,ms)};
+window.setTimeout = (fn,ms) => {if(ms===350)return queueMicrotask(fn);if(ms===1000) advance=fn;else return delay(fn,ms)};
 Object.defineProperty(navigator, 'clipboard', {value:{writeText:async s=>copied=s}});
 const planId = '7'.repeat(64);
-let keyless=false, later, delayed=false, manual=false;
+let keyless=false, later, delayed=false, manual=false, finishLookup, secondOpinion=false, pinned=false;
 function modReply(data,ok) {
   if (data.instance!=='hills' || data.revision!==revision) throw Error('Wrong instance or revision');
   const site = data.source==='curseforge' ? 'https://www.curseforge.com' : 'https://modrinth.com';
@@ -53,7 +53,7 @@ function modReply(data,ok) {
     {release:'r1',name:'Clouds',number:'2.0',type:'release',published:'2026-09-01',url:site+'/files/1',manual}
   ]});
   if (data.action==='plan' && data.project==='99' && data.release==='r1') {
-    return ok({plan:planId,mods:[
+    return ok({plan:planId,dependencies:[{parent:'clouds.jar',target:'library.jar',pin:'<img> lock'}],mods:[
       {title:'Clouds',file:'clouds.jar',size:100000,url:site+'/project',manual},
       {title:'Core library',file:'library.jar',size:50000,url:site+'/library',manual:false}
     ],message:'Review dependencies before use.'});
@@ -69,6 +69,8 @@ function modReply(data,ok) {
   }
   throw Error('Unexpected mod request');
 }
+const realFetch = window.fetch.bind(window);
+let packOptions;
 window.fetch = async (path, options) => {
   const data = JSON.parse(options.body || '{}');
   calls.push({path, ...data});
@@ -77,7 +79,52 @@ window.fetch = async (path, options) => {
   if (path==='/api/packs' && data.action==='start') return ok({status:'starting'});
   if (path!=='/api/workshop') throw Error('unexpected endpoint');
   if (!data.action) return ok(listing);
+  if(data.action==='packhub'){packOptions=options;return ok({job:'hub-'+data.pack.Op})}
+  if(data.action==='status' && data.job.startsWith('hub-'))return ok({state:'done',result:{
+    search:{packs:[{ID:'p',Name:'Test <img>',Description:'<img>'}]},
+    versions:{versions:[{ID:'v',Name:'Release'}]},
+    review:{review:{Token:planId,Game:'1.20',Loader:'fabric',LoaderVersion:'0.16',Size:200,Files:2,
+      Optional:['mods/a.jar','mods/b.jar'],Paths:['mods/a.jar','mods/b.jar']}},
+    install:{instance:'hills'}
+  }[data.job.slice(4)]});
+  if (data.action==='assetsearch') return ok({hits:[{project:'Proj0001',title:'<img> Sky',author:'Artist'}]});
+  if (data.action==='assetreview') return ok({loaders:['minecraft'],version:'Vers0001',size:128,file:'Sky.zip',sha:'d'.repeat(128)});
+  if (data.action==='assetsave') return ok({saved:'resourcepack-Proj0001-Vers0001.zip'});
+  if (data.action==='loadercheck') return ok({checked:1,wrong:[],unknown:['helper.jar']});
+  if (data.action==='imports') return ok({files:[{id:'safe',file:'File with spaces.zip',size:11000}]});
+  if (data.action==='handoff') return ok({requested:true});
   if (data.action==='inspect') return ok(inspected);
+  if (data.action==='updates') {
+    if (pinned) return ok({updates:data.ids.map(id=>({id,state:'locked',number:'<img> 1.5'})),apply:true});
+    const rows = {mod1:{state:'update',number:'1.5',to:'<img> 2.0',type:'release'},
+      mod2:{state:'update',number:'2.0',to:'3.0-beta',type:'beta'}};
+    return ok({updates:data.ids.map(id=>({id,...rows[id]})),apply:['hills','old'].includes(data.instance)});
+  }
+  if (data.action==='updateplan') return ok({plan:planId,message:'Worlds stay in the original.',
+    packs:{resources:{count:2,size:3145728,skipped:1},shaders:{count:1,size:1048576}},
+    dependencies:[{parent:'mod1-new.jar',target:'core.jar',pin:'xyz',kept:true}],mods:data.ids.map(id=>
+    ({title:id,old:id+'.jar',file:id+'-new.jar',why:id==='mod2'?'Needed by <img>':'',size:1048576,manual:false}))});
+  if (data.action==='updatecopy') return ok({ok:true,instance:data.name,skipped:2,copiedPacks:2});
+  if (data.action==='identify') {
+    const local = data.source==='local';
+    const unknown = id=>({id,state:'unknown',descriptors:id==='mod3' ? [
+      {loader:'Forge',modId:'bright',name:'<img> Bright',version:'2.3'},
+      {loader:'Forge',modId:'helper_lib',name:'Internal helper',version:'1'}] : []});
+    if (secondOpinion) {
+      // CurseForge is unsure about every file; Modrinth then finds only mod2, archived.
+      const matches = data.ids.map(id=>local ?
+        (id==='mod1' ? {id,state:'matched',source:'modrinth',via:'prism',project:'Project1',release:'Release1'} : unknown(id)) :
+        data.source==='curseforge' ? {id,state:'ambiguous'} :
+        id==='mod2' ? {id,state:'matched',source:'modrinth',via:'online',project:'Project2',release:'Release2',archived:true} :
+        {id,state:'unknown'});
+      return ok({matches,curseforge:true});
+    }
+    const matches = data.ids.map(id=>id==='mod1'||!local ?
+      {id,state:'matched',source:'modrinth',via:local?'prism':'online',project:'Project1',release:'Release1',number:'<img>'} :
+      unknown(id));
+    if (local) return ok({matches,curseforge:false});
+    return new Promise(resolve=>finishLookup=()=>resolve(ok({matches,curseforge:false})));
+  }
   if (data.action==='files') return ok({files:data.section==='worlds'?[]:[
     {id:'token',name:'<img> Night.zip',enabled:true,size:123456,modified:1711000000}
   ],skipped:1});
@@ -121,6 +168,45 @@ CHECK = r"""
   const last = action=>calls.filter(c=>c.action===action).at(-1);
   await flush();
   assert(get('instance').value==='hills' && calls.length===2 && last('inspect').instance==='hills','initial load');
+  const ph = key=>get('prismHandoff').querySelector('[data-h='+key+']');
+  get('prismHandoff').open=true;
+  const realConfirm=window.confirm;
+  const hub=get('prismCatalog'), hs=hub.querySelector('select');
+  hub.open=true;
+  assert([...hs.options].map(x=>x.value).join(',')==='modrinth,curseforge,ftb,technic,atlauncher,local','providers');
+  const hubClick=async title=>{
+    const b=[...hub.querySelectorAll('button')].find(n=>n.textContent===title);
+    assert(b,'missing '+title+' '+hub.textContent);b.click();await flush()
+  };
+  await change(hs,'ftb');
+  assert(!last('packhub'),'no automatic provider request');
+  await hubClick('Search');await hubClick('Show releases');await hubClick('Review files');
+  assert(!hub.querySelector('img') && last('packhub').pack.Source==='ftb','safe provider results');
+  hub.querySelectorAll('input[type=checkbox]')[1].click();hub.querySelectorAll('input[type=checkbox]')[2].click();fits();
+  window.confirm=()=>false;await hubClick('Install new instance');
+  assert(last('packhub').pack.Op==='review','declined install');
+  window.confirm=()=>true;await hubClick('Install new instance');
+  const installed=last('packhub').pack;
+  assert(installed.Token===planId && installed.SkipIntro && installed.Options==='01' && installed.Op==='install' && hub.textContent.includes('Play Test'),'pack installation');
+  await change(hs,'local');
+  assert(!hub.textContent.includes('Play Test'),'clear old installation');
+  hub.open=false;
+  window.confirm=()=>false;ph('go').click(); await flush(); assert(!last('handoff'),'handoff cancelled');
+  window.confirm=()=>true;ph('go').click(); await flush();
+  assert(last('handoff').instance==='hills' && last('handoff').confirm,'editor request');
+  await change(ph('kind'),'local');ph('scan').click(); await flush();fits();
+  ph('go').click();await flush();assert(last('handoff').file==='safe','import uses opaque file id');
+  await change(ph('kind'),'assets');assert(!last('assetsearch'),'explicit search only');
+  ph('lookup').click();await flush();
+  assert(!ph('hits').querySelector('img') && last('assetsearch').game==='26.3','safe asset search');
+  ph('hits').querySelector('button').click();await flush();
+  assert(!last('assetsave') && ph('review').textContent.includes('Sky.zip'),'review before download');
+  ph('review').querySelector('button').click();await flush();fits();
+  assert(last('assetsave').plan==='d'.repeat(128) && ph('review').textContent.includes('Verified'),'asset saved');
+  get('prismHandoff').open=false;window.confirm=realConfirm;
+  const packBox=document.querySelector('.prPack');packBox.open=true;
+  [...packBox.querySelectorAll('button')].find(b=>b.textContent==='Check mod loaders').click();await flush();
+  assert(packBox.textContent.includes('helper.jar') && last('loadercheck').instance==='hills','loader check');packBox.open=false;
   const panel = async key=>{document.querySelector('[data-section='+key+']').click();await flush();};
   assert(get('prismHero').textContent.includes('Last played') && get('prismHero').textContent.includes('16'),'play history');
   await panel('worlds');
@@ -154,6 +240,93 @@ CHECK = r"""
   await change(get('filterBy'),'manual');
   assert(rows().length===1 && rows()[0].textContent.includes('Core'),'needs JAR');
   await change(get('filterBy'),'all');
+  const [identify,mr,cf] = document.querySelectorAll('.prIdentify button');
+  assert(!last('identify') && mr.hidden && cf.hidden,'no automatic identification');
+  identify.click();
+  await flush();
+  assert(last('identify').source==='local' && !last('identify').confirm &&
+    last('identify').ids.join(',')==='mod1,mod2,mod3' && last('identify').revision===instance.inventoryRevision,'local scan');
+  assert(!mr.hidden && !mr.disabled && cf.disabled && !document.querySelector('.mod img') &&
+    rows()[0].textContent.includes('Project1') && rows()[2].textContent.includes('Review manually'),'identification details');
+  const hint = rows()[2].textContent;
+  assert(hint.includes('Unverified JAR metadata') && hint.includes('Forge <img> Bright 2.3 (bright)') &&
+    hint.includes('helper_lib') && hint.includes('fast.jar') && hint.includes('Disabled'),'unverified multi-mod labels');
+  await change(get('search'),'helper_lib','input');
+  assert(rows().length===1 && rows()[0].textContent.includes('Bright'),'search by declared ID');
+  await change(get('search'),'','input');
+  fits();
+  mr.click();
+  await flush();
+  assert(last('identify').confirm && last('identify').source==='modrinth' &&
+    last('identify').ids.join(',')==='mod2,mod3','online opt-in only for unmatched files');
+  await change(get('instance'),'old');
+  finishLookup();
+  await flush();
+  assert(!document.querySelector('.prIdentity') && mr.hidden,'discard stale lookup');
+  identify.click();
+  await flush();
+  assert(last('identify').instance==='old' && !last('identify').confirm &&
+    document.querySelector('.prIdentity'),'read-only Forge identification');
+  secondOpinion = true;
+  identify.click();
+  await flush();
+  cf.click();
+  await flush();
+  assert(rows()[2].textContent.includes('Ambiguous match'),'ambiguous after CurseForge');
+  mr.click();
+  await flush();
+  assert(rows()[1].textContent.includes('Archived release') && !rows()[0].textContent.includes('Archived'),
+    'label only the archived release');
+  assert(rows()[2].textContent.includes('Ambiguous match') && rows()[2].textContent.includes('helper_lib'),
+    'a later miss keeps the ambiguous warning and local metadata');
+  secondOpinion = false;
+  const updates = document.querySelector('.prUpdate'), look = updates.querySelector('button');
+  const ticks = () => [...updates.querySelectorAll('input[type=checkbox]')];
+  const button = text => [...updates.querySelectorAll('button')].find(b=>b.textContent===text);
+  assert(!last('updates') && !updates.hidden,'no automatic update check');
+  look.click();
+  await flush();
+  assert(last('updates').confirm && last('updates').ids.join(',')==='mod1,mod2' &&
+    last('updates').revision===instance.inventoryRevision,'check enabled mods only');
+  assert(ticks().length===2 && ticks().every(t=>!t.disabled) && button('Review 1 update') &&
+    !updates.querySelector('img'),'Forge offers a reviewed copy');
+  await change(get('instance'),'hills');
+  assert(!ticks().length,'update results belong to one instance');
+  look.click();
+  await flush();
+  assert(ticks()[0].checked && !ticks()[1].checked && button('Review 1 update'),'betas are opt-in');
+  ticks()[1].click();
+  assert(button('Review 2 updates'),'count the selection');
+  button('Review 2 updates').click();
+  await flush();
+  assert(updates.querySelector('.prDependencies li').textContent.includes('Already installed'),'kept dependency');
+  assert(last('updateplan').ids.join(',')==='mod1,mod2' && updates.textContent.includes('Replace mod1.jar with mod1-new.jar') &&
+    updates.textContent.includes('Needed by <img>') && updates.textContent.includes('2.0 MB') &&
+    !updates.querySelector('img') && !last('updatecopy'),'review before copying');
+  fits();
+  ticks()[1].click();
+  assert(!button('Make updated copy'),'changing the selection discards the review');
+  button('Review 1 update').click();
+  await flush();
+  const name = updates.querySelector('input[type=text]');
+  assert(name.value==='My hills updated','suggest a name');
+  assert(ticks().length===4 && !ticks()[2].checked && !ticks()[3].checked &&
+    updates.textContent.includes('2 ZIPs · 3.0 MiB') && updates.textContent.includes('1 hidden or unsupported ZIP left out'),
+    'packs are opt-in with disk use and exclusions');
+  ticks()[2].click();
+  button('Make updated copy').click();
+  await flush();
+  assert(last('updatecopy').plan===planId && last('updatecopy').name==='My hills updated' &&
+    last('updatecopy').resources && !last('updatecopy').shaders && updates.textContent.includes('Copied 2 packs.') &&
+    last('updatecopy').confirm && updates.textContent.includes('original is unchanged') &&
+    updates.textContent.includes('2 settings items stayed behind'),'make the copy');
+  pinned=true;
+  look.click();
+  await flush();
+  assert(!ticks().length && updates.textContent.includes('core.jar · <img> 1.5 stays installed') &&
+    !updates.querySelector('img'),'locked files are visible without selectable updates');
+  pinned=false;
+  fits();
   await change(get('instance'),'old');
   assert(get('draft').hidden && !get('play').disabled && get('addMods').disabled,'play without export');
   await click('play');
@@ -271,6 +444,9 @@ CHECK = r"""
     await choose('versions');
     assert(last('plan')?.source===source && !get('review').hidden,'plan review');
     assert(get('planFiles').textContent.includes('library.jar') && get('planFiles').textContent.includes('clouds.jar'),'required files');
+    const graph=get('planFiles').querySelector('.prDependencies');
+    assert(graph.textContent.includes('clouds.jar requires') && graph.textContent.includes('Pinned to <img> lock') &&
+      !graph.querySelector('img'),'show dependency pins safely');
     assert(get('compatibility').textContent.includes('Review dependencies'),'warning');
     fitsDialog();
   };
@@ -327,6 +503,9 @@ CHECK = r"""
   await click('catalogClose');
   fail=false;
   assert(calls.every(c=>['/api/workshop','/api/packs','/api/mods'].includes(c.path)),'only local APIs');
+  // Firefox can send Origin: null on POST with the page-wide no-referrer policy.
+  // Exercise the real browser request with the workshop's own fetch settings.
+  assert(packOptions && (await realFetch('/origin', packOptions)).ok,'workshop owner origin');
   await click('reload');
   window.scrollTo(0,0);
 })().then(()=>report('ok'),err=>report(String(err)+' at line '+err.lineNumber));
@@ -363,6 +542,12 @@ class WorkshopBrowser(unittest.TestCase):
                 self.wfile.write(html.encode())
 
             def do_POST(self):
+                if self.path == '/origin':
+                    self.rfile.read(int(self.headers['Content-Length']))
+                    expected = 'http://' + self.headers['Host']
+                    self.send_response(204 if self.headers.get('Origin') == expected else 403)
+                    self.end_headers()
+                    return
                 if self.path != '/result':
                     return self.send_error(404)
                 results.put(self.rfile.read(int(self.headers['Content-Length'])).decode())

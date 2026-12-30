@@ -243,10 +243,7 @@ func parsePrismMetadata(raw []byte) (map[string]any, error) {
 // records are never used as a download source.
 func exportRecords(mods *os.Root) (map[string]map[string]any, error) {
 	records := map[string]map[string]any{}
-	if info, err := mods.Lstat(".index"); err != nil || !info.IsDir() {
-		return records, nil
-	}
-	folder, err := mods.OpenRoot(".index")
+	folder, err := openPrismChild(mods, ".index")
 	if err != nil {
 		return records, nil
 	}
@@ -263,7 +260,7 @@ func exportRecords(mods *os.Root) (map[string]map[string]any, error) {
 		if !ok {
 			continue
 		}
-		raw, err := readPrism(folder, entry.Name(), 64<<10)
+		raw, _, err := readPrismToken(folder, entry.Name(), maxPrismRecord)
 		if err != nil {
 			continue
 		}

@@ -204,7 +204,7 @@ def prism():
     script = HELPERS + r"""
 const instance={name:'Hills',id:'A',minecraft:'1.21',loader:'NeoForge 21.1',lastPlayed:1700000000,playTime:3661};
 const other={...instance,name:'Other',id:'B',lastPlayed:0};
-let calls=[],late,locked='',accept=false;
+let calls=[],late,locked='',accept=false,enabled=false,watching=false,baseline=false,delay=false;
 window.confirm=()=>accept;
 const picture=document.createElement('canvas').toDataURL().split(',')[1];
 const file={name:'Dawn.png',id:'opaque',enabled:true,modified:1643511111,size:2131};
@@ -213,7 +213,23 @@ async function call(action,{ID,Players}){
  calls.push({ID,...fields});
  expect(action==='prismTools','unexpected bridge');
  if(ID==='list')return {profiles:[other,instance]};
- if(ID==='inspect')return {profile:fields.Instance==='A'?instance:other,revision:'abc',locked,mods:[]};
+ if(ID==='inspect')return {profile:fields.Instance==='A'?instance:other,revision:'abc',locked,
+   mods:[{id:'m1',name:'Test',file:'test.jar',size:42,enabled}]};
+ if(['watch','clearwatch','detectstatus','working','clearbaseline','diagnose'].includes(ID)){
+  if(ID==='watch'||ID==='clearwatch')watching=ID==='watch';
+  if(ID==='working'||ID==='clearbaseline')baseline=ID==='working';
+  const data={watching,baseline,state:'ready'};
+  if(ID==='diagnose'){
+   Object.assign(data,{state:'found',changes:['mods','secret'],skipped:true,
+    findings:[{code:'java',confidence:'high',source:'report',raw:'secret'},{code:'secret',source:'log'}]});
+   if(delay)return new Promise(resolve=>late=()=>resolve(data));
+  }
+  return data;
+ }
+ if(ID==='updates')return {updates:[{id:'m1',state:'update',number:'1.0',to:'1.1',type:'release'}],apply:false};
+ if(ID==='identify')return {matches:[enabled ? {id:'m1',state:'unknown',
+   descriptors:[{loader:'NeoForge',modId:'neo_test',name:'<img> Example',version:'1.5'}]} :
+   {id:'m1',state:'matched',source:'curseforge',via:'prism',project:'123',release:'456'}]};
  if(ID==='files'){
   if(fields.section==='worlds')return new Promise(resolve=>late=()=>resolve({files:[{...file,name:'Other world'}]}));
   if(fields.section==='screenshots')return {files:[file]};
@@ -230,7 +246,54 @@ async function call(action,{ID,Players}){
  const pick=find('select'),dialog=el('modCentre');
  await wait(()=>find('.prHero').offsetWidth&&!pick.disabled);
  expect(pick.value==='A'&&find('.prHero').textContent.includes('Last played')&&find('.prHero').textContent.includes('NeoForge'),'recent instance');
- expect(!calls.some(c=>c.ID==='files'),'eager reads');
+ expect(!calls.some(c=>c.ID==='files'||c.ID==='identify'),'eager reads');
+ const detect=key=>find('[data-detect='+key+']');
+ tab('detective').click();
+ await wait(()=>detect('watch'));
+ expect(!calls.some(c=>c.ID==='diagnose'),'automatic log check');
+ detect('working').click();await wait(()=>detect('clearbaseline'));
+ detect('watch').click();await wait(()=>detect('clearwatch'));
+ detect('diagnose').click();await wait(()=>find('.prDetective textarea'));
+ const summary=find('.prDetective textarea').value;
+ expect(summary.includes('Java version mismatch')&&summary.includes('High confidence')&&summary.includes('Enabled mods')
+   &&summary.includes('incomplete')&&!summary.includes('secret')&&!summary.includes('Hills'),'private summary');
+ find('.prDetective details').open=true;
+ [...find('.prEvidence').querySelectorAll('button')].find(b=>b.textContent==='Set up a test copy').click();
+ expect(document.activeElement===find('[data-form=copy] input')&&!calls.some(c=>c.ID==='duplicate'),'copy review only');
+ find('[data-form=copy]').closest('details').open=false;
+ fits(dialog);
+ detect('clearwatch').click();await wait(()=>detect('watch'));
+ detect('clearbaseline').click();await wait(()=>detect('working')&&!detect('clearbaseline'));
+ delay=true;detect('diagnose').click();await wait(()=>late);
+ chooseProfile(pick,'B');await wait(()=>!pick.disabled&&find('.prHero').textContent.includes('Other'));
+ late();late=null;await Promise.resolve();
+ expect(!find('.prDetective textarea')&&find('.prDetective').hidden,'late diagnosis');
+ chooseProfile(pick,'A');await wait(()=>!pick.disabled&&find('.prHero').textContent.includes('Hills'));
+ find('.prIdentify button').click();
+ await wait(()=>find('.prIdentity'));
+ const lookup=calls.at(-1);
+ expect(lookup.ID==='identify'&&lookup.instance==='A'&&lookup.revision==='abc'&&lookup.source==='local'&&
+   !lookup.confirm&&lookup.ids.join()==='m1'&&find('.prIdentity').textContent.includes('CurseForge')&&
+   find('.prIdentity').textContent.includes('456'),'identify disabled NeoForge mod');
+ const updates=find('.prUpdate'),look=updates.querySelector('button');
+ look.click();
+ expect(updates.textContent.includes('No enabled mods')&&!calls.some(c=>c.ID==='updates'),'nothing to check');
+ enabled=true;
+ chooseProfile(pick,'B');
+ await wait(()=>!pick.disabled&&find('.prHero').textContent.includes('Other'));
+ chooseProfile(pick,'A');
+ await wait(()=>!pick.disabled&&find('.prHero').textContent.includes('Hills'));
+ find('.prIdentify button').click();
+ await wait(()=>find('.prIdentity'));
+ expect(find('.prIdentity').textContent.includes('Unverified JAR metadata · NeoForge <img> Example 1.5 (neo_test)') &&
+   !find('.prIdentity img') && !panel.querySelectorAll('.prIdentify button')[1].hidden,'offline descriptor hint');
+ look.click();
+ await wait(()=>updates.querySelector('input[type=checkbox]'));
+ const asked=calls.at(-1);
+ expect(asked.ID==='updates'&&asked.instance==='A'&&asked.revision==='abc'&&asked.confirm&&asked.ids.join()==='m1'&&
+   updates.textContent.includes('1.0')&&updates.textContent.includes('can only be checked')&&updates.querySelector('input').disabled,'check-only response on unsupported profile');
+ fits(dialog);
+ fits(dialog);
  const launch=find('[data-do=launch]');
  launch.click();
  expect(!calls.some(c=>c.ID==='launch'),'launched without consent');
@@ -260,6 +323,7 @@ async function call(action,{ID,Players}){
  chooseProfile(pick,'B');
  await wait(()=>!pick.disabled&&find('.prHero').textContent.includes('Other'));
  expect(tab('mods').getAttribute('aria-pressed')==='true','stale tab');
+ expect(!find('.prIdentity')&&!find('.prIdentify button').disabled,'clear identities and allow read-only checks');
  tab('resources').click();
  await wait(()=>find('.prRow button'));
  expect(find('.prRow button').disabled&&find('[data-form=memory] button').disabled,'lock');

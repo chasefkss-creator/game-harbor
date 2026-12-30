@@ -47,6 +47,7 @@ type DedicatedMod struct {
 }
 
 type HostRoom struct {
+	sessionPassword                            string // Per launch. Never load from or save to a profile.
 	port                                       int    // Runtime only, always chosen on the hosting PC.
 	recovery                                   string // One launch only. Never persist a recovery decision in a profile.
 	ID, Name, Password, Admin, Preset, Network string
@@ -259,7 +260,7 @@ func zomboidConfig(engine, world string, room HostRoom) error {
 		}
 	}
 	options := map[string]string{
-		"PublicName": room.Name, "Password": room.Password, "Public": "false", "UPnP": "false", "PVP": "false",
+		"PublicName": room.Name, "Password": room.sessionPassword, "Public": "false", "UPnP": "false", "PVP": "false",
 		"DefaultPort": strconv.Itoa(room.gamePort()), "UDPPort": strconv.Itoa(room.gamePort() + 1), "PauseEmpty": "true", "SaveWorldEveryMinutes": "5",
 		"MaxPlayers": setting(room.Settings["players"]), "RCONPassword": "",
 		"WorkshopItems": strings.Join(items, ";"), "Mods": strings.Join(mods, ";"), "Map": strings.Join(append(maps, "Muldraugh, KY"), ";"),
@@ -304,7 +305,7 @@ func palworldConfig(engine, world string, room HostRoom) error {
 	body := string(m[1])
 	penalty := map[string]string{"standard": "ItemAndEquipment", "relaxed": "None", "hard": "All"}[room.Preset]
 	options := map[string]string{
-		"ServerName": strconv.Quote(room.Name), "ServerPassword": strconv.Quote(room.Password),
+		"ServerName": strconv.Quote(room.Name), "ServerPassword": strconv.Quote(room.sessionPassword),
 		"AdminPassword": strconv.Quote(room.Admin), "ServerPlayerMaxNum": setting(room.Settings["players"]),
 		"PublicPort": strconv.Itoa(room.gamePort()), "RESTAPIEnabled": "False", "RCONEnabled": "False", "bIsPvP": "False",
 		"bAutoResetGuildNoOnlinePlayers": "False", "DeathPenalty": penalty, "AutoSaveSpan": "30",
@@ -913,8 +914,8 @@ func steamApps() string {
 	return filepath.Join(steam, "steamapps")
 }
 
-func RunDedicated(ctx context.Context, room HostRoom, ready, recovered func()) error {
-	if !room.Valid() || ready == nil || recovered == nil {
+func RunDedicated(ctx context.Context, room HostRoom, ready func(string), recovered func()) error {
+	if !room.Valid() || room.sessionPassword == "" || ready == nil || recovered == nil {
 		return errInvalid
 	}
 	if err := ctx.Err(); err != nil {
@@ -941,7 +942,10 @@ func RunDedicated(ctx context.Context, room HostRoom, ready, recovered func()) e
 	if windows.SetHandleInformation(lock, windows.HANDLE_FLAG_INHERIT, windows.HANDLE_FLAG_INHERIT) != nil {
 		return errors.New("Could not protect the active save. Restart Game Harbor and try again.")
 	}
-	return runServer(ctx, room, local, installed, ready, recovered, func(cmd *exec.Cmd) {
+	// Each launch runs its own isolated server copy, outside the Steam installation.
+	var program string
+	return runServer(ctx, room, local, installed, func() { ready(program) }, recovered, func(cmd *exec.Cmd) {
+		program = cmd.Path
 		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NEW_CONSOLE, AdditionalInheritedHandles: []syscall.Handle{syscall.Handle(lock)}}
 	}, signalServer)
 }
@@ -994,12 +998,47 @@ func dedicatedInstall(game DedicatedGame) string {
 }
 
 type dedicatedSession struct {
+	password                      string
+	program                       string
 	Name                          string
 	Mods                          []DedicatedMod
 	ID, Status, Session, Endpoint string
 	Started                       int64
+	expires                       int64
+	stopTimer                     *time.Timer
 	cancel                        context.CancelFunc
 	done                          chan struct{}
+}
+
+// Called with dedicatedMu held. Stop can lose a race with a callback already
+// waiting for the lock, so only the current timer may stop the game.
+func (s *dedicatedSession) setStopTimer(minutes int) {
+	if s.stopTimer != nil {
+		s.stopTimer.Stop()
+		s.stopTimer = nil
+	}
+	s.expires = 0
+	if minutes == 0 {
+		return
+	}
+	delay := time.Duration(minutes) * time.Minute
+	s.expires = time.Now().Add(delay).UnixMilli()
+	var timer *time.Timer
+	timer = time.AfterFunc(delay, func() {
+		dedicatedMu.Lock()
+		defer dedicatedMu.Unlock()
+		if s.stopTimer == timer && s.cancel != nil {
+			s.saveAndStop()
+		}
+	})
+	s.stopTimer = timer
+}
+
+func (s *dedicatedSession) saveAndStop() {
+	s.setStopTimer(0)
+	s.password = ""
+	s.Status = "Stopping and saving…"
+	s.cancel()
 }
 
 // Export a stopped world separately from the live save or automatic snapshots.
@@ -1063,7 +1102,7 @@ func stopDedicated() {
 	var wait []chan struct{}
 	for _, s := range dedicatedRuns {
 		if s.cancel != nil {
-			s.cancel()
+			s.saveAndStop()
 			wait = append(wait, s.done)
 		}
 	}
@@ -1147,6 +1186,19 @@ func handleDedicated(home, action, payload string) (any, error) {
 	}
 	switch action {
 	case "status":
+	case "timer":
+		var req struct {
+			Session string
+			Minutes *int
+		}
+		if idx < 0 || s.cancel == nil || s.ID != room.ID || !strings.HasPrefix(s.Status, "Running ") ||
+			json.Unmarshal([]byte(payload), &req) != nil || req.Session == "" || req.Session != s.Session {
+			return nil, errors.New("Refresh the running world before changing its timer.")
+		}
+		if req.Minutes == nil || !slices.Contains([]int{0, 15, 30, 60, 120}, *req.Minutes) {
+			return nil, errors.New("Choose a listed stop time or cancel the timer.")
+		}
+		s.setStopTimer(*req.Minutes)
 	case "workshop":
 		if game != Zomboid {
 			return nil, errInvalid
@@ -1282,10 +1334,12 @@ func handleDedicated(home, action, payload string) (any, error) {
 			return nil, e
 		}
 		ctx, cancel := context.WithCancel(context.Background())
+		s.program = ""
 		s.ID = room.ID
 		s.Name = room.Name
 		s.Mods = slices.Clone(room.Mods)
 		s.Session = rand.Text()
+		room.sessionPassword = rand.Text()[:16]
 		s.Started = 0
 		s.Endpoint = fmt.Sprintf("%s:%d", conf.Network.Address.String(), room.gamePort())
 		s.cancel = cancel
@@ -1294,24 +1348,17 @@ func handleDedicated(home, action, payload string) (any, error) {
 		note := ""
 		go func() {
 			defer cancel()
-			err := RunDedicated(ctx, room, func() {
+			err := RunDedicated(ctx, room, func(program string) {
 				dedicatedMu.Lock()
 				defer dedicatedMu.Unlock()
 				if ctx.Err() != nil {
 					return
 				}
+				s.program = program
+				s.password = room.sessionPassword
 				s.Status = fmt.Sprintf("Running %s · %s%s", room.Name, s.Endpoint, note)
 				s.Started = time.Now().UnixMilli()
-				if room.Hours > 0 {
-					time.AfterFunc(time.Duration(room.Hours)*time.Hour, func() {
-						dedicatedMu.Lock()
-						defer dedicatedMu.Unlock()
-						if ctx.Err() == nil && s.cancel != nil && s.ID == room.ID {
-							s.Status = "Stopping and saving…"
-							cancel()
-						}
-					})
-				}
+				s.setStopTimer(room.Hours * 60)
 			}, func() {
 				dedicatedMu.Lock()
 				defer dedicatedMu.Unlock()
@@ -1319,6 +1366,8 @@ func handleDedicated(home, action, payload string) (any, error) {
 			})
 			dedicatedMu.Lock()
 			defer dedicatedMu.Unlock()
+			s.setStopTimer(0)
+			s.password = ""
 			s.Status = "Stopped. World saved."
 			if err != nil {
 				s.Status = err.Error()
@@ -1328,8 +1377,7 @@ func handleDedicated(home, action, payload string) (any, error) {
 		}()
 	case "stop":
 		if s.cancel != nil {
-			s.Status = "Stopping and saving…"
-			s.cancel()
+			s.saveAndStop()
 		}
 	default:
 		return nil, errInvalid
@@ -1337,9 +1385,10 @@ func handleDedicated(home, action, payload string) (any, error) {
 	for i := range rooms {
 		rooms[i].Admin = ""
 	}
-	endpoint := ""
+	endpoint, password := "", ""
 	if s.cancel != nil && strings.HasPrefix(s.Status, "Running ") {
-		endpoint = s.Endpoint
+		endpoint, password = s.Endpoint, s.password
 	}
-	return map[string]any{"profiles": rooms, "id": room.ID, "active": s.ID, "status": s.Status, "busy": s.cancel != nil, "installed": dedicatedInstall(game) != "", "endpoint": endpoint, "started": s.Started}, nil
+	return map[string]any{"profiles": rooms, "id": room.ID, "active": s.ID, "status": s.Status, "busy": s.cancel != nil,
+		"installed": dedicatedInstall(game) != "", "endpoint": endpoint, "password": password, "started": s.Started, "session": s.Session, "expires": s.expires}, nil
 }

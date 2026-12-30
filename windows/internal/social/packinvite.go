@@ -35,7 +35,12 @@ func PackSession(session, version, code string) string {
 // PackProgress belongs only to this device. The service never receives
 // profile paths, launcher settings, or the decision to install.
 type PackProgress struct {
-	receipt                                                                 string // Local archive fingerprint. Never accepted from the caller.
+	Check                                                                   *packCheck `json:",omitempty"`
+	Saved                                                                   int        `json:",omitempty"`
+	DirectDigest                                                            string     `json:",omitempty"`
+	Approval                                                                string     `json:",omitempty"`
+	Paths                                                                   []string   `json:",omitempty"`
+	receipt                                                                 string     // Local archive fingerprint. Never accepted from the caller.
 	Previous                                                                string
 	ManualURL                                                               string
 	NeedPrism                                                               bool
@@ -44,7 +49,9 @@ type PackProgress struct {
 	Bytes                                                                   int64
 }
 type localPack struct {
+	pair   *technicPair
 	invite Invite
+	player string // Set only by this device when approving Install & join.
 	cancel context.CancelFunc
 	mu     sync.Mutex
 	status PackProgress
@@ -128,9 +135,14 @@ func (c *Client) localGame(s *Screen, id string) (Invite, string, error) {
 	}
 	return Invite{}, "", errors.New("The invitation closed or was accepted on another device.")
 }
-func (p *localPack) review(ctx context.Context, pin []string) {
+func (p *localPack) review(ctx context.Context, pin []string, home string) {
 	digest, _ := base64.RawURLEncoding.DecodeString(pin[3])
 	info, e := packcheck.Review(packHTTP(ctx), pin[1], pin[2], p.invite.Room.Version, digest)
+	var local PackProgress
+	if e == nil {
+		_, dir := prismLocation()
+		e = reviewLocalPack(ctx, home, dir, p.invite.Room.Version, info, &local)
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if ctx.Err() != nil {
@@ -155,6 +167,9 @@ func (p *localPack) review(ctx context.Context, pin []string) {
 	p.status.Note = info.Omissions
 	optional := 0
 	for _, f := range info.Files {
+		if f.Env["client"] == "unsupported" {
+			continue
+		}
 		if f.Env["client"] == "optional" {
 			optional++
 			continue
@@ -170,8 +185,8 @@ func (p *localPack) review(ctx context.Context, pin []string) {
 		p.status.Note = "This release has no required client files. Ask the host which client pack to use."
 		return
 	}
-	_, dir := prismLocation()
-	p.status.Previous = previousProfile(dir, info.Digest)
+	p.status.Previous, p.status.Check = local.Previous, local.Check
+	p.status.Saved, p.status.Approval = local.Saved, local.Approval
 	p.status.State = "review"
 }
 func (p *localPack) install(ctx context.Context, dir, home string) {
@@ -190,7 +205,7 @@ func (p *localPack) install(ctx context.Context, dir, home string) {
 		p.status.State = "failed"
 		p.status.Note = e.Error()
 		if p.status.Done > 0 {
-			p.status.Note += " Try again to continue. Game Harbor rechecks completed downloads before reusing them."
+			p.status.Note += " Choose Try again to review the pack. Game Harbor rechecks saved downloads before reusing them."
 		}
 		return
 	}
@@ -201,7 +216,7 @@ func (p *localPack) install(ctx context.Context, dir, home string) {
 func localPackOp(op string) bool {
 	return op == "reviewPack" || op == "installPack" || op == "cancelPack"
 }
-func (c *Client) syncPack(request Request, s *Screen) error {
+func (c *Client) syncPack(request Request, s *Screen, asked time.Time) error {
 	if p := c.pack; p != nil {
 		i, _, err := c.localGame(s, p.invite.ID)
 		if err != nil || i != p.invite {
@@ -214,11 +229,15 @@ func (c *Client) syncPack(request Request, s *Screen) error {
 			return e
 		}
 		pin := sessionPin.FindStringSubmatch(i.Room.Session)
-		if pin == nil {
+		paired := verifiedTechnic(i.Room)
+		if pin == nil && (paired == "" || c.Technic == nil) {
 			return errors.New("The host needs to select a published pack before inviting you.")
 		}
 		switch request.Op {
 		case "cancelPack":
+			if j := c.direct; j != nil && j.invite == i {
+				j.stop()
+			}
 			if c.pack != nil && c.pack.invite == i {
 				c.dropPack()
 			}
@@ -235,43 +254,66 @@ func (c *Client) syncPack(request Request, s *Screen) error {
 			c.dropPack()
 			ctx, cancel := context.WithCancel(context.Background())
 			c.pack = &localPack{invite: i, cancel: cancel, status: PackProgress{ID: i.ID, State: "checking"}}
-			go c.pack.review(ctx, pin)
+			if paired != "" {
+				c.pack.pair = newTechnicPair(paired, c.Technic)
+				go c.pack.reviewTechnic(ctx)
+			} else {
+				go c.pack.review(ctx, pin, c.Home)
+			}
 		case "installPack":
 			p := c.pack
 			if p == nil || p.invite != i {
 				return denied
+			}
+			player, err := prismPlayer(request.PrismPlayer)
+			if err != nil {
+				return err
 			}
 			exe, dir := prismLocation()
 			if exe == "" {
 				return errors.New("Install Prism Launcher and open it once to sign in, then try again.")
 			}
 			p.mu.Lock()
-			if p.status.State != "review" || p.info == nil {
+			if p.status.State != "review" || p.info == nil && p.pair == nil || p.status.Approval == "" || request.Key != p.status.Approval {
 				p.mu.Unlock()
 				return denied
 			}
 			p.cancel()
 			ctx, cancel := context.WithCancel(context.Background())
 			p.cancel = cancel
+			p.player = player
 			p.status.State = "installing"
 			p.mu.Unlock()
-			p.done = make(chan struct{})
+			done := make(chan struct{})
+			p.done = done
 			home := c.Home
-			go func() { defer close(p.done); p.install(ctx, dir, home) }()
+			go func() {
+				defer close(done)
+				if p.pair != nil {
+					p.installTechnic(ctx, dir)
+				} else {
+					p.install(ctx, dir, home)
+				}
+			}()
 		}
 	}
 	if p := c.pack; p != nil {
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		if p.status.State == "ready" {
+		// Only a community response requested after the final file check
+		// can authorize launching. The original approval may be stale.
+		if p.status.State == "ready" && asked.After(p.finished) {
 			p.status.State = "installed"
 			p.status.Note = "Pack installed. Use Play in Prism when you are ready."
+			if p.pair != nil {
+				p.status.Note = "Your profile is ready. Check the matching pack again to join."
+			}
 			if time.Since(p.finished) < 30*time.Second {
 				s.PackJob = &p.status
-				if err := c.playLocal(Request{Op: "play", ID: p.invite.ID, Name: p.status.Profile}, s); err != nil {
+				if err := c.playLocal(Request{Op: "launchPack", ID: p.invite.ID, Name: p.status.Profile, PrismPlayer: p.player}, s); err != nil {
 					p.status.Note = "Installed. " + err.Error()
 				} else {
-					p.status.Note = "Opening Prism Launcher. Keep Game Harbor open while you play."
+					p.status.Note = "Pack installed. Keep Game Harbor open while you play."
 				}
 			}
 		}

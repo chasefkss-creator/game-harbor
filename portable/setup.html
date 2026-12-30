@@ -197,6 +197,10 @@ code { user-select: all; color: #eadfff; }
   .progress li:nth-child(2) { flex: 1.65; }
   .actions button { font-size: .94rem; padding-inline: 10px; gap: 6px; }
 }
+#recovery { margin-top: 18px; }
+#recovery h2 { margin-top: 18px; font-size: 1.05rem; color: #f8f7ff; }
+#recovery .choice { margin-top: 10px; }
+#recovery button { margin-top: 12px; }
 #guide { display: inline-block; margin-top: 12px; color: #dbcaff; font-weight: 600; }
 </style>
 </head>
@@ -295,6 +299,26 @@ code { user-select: all; color: #eadfff; }
       </div>
       <p class="hint" id="format">Use 1–32 letters (A–Z), numbers, spaces, underscores or dashes. Start with a letter or number.</p>
     </section>
+    <section id="recovery" hidden>
+      <details id="recoveryDetails">
+        <summary>Go back to an earlier version or remove shortcuts</summary>
+        <p>Your worlds, backups and settings stay on this PC. Close Game Harbor and stop your worlds first.</p>
+        <h2 id="versionsTitle">Versions saved on this PC</h2>
+        <p id="versionsStatus" role="status"></p>
+        <div id="versions" role="radiogroup" aria-labelledby="versionsTitle"></div>
+        <label class="choice"><input id="switchConfirm" type="checkbox"><span>I backed up my worlds. An earlier version may not open worlds or settings changed by a newer one.</span></label>
+        <button id="switch" type="button" disabled>Switch version</button>
+        <h2>If no saved version works</h2>
+        <p>Install a fresh Game Harbor download to repair the program. You can also remove its applications menu shortcuts. This keeps the program, worlds and settings.</p>
+        <label class="choice"><input id="removeConfirm" type="checkbox"><span>Remove the Game Harbor menu shortcuts</span></label>
+        <button id="removeShortcuts" type="button" disabled>Remove shortcuts</button>
+      </details>
+    </section>
+    <section id="recovered" hidden>
+      <p id="recoveredText"></p>
+      <p class="help">Setup is at <code id="recoveredSetup"></code>.</p>
+      <p class="hint">You can close this setup tab.</p>
+    </section>
     <section id="network" hidden>
       <h2 id="pick">Which connection do you trust?</h2>
       <p class="help" id="trust">Choose your home Wi-Fi or Ethernet. Avoid public Wi-Fi and shared networks you don’t control.</p>
@@ -374,6 +398,8 @@ code { user-select: all; color: #eadfff; }
   let step = -1;
   let busy = false;
   let configuration;
+  let failed = false;
+  const version = () => $('#versions input:checked')?.value;
   const selected = () => configuration?.networks.find(n => n.id === $('#choices input:checked')?.value);
   const valid = name => /^[A-Za-z0-9][A-Za-z0-9 _-]{0,31}$/.test(name);
 
@@ -399,7 +425,9 @@ code { user-select: all; color: #eadfff; }
     try {
       response = await fetch('/api/setup', {
         method: 'POST', headers: {'Content-Type': 'application/json', 'X-Harbor-Setup': token},
-        body: JSON.stringify(payload), redirect: 'error', mode: 'same-origin', credentials: 'omit'
+        // Firefox otherwise sends Origin: null under the page's no-referrer policy.
+        body: JSON.stringify(payload), redirect: 'error', mode: 'same-origin', credentials: 'omit',
+        referrerPolicy: 'same-origin'
       });
     } catch {
       throw new Error('Lost contact with setup. If you closed the launcher, open it again.');
@@ -411,6 +439,9 @@ code { user-select: all; color: #eadfff; }
 
   function controls() {
     $('.actions').hidden = step === 3 || (step < 0 && (busy || !token));
+    $('#recovery').hidden = preview || !token || !(step === 0 && configuration?.installed || step < 0 && failed);
+    $('#switch').disabled = busy || !version() || !$('#switchConfirm').checked;
+    $('#removeShortcuts').disabled = busy || !$('#removeConfirm').checked;
     $('#privacy').hidden = step !== 0;
     $('#back').hidden = step < 1;
     $('#back').disabled = $('#refresh').disabled = $('#install').disabled = busy;
@@ -504,6 +535,7 @@ code { user-select: all; color: #eadfff; }
       const result = await request({action: 'inspect'});
       const previous = selected()?.id;
       configuration = result;
+      failed = false;
       renderNetworks(previous);
       $('#existing').hidden = !result.installed;
       if (step < 0) {
@@ -516,7 +548,8 @@ code { user-select: all; color: #eadfff; }
       }
     } catch (error) {
       $('#status').textContent = '';
-      if (step < 0) $('#title').textContent = 'Can’t connect to setup';
+      failed = step < 0;
+      if (failed) $('#title').textContent = 'Can’t connect to setup';
       $('#error').textContent = error.message;
     } finally {
       busy = false;
@@ -548,6 +581,89 @@ code { user-select: all; color: #eadfff; }
     }
   }
 
+  async function loadVersions() {
+    if (busy || !$('#recoveryDetails').open) return;
+    busy = true;
+    $('#versions').replaceChildren();
+    $('#versionsStatus').textContent = 'Checking saved versions…';
+    controls();
+    try {
+      const result = await request({action: 'versions'});
+      for (const item of result.versions) {
+        const label = document.createElement('label');
+        label.className = 'choice';
+        const radio = document.createElement('input');
+        radio.type = 'radio';
+        radio.name = 'version';
+        radio.value = item.id;
+        const text = document.createElement('span');
+        const title = document.createElement('b');
+        title.textContent = item.label;
+        const info = document.createElement('small');
+        info.textContent = 'Saved ' + new Date(item.saved * 1000).toLocaleString();
+        text.append(title, info);
+        label.append(radio, text);
+        $('#versions').append(label);
+      }
+      const notes = [result.current ? 'Now using ' + result.current + '.' : 'The current version is damaged.'];
+      if (!result.versions.length) notes.push('No other intact version is saved here.');
+      if (result.damaged) notes.push('Skipped ' + result.damaged + ' incomplete or changed.');
+      if (result.older) notes.push('Only the most recent versions were checked.');
+      $('#versionsStatus').textContent = notes.join(' ');
+    } catch (error) {
+      $('#versionsStatus').textContent = error.message;
+    } finally {
+      busy = false;
+      controls();
+    }
+  }
+
+  async function recover(payload) {
+    if (busy) return;
+    busy = true;
+    controls();
+    $('#error').textContent = '';
+    $('#status').textContent = 'Working…';
+    try {
+      const result = await request(payload);
+      const text = [];
+      let heading = 'Shortcuts removed';
+      if (result.switched) {
+        heading = 'Switched to ' + result.version;
+        text.push(result.shortcut ? 'Open Game Harbor from your applications menu.' : 'Run ' + result.launcher + ' to open Game Harbor.');
+        text.push('To switch again, open Setup from your latest extracted download. Only intact saved versions are available.');
+      } else {
+        if (!result.removed.length) heading = 'No shortcuts removed';
+        if (result.kept.length) text.push('Left in place because setup did not create them: ' + result.kept.join(', ') + '.');
+        text.push('Your program, worlds and settings are still in ' + result.location + '.');
+        text.push('To repair Game Harbor, run setup from a fresh download. Installing restores the shortcuts.');
+      }
+      step = 3;
+      steps.forEach(id => { $('#' + id).hidden = true; });
+      $('.progress').hidden = $('#existing').hidden = true;
+      $('#recovered').hidden = false;
+      $('#recoveredText').textContent = text.join(' ');
+      $('#recoveredSetup').textContent = result.setup;
+      $('#step').textContent = 'Recovery complete';
+      $('#title').textContent = heading;
+      $('#intro').textContent = 'Your worlds and settings were not changed.';
+      $('#status').textContent = '';
+      document.title = heading + ' · Game Harbor setup';
+      $('#title').focus({preventScroll: true});
+      window.scrollTo(0, 0);
+    } catch (error) {
+      $('#status').textContent = '';
+      $('#error').textContent = error.message;
+    } finally {
+      busy = false;
+      controls();
+    }
+  }
+
+  $('#recoveryDetails').addEventListener('toggle', loadVersions);
+  $('#recovery').addEventListener('change', controls);
+  $('#switch').addEventListener('click', () => recover({action: 'switch', release: version(), confirm: $('#switchConfirm').checked}));
+  $('#removeShortcuts').addEventListener('click', () => recover({action: 'remove-shortcuts', confirm: $('#removeConfirm').checked}));
   $('#name').addEventListener('input', () => {
     $('#name').removeAttribute('aria-invalid');
     $('#error').textContent = '';

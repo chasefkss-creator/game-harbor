@@ -24,3 +24,17 @@ func TestDelayedReportKeepsWorlds(t *testing.T) {
 		t.Fatal("kept a report forever")
 	}
 }
+
+func TestWorkshopHandoffUsesLocalReport(t *testing.T) {
+	c := &companion{client: social.Client{Home: t.TempDir()}}
+	defer c.close()
+	c.follow(strings.NewReader(`{"WorkshopPort":49152}`))
+	screen, err := c.account(social.Request{Op: "poll"})
+	if err != nil || screen.WorkshopPort != 49152 {
+		t.Fatal("missing owner workshop", screen.WorkshopPort, err)
+	}
+	c.seen = time.Now().Add(-10 * time.Minute)
+	if screen, err := c.account(social.Request{Op: "poll"}); err != nil || screen.WorkshopPort != 0 {
+		t.Fatal("stale workshop", screen.WorkshopPort, err)
+	}
+}

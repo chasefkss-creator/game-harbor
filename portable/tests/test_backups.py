@@ -1,5 +1,6 @@
 """The Backups page: every game in one list, restores, pins and copies on another drive."""
 import json
+import os
 from pathlib import Path
 import time
 from unittest import mock
@@ -73,6 +74,36 @@ class Backups(AccountHarness):
         (self.h.root/first/"backup/level.dat").write_text("blocks")
         return first
 
+    def test_server_copy(self):
+        import gzip
+        import prism
+        import prism_worlds
+        with mock.patch.object(prism, "INSTANCES", self.home/"instances"), \
+                mock.patch.object(prism, "BACKUPS", self.home/"backups"), \
+                mock.patch.object(prism, "_busy", return_value=""):
+            instance = prism.INSTANCES/"Solo"
+            source = instance/"minecraft/saves/My world"
+            source.mkdir(parents=True)
+            (instance/"instance.cfg").write_text("[General]\nname=Solo\n")
+            level = gzip.compress(b"\x0a\0\0\x0a\0\x04Data\x0a\0\x07Version\x08\0\x04Name\0\x061.21.4\0\0\0")
+            (source/"level.dat").write_bytes(level)
+            (source/"session.lock").write_text("locked")
+            prism_worlds.before_play("Solo")
+            solo, = self.worlds("prism")
+            q = dict(game="prism",world=solo["id"],copy=solo["copies"][0]["id"])
+            self.assertEqual(self.call("serverPlan", **q)["version"], "1.21.4")
+            q.update(version="1.21.4", template="vanilla", name="Server save", confirm=True)
+            self.assertFalse(self.job("serverCopy", **q)["error"])
+            result, = self.worlds("minecraft")
+            path = self.h.root/result["id"]/"backup"
+            self.assertEqual((path/"level.dat").read_bytes(), level)
+            self.assertFalse((path/"session.lock").exists())
+            self.assertEqual((source/"level.dat").read_bytes(), level)
+            backup = next(iter(prism_worlds.listing()[0]["source"].values()))[0]
+            (backup/"other").write_bytes(b"edit")
+            self.assertTrue(self.job("serverCopy", **q)["error"])
+            self.assertEqual(len(self.worlds("minecraft")), 1)
+
     def test_every_game_restores_here_and_from_another_drive(self):
         self.minecraft(), self.palworld(), self.valheim(), self.terraria()
         for game, text in dict(minecraft="blocks", palworld="pals", valheim="vikings", terraria="diggers").items():
@@ -121,6 +152,47 @@ class Backups(AccountHarness):
         self.h._record(second, "failed", "Crashed", False)
         [world] = self.worlds("minecraft")
         self.assertEqual((world["id"], world["status"], len(world["copies"])), (first, "crashed", 1))
+
+    def test_retention_applies_to_each_group_only_during_rotation(self):
+        folder = self.palworld()
+        level = folder/"world/Saved/SaveGames/0/GUID/Level.sav"
+        [world] = self.worlds("palworld")
+        self.assertEqual(world["retention"], 6)
+        target = dict(game="palworld", world=world["id"])
+        self.request(self.guest, dict(target, action="retention", retention=12), self.pair()[0],
+                     path="/api/backups", expect=403)
+        for bad in (True, 0, 2, 25, "12", 12.0, None):
+            self.call("retention", expect=400, retention=bad, **target)
+        self.call("retention", expect=400, retention=12, game="zomboid", world=folder.name)
+        self.call("retention", expect=400, retention=12, game="palworld", world="../rooms")
+        self.call("retention", retention=12, **target)
+        self.call("pin", pinned=True, copy=world["copies"][0]["id"], **target)
+        level.write_text("manual")
+        dedicated.backup(folder, manual=True)
+        for proven in (False, True):
+            for n in range(13):
+                level.write_text(f"{proven} {n}")
+                dedicated.backup(folder, proven=proven)
+        [world] = self.worlds("palworld")
+        self.assertEqual((world["retention"], len(world["copies"])), (12, 26))
+        limit = folder/"retention.json"
+        limit.unlink()
+        limit.symlink_to(folder/"missing")
+        self.assertIsNone(dedicated.backup_limit(folder))
+        limit.unlink()
+        limit.write_text("broken")
+        level.write_text("more")
+        dedicated.backup(folder)
+        [world] = self.worlds("palworld")
+        self.assertIsNone(world["retention"])
+        self.assertEqual(len(world["copies"]), 27)
+        self.call("retention", retention=6, **target)
+        self.assertEqual(len(self.worlds("palworld")[0]["copies"]), 27)
+        level.write_text("new")
+        dedicated.backup(folder)
+        rows = self.worlds("palworld")[0]["copies"]
+        self.assertEqual([c["kind"] for c in rows], ["good"]*6 + ["start"]*6 + ["manual", "good"])
+        self.assertTrue(rows[-1]["pinned"])
 
     def test_crash_and_pins(self):
         folder = self.palworld()
@@ -186,6 +258,95 @@ class Backups(AccountHarness):
         self.job("import", drive=row["drive"], folder=row["folder"], name="Drive")
         for world in self.worlds("minecraft"):
             self.assertEqual((world["lastGood"], world["copies"][0]["kind"]), (0, "unsure"), world)
+
+    def saved_minecraft(self):
+        """A Minecraft world with a region file, saved to the drive."""
+        first = self.minecraft()
+        region = self.h.root/first/"backup/region/r.0.0.mca"
+        region.parent.mkdir()
+        region.write_text("region")
+        self.assertEqual(self.job("export", game="minecraft", world=first, copy=first, drive=str(self.drive))["error"], "")
+        [row] = self.call("drives")["copies"]
+        return first, self.drive/backups.FOLDER/row["folder"], dict(drive=row["drive"], folder=row["folder"])
+
+    def test_checking_a_copy_finds_damage_and_adds_nothing(self):
+        _, saved, source = self.saved_minecraft()
+        before = sorted(self.h.root.iterdir())
+        job = self.job("check", **source)
+        self.assertEqual((job["error"], job["done"]), ("", job["total"]))
+        self.assertIn("server settings can be read", job["message"])
+        region, record = saved/"data/region/r.0.0.mca", saved/backups.RECORD
+        good = json.loads(record.read_text())
+        no_level = {k: v for k, v in good["Files"].items() if k != "level.dat"}
+        for problem, spoil in dict(
+                missing=region.unlink, short=lambda: region.write_text("reg"), changed=lambda: region.write_text("REGION"),
+                total=lambda: record.write_text(json.dumps(dict(good, Bytes=good["Bytes"]+1))),
+                unlisted=lambda: record.write_text(json.dumps(dict(good, Files=no_level, Bytes=6))),
+                path=lambda: record.write_text(json.dumps(dict(good, Files={"./level.dat": good["Files"]["level.dat"]}))),
+                settings=lambda: record.write_text(json.dumps(dict(good, Profile=dict(good["Profile"], _options="{"))))).items():
+            with self.subTest(problem=problem):
+                spoil()
+                word = dict(path="unsafe", settings="settings").get(problem, "damaged")
+                self.assertIn(word, self.job("check", **source)["error"])
+                self.assertIn(word, self.job("import", name="Bad", **source)["error"])
+                region.write_text("region")
+                record.write_text(json.dumps(good))
+        self.assertEqual(self.job("check", **source)["error"], "")
+        self.assertEqual(sorted(self.h.root.iterdir()), before)
+        self.assertEqual(len(self.worlds("minecraft")), 1)
+
+    def test_import_is_refused_before_copying(self):
+        _, _, source = self.saved_minecraft()
+        with mock.patch.object(backups, "_checked", side_effect=AssertionError("copied")):
+            self.assertIn("Use a name", self.job("import", name="a/b", **source)["error"])
+            with mock.patch.object(backups.shutil, "disk_usage", return_value=mock.Mock(free=backups.SPARE)):
+                self.assertIn("free space", self.job("import", name="Full", **source)["error"])
+        self.assertEqual(len(self.worlds("minecraft")), 1)
+
+    def test_restored_files_are_flushed_before_the_world_is_listed(self):
+        first, _, _ = self.saved_minecraft()
+        chosen, synced, sync = dict(game="minecraft", world=first, copy=first), [], backups._sync
+
+        def watch(path):
+            with self.h._db() as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM requests").fetchone()[0], 1)
+            synced.append(Path(path).name)
+            sync(path)
+        with mock.patch.object(backups, "_sync", watch):
+            self.assertEqual(self.job("restore", name="Again", **chosen)["error"], "")
+        self.assertLessEqual({"level.dat", "r.0.0.mca", "region", "backup", self.h.root.name}, set(synced))
+        before = sorted(self.h.root.iterdir())
+        with mock.patch.object(backups, "_sync", side_effect=OSError("disk")):
+            self.assertNotEqual(self.job("restore", name="Lost", **chosen)["error"], "")
+        self.assertEqual(sorted(self.h.root.iterdir()), before)
+        self.assertEqual(len(self.worlds("minecraft")), 2)
+
+    def test_restore_collision_preserves_existing_world(self):
+        first, _, _ = self.saved_minecraft()
+        target = self.h.root/("a"*32)
+        target.mkdir()
+        (target/"important").write_text("keep")
+        with mock.patch.object(backups.secrets, "token_hex", return_value=target.name):
+            result = self.job("restore", game="minecraft", world=first, copy=first, name="Another")
+        self.assertIn("already uses", result["error"])
+        self.assertEqual((target/"important").read_text(), "keep")
+
+    def test_unowned_folders_preserved_and_unreadable_copies_reported(self):
+        first, saved, _ = self.saved_minecraft()
+        old, new = saved.parent/".partial-old", saved.parent/".partial-new"
+        stage = self.h.root/".import-old"
+        for folder in (old, new, stage):
+            folder.mkdir()
+            (folder/"part").write_text("x")
+        for folder in (old, stage):
+            os.utime(folder, (1, 1))
+        chosen = dict(game="minecraft", world=first, copy=first)
+        self.assertEqual(self.job("export", drive=str(self.drive), **chosen)["error"], "")
+        self.assertEqual(self.job("restore", name="Again", **chosen)["error"], "")
+        self.assertEqual([p.exists() for p in (old, new, stage)], [True, True, True])
+        (saved/backups.RECORD).write_text("{")
+        data = self.call("drives")
+        self.assertEqual((len(data["copies"]), data["unreadable"]), (1, 1))
 
     def test_private_settings_are_blanked(self):
         text = backups.SECRET.sub(rb"\1", b"PublicName=Mine\r\nPassword=x1\r\nRCONPassword=x2\nDiscordToken=x3\nResetID=5\n")

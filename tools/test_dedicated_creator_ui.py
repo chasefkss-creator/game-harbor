@@ -15,7 +15,7 @@ const gameCalls = [];
 async function call(name, params) {
   const data = JSON.parse(params.Players);
   gameCalls.push([params.ID,data]);
-  if(params.ID==='start')return {profiles:[],active:'one',installed:true,busy:true,status:'Running locally',endpoint:'127.0.0.1:8211'};
+  if(params.ID==='start')return {profiles:[],active:'one',installed:true,busy:true,status:'Running locally',endpoint:'127.0.0.1:8211',password:'ABCDEF23456789'};
   if(params.ID==='stop')return {profiles:[],active:'one',installed:true,busy:true,status:'Stopping and saving'};
   if(params.ID==='workshop')return [
     {Workshop:'123',ID:'Feature',Name:'<img> Feature',Requires:['Library'],Build:'42.13',Maps:['City']},
@@ -66,10 +66,13 @@ CHECK = r"""
     field('start').click();
     await flush();
     assert(gameCalls.at(-1)[0]==='start' && field('room').disabled,'running state');
+    const password=box.querySelector('[data-password]');
+    assert(!password.hidden && !password.open && password.querySelector('code').textContent==='ABCDEF23456789','private password');
     assert(!field('stop').hidden && !field('stop').disabled,'stop remains available');
     field('stop').click();
     await flush();
-    assert(gameCalls.at(-1)[0]==='stop' && field('stop').disabled,'stop request accepted once');
+    assert(password.hidden && !password.querySelector('code').textContent,'cleared password');
+    assert(gameCalls.at(-1)[0]==='stop'  && field('stop').disabled,'stop request accepted once');
     box.remove();
   }
   for(const id of ['palworld','zomboid']){
@@ -77,8 +80,15 @@ CHECK = r"""
     document.body.append(box);
     renderDedicated(box,id);
     await flush();
-    box.querySelector('[name=room]').value='Old';
-    if(id==='zomboid')box.querySelector('[name=mods]').value='123 | Other';
+    const draft=box.querySelector(id==='zomboid'?'[name=mods]':'[name=room]');
+    draft.value=id==='zomboid'?'123 | Other':'Old';
+    draft.dispatchEvent(new Event('input',{bubbles:true}));
+    const count=gameCalls.length;
+    box.querySelector('[data-recommended]').click();
+    await flush();
+    assert(gameCalls.length===count && draft.value && box.querySelector('[data-recommended]').parentElement.hidden,'Windows draft retained');
+    draft.value='';
+    draft.dispatchEvent(new Event('input',{bubbles:true}));
     box.querySelector('[data-recommended]').click();
     await flush();
     const [save,start]=gameCalls.slice(-2);
@@ -88,8 +98,15 @@ CHECK = r"""
     feed.games.find(g=>g.id===id).presets=['standard','hard'];
     dedicatedPanel.show(id);
     await flush();
-    $('dsMods').value='123 | Other';
-    $('dsNetwork').value='online';
+    const selection=id==='zomboid'?$('dsMods'):$('dsNetwork');
+    selection.value=id==='zomboid'?'123 | Other':'online';
+    selection.dispatchEvent(new Event('input',{bubbles:true}));
+    const prior=calls.length;
+    $('dsRecommended').click();
+    await flush();
+    assert(calls.length===prior && selection.value && $('dsQuick').hidden,'Linux draft retained');
+    selection.value=id==='zomboid'?'':'lan';
+    selection.dispatchEvent(new Event('input',{bubbles:true}));
     $('dsRecommended').click();
     await flush();
     const body=calls.at(-1).body;

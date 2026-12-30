@@ -19,24 +19,28 @@ const calls=[], now=Date.now(), hour=36e5;
 const copy=(id,ago,kind,extra={})=>({id,at:now-ago*hour,bytes:34e6,kind,pinned:false,fixed:false,...extra});
 let worlds=[
  {game:'valheim',id:'v',name:'<img> Longhouse',status:'',lastGood:now-3*hour,copies:[copy('v2',3,'good'),copy('v1',30,'good',{pinned:true})]},
- {game:'zomboid',id:'z',name:'Muldraugh',status:'crashed',lastGood:now-50*hour,copies:[copy('z2',1,'start'),copy('z1',50,'good')]},
+ {game:'zomboid',id:'z',retention:6,separateStarts:true,name:'Muldraugh',status:'crashed',lastGood:now-50*hour,copies:[copy('z2',1,'start'),copy('z1',50,'good')]},
  {game:'minecraft',id:'m',name:'Family world',status:'running',lastGood:now-9*hour,copies:[copy('m1',9,'manual',{fixed:true,bytes:2.4e9})]},
- {game:'terraria',id:'t',name:'New dig',status:'',lastGood:0,copies:[]}];
+ {game:'terraria',id:'t',name:'New dig',status:'',lastGood:0,copies:[]},
+ {game:'prism',id:'p',name:'Solo World',instance:'Prism Pack',canBackup:true,copies:[copy('p1',1,'after')]}];
 if(scenario==='?empty')worlds=[];
 let job={busy:false,message:'',error:'',done:0,total:0}, polls=0, fail='';
 const drives=scenario==='?empty'?{drives:[],copies:[]}:{drives:[{id:'E',label:'USB stick (E:)',free:64e9},{id:'F',label:'Tiny (F:)',free:1e6}],
  copies:[{drive:'E',folder:'a',game:'valheim',world:'Longhouse',kind:'good',at:now-80*hour,bytes:33e6,usable:true},
-  {drive:'E',folder:'b',game:'palworld',world:'Elsewhere',kind:'good',at:now-90*hour,bytes:33e6,usable:false}]};
+  {drive:'E',folder:'b',game:'palworld',world:'Elsewhere',kind:'good',at:now-90*hour,bytes:33e6,usable:false}],unreadable:1};
 async function backend(action,fields){
   calls.push({action,...fields});
   if(action==='list')return JSON.parse(JSON.stringify({worlds,warnings:[],job}));
+  if(action==='serverPlan')return {version:'1.21.4',choices:[{id:'vanilla',label:'Vanilla'},{id:'pack1',label:'My pack'}]};
   if(action==='drives')return JSON.parse(JSON.stringify(drives));
   if(action==='job'){
     if(job.busy&&++polls>1)job={...job,busy:false,message:fail?'':'Finished '+job.kind,error:fail,done:100};
     return {...job};
   }
+  if(action==='retention'){worlds.find(w=>w.id===fields.world).retention=fields.retention;return {};}
   if(action==='pin'){worlds.find(w=>w.id===fields.world).copies.find(c=>c.id===fields.copy).pinned=fields.pinned;return {};}
   polls=0;job={id:(job.id||0)+1,busy:true,message:'Working on '+action,error:'',done:40,total:100,kind:action};
+  if((action==='restore'&&fields.game==='prism')||action==='play')job.restored={id:'restoreKey',folder:'Copy 2',title:'<img> Home',instance:'Pack',label:'Prism Pack'};
   return {id:job.id};
 }
 """
@@ -46,7 +50,7 @@ CHECK = r"""
   const assert=(ok,why)=>{if(!ok)throw Error(why);};
   const root=document.querySelector('.bk'), dialog=document.querySelector('.bkDialog'), state=root.querySelector('.bkState');
   const find=(where,label)=>[...where.querySelectorAll('button')].find(b=>b.textContent===label);
-  const click=(where,label)=>{const b=find(where,label);assert(b&&!b.disabled,'no button '+label);b.click();};
+  const click=(where,label)=>{const b=find(where,label);assert(b&&!b.disabled,'no button '+label+' '+where.textContent.slice(0,400)+' disabled='+b?.disabled);b.click();};
   const last=action=>calls.filter(c=>c.action===action).at(-1);
   const cards=()=>[...root.querySelectorAll('.bkWorld')];
   const fits=()=>assert(document.documentElement.scrollWidth<=innerWidth,'page overflow '+document.documentElement.scrollWidth+'>'+innerWidth);
@@ -56,7 +60,7 @@ CHECK = r"""
     await wait(()=>root.textContent.includes('No other drive found'),'no drives');
     fits();return;
   }
-  await wait(()=>cards().length===4,'worlds');
+  await wait(()=>cards().length===5,'worlds');
   assert(!root.querySelector('img'),'name escaped');
   const [crashed,vikings]=[cards().find(c=>c.textContent.includes('Muldraugh')),()=>cards().find(c=>c.textContent.includes('Longhouse'))];
   assert(cards()[0]===crashed&&crashed.textContent.includes('ended unexpectedly'),'crashed world first');
@@ -65,6 +69,14 @@ CHECK = r"""
   vikings().querySelector('summary').click();crashed.querySelector('summary').click();
   await wait(()=>vikings().open,'open');
   fits();
+  assert(!find(vikings(),'Change limit'),'only supported games');
+  click(crashed,'Change limit');
+  assert(dialog.open&&find(dialog,'Keep 6 per group (current)').disabled,'current limit');
+  click(dialog,'Cancel');
+  assert(!last('retention'),'cancel leaves limit alone');
+  click(crashed,'Change limit');click(dialog,'Keep 12 per group');
+  await wait(()=>cards()[0].open&&cards()[0].textContent.includes('Keep the latest 12 per group'),'updated retention');
+  assert(last('retention').world==='z'&&last('retention').game==='zomboid'&&last('retention').retention===12,'limit request');
   click(vikings(),'Keep forever');
   await wait(()=>vikings().querySelectorAll('[aria-pressed=true]').length===2&&vikings().open,'pinned and still open');
   assert(last('pin').copy==='v2'&&last('pin').pinned===true,'pin request');
@@ -77,7 +89,7 @@ CHECK = r"""
   await wait(()=>state.querySelector('progress'),'progress');
   assert(last('restore').name==='Second hall'&&last('restore').copy==='v2'&&find(root,'Refresh').disabled,'busy');
   await wait(()=>state.textContent==='Finished restore','restore done');
-  assert(changes===1,'other pages told');
+  assert(changes===1&&!find(root,'Play restored world'),'other pages told, no Prism action for server worlds');
   click(vikings(),'Save to another drive');
   await wait(()=>dialog.open,'drive choice');
   const picks=[...dialog.querySelectorAll('.bkPick')];
@@ -85,11 +97,54 @@ CHECK = r"""
   picks[0].click();
   await wait(()=>state.textContent==='Finished export','export done');
   assert(last('export').drive==='E'&&changes===1,'export');
-  assert(root.textContent.includes('Elsewhere')&&[...root.querySelectorAll('.bkDrives li button')].length===1,'other app copies only listed');
+  assert(root.textContent.includes('Elsewhere')&&[...root.querySelectorAll('.bkDrives li button')].length===2,'other app copies only listed');
+  assert(root.querySelector('.bkDrives').textContent.includes('1 folder in Game Harbor Backups could not be read'),'unreadable copy reported');
+  click(root.querySelector('.bkDrives'),'Check copy');
+  await wait(()=>state.textContent.includes('Longhouse')&&state.textContent.includes('Finished check')&&!find(root,'Refresh').disabled,'drive copy checked');
+  assert(last('check').drive==='E'&&last('check').folder==='a'&&changes===1&&!last('import')&&!dialog.open,'check adds nothing');
+  fits();
   fail='This copy is damaged.';
   click(root.querySelector('.bkDrives'),'Bring back');click(dialog,'Bring back');
   await wait(()=>state.textContent===fail&&state.classList.contains('bad'),'failure shown');
   assert(last('import').folder==='a'&&changes===1&&!find(root,'Refresh').disabled,'ready again');
+  const solo=cards().find(c=>c.textContent.includes('Solo World'));
+  assert(solo.textContent.includes('Prism Pack')&&solo.textContent.includes('After play'),'Prism backup shown');
+  solo.querySelector('summary').click();
+  assert(!find(vikings(),'Verify copy'),'server verification unavailable');
+  click(solo,'Verify copy');
+  await wait(()=>state.textContent.includes('Solo World')&&state.textContent.includes(fail)&&state.classList.contains('bad')&&!find(root,'Refresh').disabled,'verification failed');
+  assert(last('verify').game==='prism'&&last('verify').world==='p'&&last('verify').copy==='p1','verify Prism request');
+  fail='';
+  click(cards().find(c=>c.textContent.includes('Solo World')),'Verify copy');
+  await wait(()=>state.textContent.includes('Finished verify'),'verification done');
+  assert(changes===1&&!dialog.open,'verification leaves worlds alone');
+  fits();
+  click(cards().find(c=>c.textContent.includes('Solo World')),'Back up now');
+  await wait(()=>state.textContent==='Finished manual','manual Prism backup done');
+  assert(last('manual').game==='prism'&&last('manual').world==='p','manual Prism request');
+  click(cards().find(c=>c.textContent.includes('Solo World')),'Restore as a new copy');
+  dialog.querySelector('input').value='Copy 2';click(dialog,'Restore');
+  await wait(()=>state.textContent==='Finished restore','Prism restored');
+  const result=root.querySelector('.bkRestore');
+  assert(!last('play')&&result.textContent.includes('Copy 2')&&result.textContent.includes('<img> Home')&&!result.querySelector('img')&&result.textContent.includes('Singleplayer'),'folder and title, explicit play');
+  click(result,'Play restored world');
+  await wait(()=>state.textContent==='Finished play','play requested');
+  assert(last('play').world==='restoreKey'&&last('play').quick&&last('play').confirm&&!last('play').folder,'opaque target');
+  click(result,'Launch normally');
+  await wait(()=>state.textContent==='Finished play'&&!find(root,'Refresh').disabled,'normal launch requested');
+  assert(last('play').quick===false,'normal launch');
+  click(cards().find(c=>c.textContent.includes('Solo World')),'Copy to server');
+  await wait(()=>dialog.open,'server plan');
+  assert(dialog.textContent.includes('1.21.4')&&!dialog.querySelector('select').value,'pack selection required');
+  fits();
+  click(dialog,'Cancel');
+  assert(!last('serverCopy'),'cancelled');
+  click(cards().find(c=>c.textContent.includes('Solo World')),'Copy to server');
+  await wait(()=>dialog.open,'second plan');
+  dialog.querySelector('select').value='pack1';click(dialog,'Create server copy');
+  await wait(()=>state.textContent==='Finished serverCopy','server created');
+  const req=last('serverCopy');
+  assert(req.template==='pack1'&&req.copy==='p1'&&req.world==='p'&&req.version==='1.21.4'&&req.confirm,'server request');
   fits();
 })().then(()=>report('ok'),e=>report(String(e)));
 function report(value){const xhr=new XMLHttpRequest();xhr.open('POST','/result',false);xhr.send(value);}

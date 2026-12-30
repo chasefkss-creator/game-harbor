@@ -22,15 +22,58 @@ function startCommunity(rpc, phone=null, getPrism=null){
    return button(label,()=>{const a=node('textarea');a.value=text;document.body.append(a);a.select();
     try{note(document.execCommand('copy')?'Copied.':'Select the text to copy it.')}finally{a.remove()}});
  }
- function navigate(next){if(phone)note('');page=next;render()}
+ function navigate(next){if(next!==page){focusInvite='';if(page==='join'){$('discordURL').value='';$('linkResult').replaceChildren()}}if(phone)note('');page=next;render()}
  function action(label,Op,Target,ID){return button(label,()=>run(Op,{Target,ID}))}
  function pinnedPack(room){
   return room.Game==='Minecraft'&&/^GP1[.][a-zA-Z0-9_-]{16}[.][a-zA-Z0-9]{16}[.][a-zA-Z0-9_-]{24}$/.test(room.Session);
+ }
+ function matchingTechnic(room){
+  if(room.Game!=='Minecraft'||room.Version!=='1.12.2'||room.Loader!=='forge'||room.LoaderVersion!=='14.23.5.2860'||room.Session?.startsWith('GP1.'))return null;
+  const title=room.Pack?.replace(' · ',' ');
+  const pack=title==='Tekkit 2 1.2.6'?{title,slug:'tekkit-2',release:'tekkit-2@1.2.6'}:
+   title==='Hexxit II 1.6.1'?{title,slug:'hexxit-ii',release:'hexxit-ii@1.6.1'}:null;
+  if(room.Session?.startsWith('GT1.')){
+   const pin=/^GT1[.][a-zA-Z0-9_-]{16}[.]([a-z0-9-]+)[.]([0-9.]+)$/.exec(room.Session);
+   if(!pin||pack?.release!==pin[1]+'@'+pin[2])return null;
+   pack.scanned=true;
+  }
+  return pack;
+ }
+ function getPrismButton(){
+  if(getPrism)return button('Get Prism Launcher',()=>getPrism().catch(e=>note(String(e))),true);
+  const link=node('a','Get Prism Launcher');link.href='https://prismlauncher.org/download/';
+  link.target='_blank';link.rel='noopener noreferrer';return link;
+ }
+ function missingTechnic(box,pack,port,fromLink=false){
+  const label='Set up '+pack.title;
+  if(Number.isInteger(port)&&port>0&&port<=65535){
+   // The Linux owner dashboard has its own session. Send only the fixed release.
+   const link=node('a',label);
+   link.href='http://127.0.0.1:'+port+'/workshop#guest-pack='+pack.release;
+   link.target='_blank';link.rel='noopener noreferrer';box.append(link);
+  }else if($('openPrism')&&window.harborShowInvitedPack){
+   box.append(button(label,()=>{
+    $('openPrism').click();
+    if(!window.harborShowInvitedPack(pack.release))note('Finish the current modpack request, then try again.');
+   },true));
+  }else box.append(node('p','Open Game Harbor → Prism instances → Find & install modpacks → Technic.'));
+  box.append(node('p','Choose Review '+pack.title+'. Check the files, close Prism and Minecraft, then choose Install new instance if you trust the publisher.'+(fromLink?'':' Return here and choose Play in Prism again.')));
  }
  function loaderLabel(profile){
   if(profile?.Loader==='vanilla')return 'Vanilla';
   const label=({fabric:'Fabric',forge:'Forge',neoforge:'NeoForge',quilt:'Quilt'})[profile?.Loader];
   return typeof label==='string'&&profile.LoaderVersion?label+' '+profile.LoaderVersion:'';
+ }
+ function prismPlayer(){
+  const field=node('div'),label=node('label','Minecraft Java player (optional) '),input=node('input');
+  input.placeholder='Prism default';input.autocomplete='off';input.spellcheck=false;
+  label.append(input);field.append(label,node('p','Use a name signed in to Prism on this PC. This choice won’t change your Game Harbor profile or the host’s approved players.'));
+  function read(){
+   const name=input.value.trim();
+   input.setCustomValidity(!name||/^[A-Za-z0-9_]{3,16}$/.test(name)?'':'Use 3–16 letters, numbers or underscores.');
+   return input.reportValidity()?name:null;
+  }
+  return {field,read};
  }
  function guestGame(c,i){
   const r=i.Room;
@@ -45,7 +88,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
     'Valheim':'Choose Join Game → Add server. Use the current Crossplay code when playing from another home. Ask for the server password.',
     'Project Zomboid':'In Join, enter the IP and port separately. Use the host’s build. Your player login is separate from the server password. Review Workshop items when the game prompts you.',
     'Terraria':'Choose Multiplayer → Join via IP. Select your character, then enter the IP and port. Use the same Terraria version as the host. This server uses the original game, without tModLoader.',
-    'Palworld':'On PC, choose Join Multiplayer Game and enter the full address. Check the password box if your host set one.'
+    'Palworld':'On PC, choose Join Multiplayer Game and enter the full address. For online games, check the password box and ask the host privately for the password.'
   };
   c.append(node('p',hints[r.Game]));
   if(phone)return;
@@ -81,7 +124,77 @@ function startCommunity(rpc, phone=null, getPrism=null){
   failed:'The game connection failed. Ask your friend to check the server, then try joining again.',
   denied:'Game Harbor couldn’t verify the connection. Check the date and time on this PC and try again.'
  };
- const hostText={waiting:'Waiting for your friend to join. Keep the server and Game Harbor open.',ready:'Connected through Game Harbor.',offline:'Your server isn’t responding. Check that it’s running in My servers.',failed:'The game connection failed. Check the server in My servers, then ask your friend to try again.',ended:'This invitation has ended.'};
+ // "ready" means that data crossed the relay. A server list check does that too,
+ // so nothing here may claim that a player has joined.
+ const launchedText='Launch requested, but no game is connected right now. Finish opening Minecraft, then join. Keep Game Harbor open.';
+ const rejoin='join again from your game with the same details. You don’t need a new invitation while Game Harbor stays open.';
+ const guestSteps={
+  busy:'After a minute, '+rejoin,
+  month:'Joining again won’t help until the limit resets. If you share a home network, ask your friend for a Same Wi-Fi or Ethernet invitation.',
+  unreachable:'Once you’re back online, '+rejoin,
+  denied:'After correcting the date and time, '+rejoin
+ };
+ const hostSteps={month:'Trying again won’t help until the limit resets. A friend on your home network can use a Same Wi-Fi or Ethernet invitation.'};
+ function linkSteps(link,mine){
+  if(lost)return 'Game Harbor can’t check this connection right now, so its last status is hidden.';
+  return mine?hostSteps[link]||'Game Harbor keeps trying while it’s open. Your friend can use the same invitation.':
+   guestSteps[link]||'When the server is running, '+rejoin;
+ }
+ // Advice for an invitation that could not be sent or accepted. Each key is part
+ // of a message from the app or service. connection_assistant_test.go checks them.
+ const inviteHelp=[
+  ['Community connection interrupted','The answer was lost, so this may already have worked. Game Harbor is checking. If nothing changes, try again.'],
+  ['Can’t reach Game Harbor',phone?'Nothing was sent.':'Nothing was sent. If this keeps happening, use Test my connection under Connection help.'],
+  ['Cannot reach this community','Nothing was sent. Ask whoever runs this community to check that Game Harbor is open.'],
+  ['couldn’t verify the connection','Nothing was sent. Check the date and time on this device first.'],
+  ['Getting join details','The server is still starting. Wait until it’s ready.'],
+  ['Start this game before inviting','The server has stopped. Start it before trying again.'],
+  ['Minecraft name changed','Check the new name when you try again. Nothing is sent until you confirm.'],
+  ['That action is unavailable','The invitation or friendship may have changed.'],
+  ['The host is reconnecting','Your friend’s PC is coming back online. Ask them to keep Game Harbor open, then try again in a minute.'],
+  ['Game relay full','Every connection is in use. This invitation stays open until it expires.']
+ ];
+ // The alert at the top goes away with the next successful update. This stays
+ // beside the friend or invitation until it is resolved.
+ let problem=null;
+ function explain(parent){
+  const advice=inviteHelp.find(([part])=>problem.error.includes(part))?.[1];
+  parent.append(node('p',problem.error));
+  if(advice)parent.append(node('p',advice));
+ }
+ // An answer can be lost after the service acted. Believe its list instead.
+ function settle(s){
+  if(!problem)return;
+  const {Op,args,me,error}=problem;
+  if(s.Me?.Name!==me){problem=null;return}
+  if(Op==='join'){
+   const i=(s.Invites||[]).find(i=>i.ID===args.ID);
+   if(i&&!i.Accepted)return;
+   problem=null;
+   note(i?'Invitation accepted. Follow its steps to join the game.':'That invitation is no longer available. Ask your friend for a new one.');
+  }else if(!s.Friends?.some(f=>f.Name===args.Target))problem=null;
+  else if(error.includes('Community connection interrupted')&&
+   s.Invites?.some(i=>i.From===me&&i.To===args.Target&&i.Room.Session===args.Room.Session)){problem=null;note('Invitation sent.')}
+ }
+ function sendProblem(c,friend,s,send){
+  if(problem?.Op!=='invite'||problem.args.Target!==friend.Name)return;
+  const {Session,Relay}=problem.args.Room,room=s.Rooms?.find(r=>r.Session===Session);
+  const open=room&&s.Invites?.some(i=>i.From===problem.me&&i.To===friend.Name&&i.Room.Game===room.Game);
+  c.append(node('strong','Invitation problem'));
+  const bar=node('div','','bar');
+  if(open){
+   c.append(node('p','You already have an open '+room.Game+' invitation to '+friend.Name+'. Use it, or close it before sending another.'));
+   bar.append(button('Show invitation',()=>navigate('invites')));
+  }else{
+   explain(c);
+   if(!room)c.append(node('p','This server is no longer running.'));
+   else if(room.Address)bar.append(button('Try again',()=>send(room,Relay),true));
+  }
+  bar.append(button('Dismiss',()=>{problem=null;render()}));c.append(bar);
+ }
+ // A player asking for an update should not sit out the pause after a failure.
+ const refreshNow=()=>{wait=0;run('poll')};
+ const hostText={waiting:'Waiting for your friend to join. Keep the server and Game Harbor open.',ready:'Connected through Game Harbor. Check the server’s player list to see whether your friend has joined.',offline:'Your server isn’t responding. Check that it’s running in My servers.',failed:'The game connection failed. Check the server in My servers, then ask your friend to try again.',ended:'This invitation has ended.'};
  const testText={
   ok:'Game Harbor is reachable. There’s room right now. Try joining.',
   backup:'Game Harbor is reachable using the backup connection. Try joining.',
@@ -97,7 +210,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
   try{
    const code=(await rpc({Op:'testConnection'})).Connection;
    if(row&&row.status!==previous)return;
-   const reachable=previous==='offline'&&['ok','backup','home','unknown'].includes(code);
+   const reachable=(previous==='offline'||row?.mine&&previous==='failed')&&['ok','backup','home','unknown'].includes(code);
    out.textContent=reachable?(row.mine?'Your connection works. Check your server in My servers.':'Your connection works. Wait for your friend to start the server.'):testText[code]||testText.unknown;
   }
   catch(e){if(!row||row.status===previous)out.textContent=String(e)}
@@ -105,27 +218,57 @@ function startCommunity(rpc, phone=null, getPrism=null){
  }
  // Link states change often. Update them in place so that an open profile
  // picker survives and screen readers hear the change.
- let linkRows=[],lost=false;
+ let linkRows=[],joinRows=[],lost=false;
+ // Only the host's own Minecraft server can say that a friend joined.
+ function addJoin(c,i,mine){
+  if(phone||!mine||!i.Accepted)return;
+  const text=node('p');text.setAttribute('role','status');text.hidden=true;
+  c.append(text);joinRows.push({id:i.ID,to:i.To,relay:i.Room.Relay,text});
+ }
+ function joinText(l){
+  const who=state.Friends?.find(f=>f.Name===l.to)?.Minecraft||l.to,link=state.Links?.[l.id];
+  // After a failed refresh the last answer may be wrong.
+  if(lost)return l.relay?'':'Can’t check the player list right now. Game Harbor will try again shortly.';
+  switch(state.Joined?.[l.id]){
+   case 'ambiguous':return 'Multiple profiles list '+who+' as their Minecraft name. Ask which account they’re using.';
+   case 'joined':return 'Your server reports the Minecraft name '+who+' in the game.';
+   case 'absent':return who+' hasn’t been seen in the current player list.'+(!l.relay||link==='ready'?
+    ' If '+l.to+' is already playing, check that this is the Minecraft account they’re using.'+(l.relay?' Checking the server list also counts as a connection.':''):'');
+   case 'unnamed':return 'Ask '+l.to+' to add their Minecraft Java name to their profile. Then Game Harbor can tell you when they join.';
+  }
+  return l.relay?'':'Accepted doesn’t mean joined. Check your server’s player list.';
+ }
  function addLink(c,i,mine){
   if(phone||!i.Accepted||!i.Room.Relay)return;
-  const text=node('p'),help=node('div','','bar'),result=node('span');
+  const text=node('p'),steps=node('p'),help=node('div','','bar'),result=node('span');
   for(const e of [text,result])e.setAttribute('role','status');
-  const row={id:i.ID,mine,text,help,result};
-  help.append(button('Test my connection',e=>testConnection(e.currentTarget,result,row)),result);
-  c.append(text,help);linkRows.push(row);
+  const row={id:i.ID,mine,text,steps,help,result};
+  help.append(button('Refresh status',refreshNow),button('Test my connection',e=>testConnection(e.currentTarget,result,row)),result);
+  c.append(text,steps,help);linkRows.push(row);
  }
  function showLinks(){
+  for(const l of joinRows){
+   const text=joinText(l);
+   l.text.hidden=!text;
+   if(l.text.textContent!==text)l.text.textContent=text;
+  }
   for(const l of linkRows){
-   const link=state.Links?.[l.id]||'';
+   // A friend who is in the game may have used another route. Then an idle or
+   // failed relay is not a problem to solve.
+   const joined=l.mine?state.Joined?.[l.id]:'',seen=state.Links?.[l.id]||'';
+   const link=!lost&&joined==='joined'&&seen!=='ready'?'':seen;
    // After a failed refresh nothing here is known to be true any more.
-   const text=lost?'':l.mine&&hostText[link]||linkText[link]||'';
+   const launched=!l.mine&&link==='waiting'&&state.PrismLaunch?.ID===l.id&&!state.PrismLaunch.Failed;
+   const text=lost?'':launched?launchedText:link==='ready'&&['joined','absent'].includes(joined)?'Connected through Game Harbor.':l.mine&&hostText[link]||linkText[link]||'';
    const status=lost?'':link;
    if(l.text.textContent!==text)l.text.textContent=text;
    if(l.status!==status)l.result.textContent='';
    l.status=status;
    const failed=!!link&&(lost||!['connecting','waiting','ready','ended'].includes(link));
    if(!failed)l.result.textContent='';
-   l.help.hidden=!failed;
+   l.help.hidden=l.steps.hidden=!failed;
+   const steps=failed?linkSteps(link,l.mine):'';
+   if(l.steps.textContent!==steps)l.steps.textContent=steps;
   }
  }
  // This box has text fields, so it stays outside the list that every update
@@ -202,6 +345,10 @@ function startCommunity(rpc, phone=null, getPrism=null){
  }
  function guestServers(list,s){
   for(const r of s.Rooms||[]){
+   if(s.HomeSessions?.includes(r.Session)){
+    card(list,'Guest access · '+r.Game).append(node('p','For a password-protected game, stop the server, edit its profile, choose Online and restart it.'));
+    continue;
+   }
    if(r.Game!=='Valheim')continue;
    const box=card(list,'Guest access · Valheim');
    const code=/^Join code ([0-9]{6})$/.exec(r.Address)?.[1];
@@ -321,8 +468,149 @@ function startCommunity(rpc, phone=null, getPrism=null){
   };
   pick.onchange=show;row(form).append(pick);form.append(detail);show();
  }
+ function playerChoice(s){
+  const box=$('playerChoice'),p=s.PlayerReview;
+  if(!box)return;
+  box.replaceChildren();
+  box.hidden=!!phone||!p||!s.Me?.Name;
+  if(box.hidden)return;
+  box.append(node('strong','Minecraft player for direct play'));
+  box.append(node('p','This choice lasts until you sign out or close Game Harbor. It stays on this PC and leaves your public profile unchanged.'));
+  const status=node('p',p.Note||'');status.setAttribute('role','status');
+  if(p.Name)box.append(node('p','Direct play will check that you sign in as '+p.Name+'.'));
+  if(p.Candidate)box.append(node('p','Use '+p.Candidate+' for the Game Harbor account '+s.Me.Name+'?'));
+  box.append(status);
+  const actions=row(box);
+  if(p.Candidate&&p.Approval)actions.append(button('Use '+p.Candidate,()=>run('confirmPlayer',{Key:p.Approval}),true));
+  if(p.Name||p.Checking||p.Candidate)actions.append(button(p.Name?'Clear choice':'Cancel',()=>run('clearPlayer')));
+  else actions.append(button('Choose Minecraft player',()=>run('reviewPlayer'),true));
+ }
+ if(!phone && $('directPlay')){
+  const panel=$('directPlay'),previous=$('directPrevious'),version=$('directVersion');
+  panel.ontoggle=async()=>{
+   if(!panel.open||panel.hidden)return;
+   try{
+    const {LocalVersions:list=[]}=await rpc({Op:'versionsDirect'});
+    previous.replaceChildren(new Option('Latest release',''),...list.map(v=>new Option(v,v)));
+    previous.value=version.value.trim();
+    $('localVersions').hidden=!list.length;
+   }catch{$('localVersions').hidden=true}
+  };
+  previous.onchange=()=>version.value=previous.value;
+  version.oninput=()=>previous.value=version.value.trim();
+ }
+ function directUI(d){
+  const panel=$('directPlay');
+  if(!panel||phone)return;
+  panel.hidden=!d;
+  if(!d)return;
+  const active=d.State&&d.State!=='done',buttons=$('directActions');
+  $('directStart').hidden=!!active;
+  $('directSignIn').onclick=()=>run('startDirect',{Name:value('directVersion')||'latest-release'});
+  $('directNote').textContent=[d.Version,d.Host?'Join '+d.Host:'',d.Note].filter(Boolean).join(' · ');
+  buttons.replaceChildren();
+  if(d.State==='ready')buttons.append(button((d.Host?'Join':'Play')+' as '+d.Player,()=>run('confirmDirect',{Key:d.Approval}),true));
+  if(['preparing','ready'].includes(d.State))buttons.append(button('Cancel',()=>run('cancelDirect',{ID:d.InviteID||''})));
+ }
+ // Incoming games reuse the invitation controls, including the exact same
+ // pack approval, account picker and connection recovery.
+ let gameKey='', focusInvite='', lastMe='', checking=false;
+ const samples=new Map();
+ const activeGames=()=> (state.Invites||[]).filter(i=>i.To===state.Me?.Name&&i.From!==i.To&&
+   (!i.Until||i.Until*1000>Date.now())&&state.Links?.[i.ID]!=='ended');
+ function openGame(i){
+  if(lost||!activeGames().some(v=>v.ID===i.ID)){note('Refresh to check this invitation.');return}
+  focusInvite=i.ID;render();
+  $('gameDetail').scrollIntoView({block:'nearest'});
+  $('backToGames').focus({preventScroll:true});
+ }
+ async function checkGame(i){
+  if(checking)return;
+  checking=true;
+  const owner=state.Me?.Name;
+  samples.set(i.ID,{text:'Checking…',at:Date.now()});showGames();
+  try{
+   const s=await rpc({Op:'gameStatus',ID:i.ID});
+   if(state.Me?.Name===owner)samples.set(i.ID,{text:s.Connection==='online'?'Online':'No reply',count:s.PlayerCount,at:Date.now()});
+  }catch(e){
+   if(state.Me?.Name===owner)samples.set(i.ID,{text:'No reply',at:Date.now(),error:String(e)});
+  }finally{checking=false;showGames()}
+ }
+ function showGames(){
+  const me=state.Me?.Name||'', panel=$('joinPage');
+  if(!panel||phone)return;
+  if(lastMe!==me){
+   $('gameGrid').replaceChildren();lastMe=me;focusInvite='';samples.clear();gameKey='';
+   $('discordURL').value='';$('linkResult').replaceChildren();
+  }
+  panel.hidden=page!=='join';
+  const games=me?activeGames():[];
+  if(!games.some(i=>i.ID===focusInvite))focusInvite='';
+  const tab=$('joinCount');
+  if(tab)tab.textContent=games.length?' · '+games.length:'';
+  if(panel.hidden)return;
+  const detail=!!focusInvite&&!lost;
+  $('gameDetail').hidden=!detail;
+  $('gameGrid').hidden=detail||lost;
+  $('linkBox').hidden=detail;
+  $('gameIntro').textContent=lost?'Connection lost. Refresh to check your invitations.':!me?'Paste a Discord link below, or sign in to see your friends’ invitations.':
+    !games.length?'No current invites. Ask a friend to invite you from a running server.':detail?'Review this invitation before connecting.':'Games your friends have invited you to.';
+  $('currentGames').textContent=detail||lost||!games.length?'':'Current invites · '+games.length;
+  if(detail||lost)return;
+  for(const [id,sample] of samples)if(Date.now()-sample.at>=30000||!games.some(i=>i.ID===id))samples.delete(id);
+  const key=checking+JSON.stringify(games.map(i=>[i,state.Links?.[i.ID],state.JoinProblems?.[i.ID],samples.get(i.ID),state.PackJob?.ID===i.ID&&state.PackJob?.Check?.Matches]));
+  if(key===gameKey)return;
+  gameKey=key;
+  const grid=$('gameGrid');grid.replaceChildren();
+  for(const i of games){
+   const r=i.Room, link=state.Links?.[i.ID], sample=samples.get(i.ID);
+   const checked=sample;
+   const down=state.JoinProblems?.[i.ID]||['failed','offline','month','denied','busy','unreachable'].includes(link);
+   const status=down?'Unavailable':checked?.text||(link==='ready'?'Connected':i.Accepted?'Accepted':'Invited');
+   const tile=node('article','','gameTile'), art=node('canvas'), content=node('div','','gameBody');
+   art.setAttribute('aria-hidden','true');
+   if(typeof landscape==='function')landscape(art,r.Game==='Valheim'?1:(r.Game==='Minecraft'&&!r.Pack?.includes('Hexxit')?0:2));
+   tile.append(art,content);grid.append(tile);
+   const head=node('div','','gameLine');
+   head.append(node('strong','●  '+status),node('span',down?'':checked?.count||(!i.Accepted&&i.Until?'Until '+new Date(i.Until*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'')));
+   if(status==='Online'||status==='Connected')head.firstChild.style.color='#93e9c7';
+   content.append(head,node('h3',r.World||r.Pack||i.From+'’s server'),node('p',[r.Game,r.Version,r.World&&r.Pack].filter(Boolean).join(' · ')),node('div','Hosted by '+i.From));
+   const pack=pinnedPack(r)||matchingTechnic(r)?.scanned;
+   const matched=state.PackJob?.ID===i.ID&&state.PackJob?.Check?.Matches;
+   const hint=down?'Check the connection or ask your host.':checked?.error||(!i.Accepted?'Review the invitation before joining.':
+    matched?'Your installed mods match.':pack?'Review the required pack before playing.':'Open the invite for join details.');
+   content.append(node('div',hint,'gameHint'));
+   const bar=row(content);
+   bar.append(button(down?'Check again':!i.Accepted?'View invite':pack&&!matched?'Review pack':'Join game',()=>{if(down)refreshNow();openGame(i)},!down),
+     button('Chat',()=>run('chat',{Target:i.From})));
+   if(!down&&i.Accepted&&i.Recipient&&r.Game==='Minecraft'&&r.Relay&&r.Address&&link!=='ready'){
+    const check=button('Check players',()=>checkGame(i));check.disabled=checking;content.append(check);
+   }
+  }
+ }
+ function readDiscord(){
+  const field=$('discordURL'),out=$('linkResult');
+  out.replaceChildren();
+  const match=/^https:\/\/boof\.life\/play\/#v1\/([a-z2-7]{26}\.play\.boof\.life)\/1\.12\.2\/(tekkit-2|hexxit-ii)$/.exec(field.value.trim());
+  if(!match){out.append(node('p','Paste the complete boof.life/play/ link for Tekkit 2 or Hexxit II, including the part after #.'));return}
+  const pack=match[2]==='tekkit-2'?{title:'Tekkit 2 1.2.6',release:'tekkit-2@1.2.6'}:{title:'Hexxit II 1.6.1',release:'hexxit-ii@1.6.1'};
+  field.value='';
+  out.append(node('h3',pack.title),node('p','Minecraft Java 1.12.2 · Forge 14.23.5.2860 · Technic'),
+   node('p','Only join hosts you trust. This link can expire and does not prove the server is online.'));
+  missingTechnic(out,pack,state.WorkshopPort,true);
+  out.append(node('p','Already installed? Launch this profile and use Multiplayer → Direct Connection with the address below.'),node('p',match[1]),
+   copy('Copy server address',match[1]),button('Clear link',()=>out.replaceChildren()));
+ }
+ on('checkDiscord',readDiscord);
+ on('refreshGames',()=>{samples.clear();gameKey='';refreshNow()});
+ on('backToGames',()=>{focusInvite='';render();$('refreshGames').focus()});
+ on('showDiscord',()=>{$('pasteForm').hidden=false;$('discordURL').focus()});
+ $('discordURL').oninput=()=>$('linkResult').replaceChildren();
+ $('discordURL').onkeydown=e=>{if(e.key==='Enter')readDiscord()};
  function render(){
   const s=state,me=s.Me?.Name,alerts=s.Alerts||0;
+  showGames();
+  directUI(s.Direct);playerChoice(s);
   $('welcome').hidden=!!me;$('signedIn').hidden=!me;
   $('communityTitle').hidden=!me && !!$('communityNav');
   $('communityTitle').textContent=me?name(s.Me):'Friends & chat';
@@ -344,9 +632,9 @@ function startCommunity(rpc, phone=null, getPrism=null){
   $('revokeFriendCode').hidden=!s.PendingCode;
   $('originalCode').hidden=!!s.CanShare;
   permanentAddress(s);
-  if(!me){priorInbox=undefined;linkRows=[];$('liveInvites').replaceChildren();return;}
+  if(!me){priorInbox=undefined;linkRows=[];joinRows=[];$('liveInvites').replaceChildren();$('selectedGame').replaceChildren();return;}
   const invites=(s.Invites||[]).filter(i=>i.To===me&&!i.Accepted).length;
-  $('socialTabs').replaceChildren(...[['friends','Friends',s.Incoming?.length],['messages','Chat',s.Unread],['invites','Invitations',invites],['profile','Profile']].map(([id,label,n])=>{
+  $('socialTabs').replaceChildren(...[['friends','Friends',s.Incoming?.length],['messages','Chat',s.Unread],['invites','Invitations',invites],['profile','Profile'],...(!phone?[['join','Join game',activeGames().length]]:[])].map(([id,label,n])=>{
    const b=button(label+(n?' · '+n:''),()=>navigate(id));b.setAttribute('aria-pressed',page===id);
    $(id+'Page').hidden=page!==id;return b;
   }));
@@ -370,14 +658,27 @@ function startCommunity(rpc, phone=null, getPrism=null){
    }
   }
   if(!phone)guestServers(list,s);
+  if(!phone && !s.MinecraftSharing && s.Rooms?.some(r=>r.Game==='Minecraft')){
+   const help=card(list,'Invite Minecraft friends');
+   help.append(node('p',s.LocalOnly?'Use Play across homes or switch to your online account to invite friends outside your home.':'Guest addresses are unavailable here. Add your friend in the same online community and choose Invite to Minecraft next to their name.'));
+  }
   if(!phone && s.MinecraftSharing){
    const world=s.Rooms?.find(r=>r.Game==='Minecraft'&&(!s.ShareSession||r.Session===s.ShareSession));
    if(world){
     const box=card(list,'Guest access · '+(world.Pack||'Minecraft Java'));
     const access=s.GuestAnyone?'Anyone with the address can join.':'Only approved Java accounts can join.';
+    if(!s.MinecraftAddress && s.ShareSession)box.append(node('p','No router changes needed. Create an address, wait for the test, then copy the guest invite and send it privately.'));
+    const paired=matchingTechnic(world);
+    if(paired)box.append(node('p','Everyone needs '+paired.title+'. On boof.life, a one-time address can be shared as a Discord link after the connection test passes.'));
+    if(!paired && !s.GuestPackURL && world.Loader!=='vanilla' && world.Pack!=='Vanilla'){
+     box.append(node('p','No pack link is included. Send your friend the exact pack version or mod list separately.'));
+    }
     if(s.MinecraftAddress){
      const until=new Date(s.GuestUntil*1000);
-     const pack=s.GuestPackURL ? 'Use this exact modpack release: '+s.GuestPackURL :
+     const discord=paired && !s.GuestPackURL && s.MinecraftAddress!==s.PermanentAddress &&
+       /^[a-z2-7]{26}\.play\.boof\.life$/.test(s.MinecraftAddress) && s.GuestSession===world.Session &&
+       s.GuestUntil*1000>Date.now() ? 'https://boof.life/play/#v1/'+s.MinecraftAddress+'/1.12.2/'+paired.slug : '';
+     const pack=paired ? 'Technic · '+paired.title+' · Use this exact release.' : s.GuestPackURL ? 'Use this exact modpack release: '+s.GuestPackURL :
        world.Loader==='vanilla'||world.Pack==='Vanilla' ? '' : 'Ask the host for the matching mods before joining.';
      const invite=[
        ['Minecraft Java '+world.Version,loaderLabel(world)].filter(Boolean).join(' · '),
@@ -391,7 +692,16 @@ function startCommunity(rpc, phone=null, getPrism=null){
      for(const line of invite.split('\n'))preview.append(node('p',line));
      box.append(preview);
      const [send,again]=guestCheck(box,invite,'TCP');
-     row(box).append(send,copy('Copy address',s.MinecraftAddress),again,button('Stop sharing',()=>run('stopSharing')));
+     const actions=row(box);
+     if(discord){
+      const link=copy('Copy Discord link',discord);
+      link.onclick=((copyNow)=>()=>{if(Date.now()>=s.GuestUntil*1000){note('This invite has expired. Create a new address.');return}copyNow()})(link.onclick);
+      actions.append(link);
+      const update=checkUI;
+      checkUI=()=>{update();link.disabled=state.GuestCheck?.State!=='ok'};
+      checkUI();
+     }
+     actions.append(send,copy('Copy address',s.MinecraftAddress),again,button('Stop sharing',()=>run('stopSharing')));
     }else if(s.GuestAddress||s.Custom){
      box.append(node('p','Stop the current guest address to share this world.'));
     }else if(s.ShareSession){
@@ -414,26 +724,32 @@ function startCommunity(rpc, phone=null, getPrism=null){
   if(!s.Friends?.length)list.append(node('p',s.CanShare?'Send a friend code privately to someone new, or add an existing member by username.':'Ask a friend in the same community for their username.'));
   for(const friend of s.Friends||[]){
     const n=friend.Name,c=card(list,name(friend)+(friend.Online?' · Online':''));
+   const send=(room,Relay)=>{
+     const msg=s.LANSession && s.LANSession===room.Session?'Invite '+n+' to your open Minecraft world? Anyone with the address can join.':room.Game==='Minecraft'?'Invite '+n+' to Minecraft '+room.Version+'? On a restricted world check access for '+(friend.Minecraft||'their Java name')+'. Windows adds this player to the approved list. Verify the name before continuing.':'Send '+n+' the join details for '+room.Game+'?';
+     if(confirm(msg))run('invite',{Target:n,Room:{Session:room.Session,Relay},Minecraft:friend.Minecraft},'Invitation sent.');
+   };
     if(friend.Minecraft)c.append(node('p','Minecraft · '+friend.Minecraft));
     row(c).append(button('Chat',()=>run('chat',{Target:n}),true),action(s.Muted?.includes(n)?'Unmute':'Mute','mute',n),
      button('Remove',()=>confirm('Remove '+n+'? You will leave shared group chats.')&&run('remove',{Target:n})),
      button('Block',()=>confirm('Block '+n+' and leave shared chats?')&&run('block',{Target:n})));
     for(const room of s.Rooms||[]){
      if(room.Game==='Minecraft'&&room.Pack){
-      c.append(node('p',room.Pack+(pinnedPack(room)?' · Friends can check the matching pack from this invite.':room.Pack==='Vanilla'?'':' · No automatic pack. Share your client pack separately.')));
+      c.append(node('p',room.Pack+(pinnedPack(room)||matchingTechnic(room)?' · Friends can check the matching pack from this invite.':room.Pack==='Vanilla'?'':' · No automatic pack. Share your client pack separately.')));
      }
      if(room.Game!=='Minecraft')c.append(node('p',[room.World,room.Pack,room.Version].filter(Boolean).join(' · ')));
      if(!room.Address){c.append(node('p','Getting join details…'));continue}
+     if(s.HomeSessions?.includes(room.Session)){
+      c.append(node('p','Home network only. Choose Online in the server profile and restart to invite friends across homes.'));
+      row(c).append(button('Invite to '+room.Game+' at home',()=>send(room,false)));
+      continue;
+     }
      const lanValheim=room.Game==='Valheim'&&!/^(?:Join code )?\d{6}$/.test(room.Address);
      if(lanValheim)c.append(node('p','This world is on your home network. Start it with Crossplay for friends elsewhere.'));
-     const invite=Relay=>{
-       const msg=s.LANSession && s.LANSession===room.Session?'Invite '+n+' to your open Minecraft world? Anyone with the address can join.':room.Game==='Minecraft'?'Invite '+n+' to Minecraft '+room.Version+'? On a restricted world check access for '+(friend.Minecraft||'their Java name')+'. Windows adds this player to the approved list. Verify the name before continuing.':'Send '+n+' the join details for '+room.Game+'?';
-       if(confirm(msg))run('invite',{Target:n,Room:{Session:room.Session,Relay},Minecraft:friend.Minecraft},'Invitation sent.');
-     };
      const bar=row(c);
-     bar.append(button(lanValheim?'Invite to Valheim at home':'Invite to '+room.Game,()=>invite(room.Game!=='Valheim'&&!s.LocalOnly),true));
-     if(room.Game!=='Valheim'&&!s.LocalOnly)bar.append(button('Same Wi-Fi or Ethernet',()=>invite(false)));
+     bar.append(button(lanValheim?'Invite to Valheim at home':'Invite to '+room.Game,()=>send(room,room.Game!=='Valheim'&&!s.LocalOnly),true));
+     if(room.Game!=='Valheim'&&!s.LocalOnly)bar.append(button('Same Wi-Fi or Ethernet',()=>send(room,false)));
     }
+    sendProblem(c,friend,s,send);
   }
   if(phone)list.append(node('p','Send a saved server address from Servers, or invite a friend from your hosting PC.'));
   else if(!s.Rooms?.length)list.append(node('p','Start a server to invite friends here.'));
@@ -455,18 +771,29 @@ function startCommunity(rpc, phone=null, getPrism=null){
   }
   // Keep the profile picker intact across unrelated chat and presence updates.
   // Links are left out because showLinks changes them without a rebuild.
-  const inboxKey=JSON.stringify([me,s.PackJob,s.JoinProblems,...(s.Invites||[]).map(i=>JSON.stringify(i)).sort()]);
+  const selected=page==='join'?focusInvite:'';
+  const inboxKey=JSON.stringify([selected,me,!!s.Direct,s.Direct?.InviteID,s.Direct?.InviteID&&s.Direct.State,s.WorkshopPort,s.PackJob,s.PrismLaunch,s.JoinProblems,problem?.Op==='join'&&problem,...(s.Invites||[]).map(i=>JSON.stringify(i)).sort()]);
   if(inboxKey!==priorInbox){
   priorInbox=inboxKey;
-  const inbox=$('liveInvites');inbox.replaceChildren();linkRows=[];
+  $('selectedGame').replaceChildren();$('liveInvites').replaceChildren();
+  const inbox=selected?$('selectedGame'):$('liveInvites');linkRows=[];joinRows=[];
   if(!s.Invites?.length)inbox.append(node('p','No game invitations yet. Keep the host server running while you join.'));
   for(const i of s.Invites||[]){
+   if(selected&&i.ID!==selected)continue;
    const mine=i.From===me,r=i.Room,c=card(inbox,[r.Game,r.World,r.Version,r.Pack].filter(Boolean).join(' · '));
    c.append(node('p',(mine?'To '+i.To:'From '+i.From)+(i.Accepted?' · Accepted':' · Expires '+new Date(i.Until*1000).toLocaleTimeString())+(r.Relay?' · Game relay':'')));
    if(!mine)guestGame(c,i);
    addLink(c,i,mine);
-   if(s.JoinProblems?.[i.ID])c.append(node('p',s.JoinProblems[i.ID]));
-   const pinned=pinnedPack(r);
+   addJoin(c,i,mine);
+   if(s.JoinProblems?.[i.ID]){
+    c.append(node('p',s.JoinProblems[i.ID]));
+    // Every update tries to open the local game port again.
+    if(!phone)row(c).append(button('Retry connection',refreshNow));
+   }
+   const refused=!mine&&!i.Accepted&&problem?.Op==='join'&&problem.args.ID===i.ID;
+   if(refused)explain(c);
+   const technic=matchingTechnic(r);
+   const pinned=pinnedPack(r)||technic?.scanned;
    const job=pinned&&s.PackJob?.ID===i.ID?s.PackJob:null;
    const vanilla=!pinned&&r.Pack==='Vanilla'&&(!r.Loader||r.Loader==='vanilla');
    // GP1 client requirements come from the reviewed release, not the host runtime.
@@ -476,6 +803,9 @@ function startCommunity(rpc, phone=null, getPrism=null){
    const loader=loaderLabel(target);
    if(!mine&&r.Game==='Minecraft'&&!pinned){
     if(vanilla)c.append(node('p','Vanilla Minecraft '+r.Version+' · No mod loader required.'));
+    else if(technic){
+     c.append(node('strong','Technic · '+technic.title),node('p',phone?'Open this invitation on your gaming PC to set up the pack.':'Choose Play in Prism after accepting to check for this exact release. If it’s missing, you can review the client before installing.'));
+    }
     else{
      c.append(node('strong','Manual setup required · No automatic pack'));
      c.append(node('p',loader?
@@ -486,40 +816,93 @@ function startCommunity(rpc, phone=null, getPrism=null){
    const bar=row(c);
    if(phone&&(r.Relay||pinned)&&!mine)c.append(node('p',pinned?'Open this invite in Game Harbor on your gaming PC to install the pack and play.':'Accept this game relay on the PC where you will play.'));
    else if(!mine&&!i.Accepted){
-    if(pinned)c.append(node('p','Check the published pack on Modrinth. You choose whether to install it.'));
-    bar.append(button(pinned?'Accept & check pack':'Accept invite',()=>run('join',{ID:i.ID}),true));
+    if(pinned)c.append(node('p',technic?'The host’s server scan identified '+technic.title+'. Check the published Technic archives and your Prism profiles. No mods are installed until you approve.':'Check the published pack on Modrinth. You choose whether to install it.'));
+    bar.append(button(refused?'Try accepting again':pinned?'Accept & check pack':'Accept invite',()=>run('join',{ID:i.ID}),true));
    }
    if(!mine&&i.Accepted&&!(phone&&(r.Relay||pinned))){
     if(r.Address){
      const minecraft=r.Game==='Minecraft';
      const local=minecraft&&!phone&&i.Recipient&&(!r.Relay||r.Address.startsWith('127.0.0.1:'));
-     if(pinned&&local){
+     const player=local&&loader?prismPlayer():null;
+     const direct=local&&s.Direct?.InviteID===i.ID;
+     if(direct){
+      c.append(node('p','This invitation is open in the Game Harbor launcher.'));
+      bar.append(button('Show launch',()=>{const p=$('directPlay');p.open=true;p.scrollIntoView({block:'nearest'})},true));
+      if(['preparing','ready'].includes(s.Direct.State))bar.append(button('Cancel launch',()=>run('cancelDirect',{ID:i.ID})));
+     }
+     if(!direct&&local&&s.Direct&&vanilla)bar.append(button('Join in Game Harbor',()=>run('startDirect',{ID:i.ID})));
+     const launch=local&&s.PrismLaunch?.ID===i.ID?s.PrismLaunch:null;
+     if(launch){
+      const who=launch.Player||'Prism’s default player';
+      const status=node('p','Launch requested in Prism · '+launch.Instance+' · '+who+'. '+
+       (launch.Failed?'Prism exited with an error. Check the player name and sign-in in Prism, then try again.':
+        'Check Prism for sign-in. Confirm the connection in Minecraft and keep Game Harbor open.'));
+      status.setAttribute('role','status');c.append(status);
+     }
+     if(!direct&&pinned&&local){
       const check=()=>run('reviewPack',{ID:i.ID});
       const cancel=()=>run('cancelPack',{ID:i.ID});
       if(!job)bar.append(button('Check matching pack',check,true));
       else if(job.State==='checking'||job.State==='installing'||job.State==='ready'){
-       const text=job.State==='checking'?'Checking the published release…':job.State==='ready'?'Opening Prism…':'Checking and installing files · '+job.Done+' of '+job.Total;
+       const text=job.State==='checking'?(technic?'Checking the Technic archives and your installed mods…':'Checking the published release and local files…'):job.State==='ready'?'Opening Prism…':technic&&job.Previous?'Verifying your installed mods…':'Checking and installing files · '+job.Done+' of '+job.Total;
        const status=node('p',text);status.setAttribute('role','status');c.append(status);
        if(job.Total){const meter=node('progress');meter.max=job.Total;meter.value=job.Done;meter.setAttribute('aria-label',text);c.append(meter)}
        bar.append(button('Cancel',cancel));
       }else if(job.State==='review'&&loader&&job.Loader!=='vanilla'){
        const mb=(job.Bytes/1048576).toFixed(1);
-       c.append(node('p',job.Title+' · '+job.Version+' on Modrinth'));
-       c.append(node('p','Minecraft '+r.Version+' · '+loader+' · '+job.Total+' files · up to '+mb+' MB'));
-       c.append(node('p','Game Harbor checks for a matching copy or creates a separate Prism profile. Your other profiles stay untouched. Mods run on your PC. Only install packs you trust.'));
-       if(job.Loader==='forge'||job.Loader==='neoforge')c.append(node('p','New profiles go straight to the server. You can adjust narration in Minecraft’s Accessibility Settings.'));
-       c.append(node('p','Allow up to '+Math.max(1,Math.ceil(2*job.Bytes/1048576))+' MB for the pack and temporary copies, plus space for Minecraft. If interrupted, choose Install & join again. Game Harbor rechecks saved files and skips extra copies when space is low.'));
-       if(job.Previous)c.append(node('p','You have played this release before. Install & join checks your profile first. If mods or launch settings changed, it makes a separate copy. To keep your changes, use a profile from this release if it is listed below.'));
+       const choice=technic?(job.Previous?'Launch and join':'Install & join'):
+        job.Check?(job.Check.Matches?'Verify & join':'Repair & join'):job.Saved?'Resume & join':'Install & join';
+       c.append(node('p',job.Title+' · '+job.Version+(technic?' on Technic':' on Modrinth')));
+       c.append(node('p','Minecraft '+r.Version+' · '+loader+' · '+job.Total+' files · '+mb+' MiB'));
+       if(technic){
+        c.append(node('p',job.Previous?'The installed mods match the release in '+job.Previous+'. Game Harbor will check again before launching.':'No verified matching profile found. Close Prism and Minecraft. Game Harbor will create a separate profile. Allow the pack size plus 1 GiB of free space.'));
+        if(job.Paths?.length){
+         const files=node('details'),list=node('ul');
+         files.append(node('summary','Review client files'),list);
+         for(const path of job.Paths)list.append(node('li',path));
+         c.append(files);
+        }
+        c.append(node('p','Mods and scripts run on this PC. Continue only if you trust the publisher. Prism will ask Minecraft to join '+i.From+'.'));
+       }else{
+        c.append(node('p',s.Direct&&job.DirectDigest?'Choose Game Harbor for a separate Fabric profile, or use Prism. Mods run on your PC. Only install packs you trust.':'Game Harbor checks for a matching copy or creates a separate Prism profile. Your other profiles stay untouched. Mods run on your PC. Only install packs you trust.'));
+        if(job.Loader==='forge'||job.Loader==='neoforge')c.append(node('p','New profiles ask Minecraft to join the server. You can adjust narration in Minecraft’s Accessibility Settings.'));
+        if(job.Check?.Matches){
+         c.append(node('p','The required files and launch settings match in '+job.Previous+'. Game Harbor will check again and use a separate profile if anything changed.'));
+        }else if(job.Check){
+         c.append(node('strong',job.Check.Differences?'Pack mismatch in '+job.Previous:'Could not verify '+job.Previous));
+         if(job.Check.Details?.length){
+          const issues=node('details'),list=node('ul');
+          issues.append(node('summary','File differences · '+job.Check.Differences),list);
+          for(const item of job.Check.Details)list.append(node('li',item));
+          if(job.Check.Differences>job.Check.Details.length)list.append(node('li','More differences found. Use Compare my mods for a full mod list.'));
+          c.append(issues);
+         }
+         c.append(node('p','Repair uses a separate Prism profile. Your original mods, settings and saves stay where they are. Game Harbor reuses verified files and downloads missing or changed files as needed.'));
+        }
+        if(job.Saved)c.append(node('p','Verified saved downloads · '+job.Saved+' of '+job.Total+'. Game Harbor will check them again before reuse.'));
+        c.append(node('p','Allow up to '+Math.max(1,Math.ceil(2*job.Bytes/1048576))+' MiB for the pack and temporary copies, plus space for Minecraft. If interrupted, check the pack again to resume. Game Harbor skips extra copies when space is low.'));
+       }
        if(job.Note)c.append(node('p',job.Note));
        const action=row(c);
+       if(s.Direct&&job.DirectDigest&&job.Loader==='fabric'){
+        const memory=node('select'),memLabel=node('label','Game memory limit ');
+        for(const n of [2,4,6,8])memory.add(new Option(n+' GB',n));
+        memLabel.append(memory);action.append(memLabel);
+        action.append(button('Install & join in Game Harbor',()=>{
+         if(confirm('Install '+job.Title+' from Modrinth in a separate Game Harbor profile? Mods run on this PC. Continue only if you trust the publisher.'))run('startDirect',{ID:i.ID,Key:job.DirectDigest,MemoryGB:Number(memory.value)});
+        },true));
+       }
        if(job.NeedPrism){
-        c.insertBefore(node('p','Install Prism Launcher and sign in with your Minecraft account. Leave this invite open, then return here.'),action);
-        if(getPrism)action.append(button('Get Prism Launcher',()=>getPrism().catch(e=>note(String(e))),true));
-        else{
-         const link=node('a','Get Prism Launcher');link.href='https://prismlauncher.org/download/';link.target='_blank';link.rel='noopener noreferrer';action.append(link);
-        }
+        c.insertBefore(node('p',s.Direct&&job.DirectDigest?'To use Prism instead, install it and sign in there.':'Install Prism Launcher and sign in with your Minecraft account. Leave this invite open, then return here.'),action);
+        action.append(getPrismButton());
         action.append(button('Check again',()=>run('poll')));
-       }else action.append(button('Install & join',()=>run('installPack',{ID:i.ID}),true));
+       }else{
+        c.insertBefore(player.field,action);
+        action.append(button(choice,()=>{
+         const PrismPlayer=player.read();
+         if(PrismPlayer!==null)run('installPack',{ID:i.ID,PrismPlayer,Key:job.Approval});
+        },true));
+       }
        action.append(button('Cancel',cancel));
       }else if(job.State==='manual'){
        c.append(node('p',job.Note));
@@ -527,35 +910,46 @@ function startCommunity(rpc, phone=null, getPrism=null){
       }else{
        c.append(node('p',job.State==='review'?'Could not verify this pack’s loader. Ask the host for a new invite.':job.Note));
        if(job.State==='failed')bar.append(button('Try again',check));
+       if(job.State==='installed')bar.append(button('Check matching pack',check));
       }
      }
      const details=pinned&&local?node('details'):c;
      if(details!==c){
       const previous=job?.State==='manual'||job?.State==='review'&&job.Previous;
-      details.append(node('summary',loader?'Use a profile from this release or copy address':'Copy address'));
-      if(previous)details.open=true;
+      details.append(node('summary',loader&&!technic?'Use a profile from this release or copy address':'Copy address'));
+      if(previous&&!technic)details.open=true;
       c.append(details)
      }
      details.append(node('p',(minecraft?'Minecraft Java → Multiplayer → Direct Connection · ':'Join details · ')+r.Address));
      const manual=details===c?bar:row(details);
      joinCopies(manual,r);
      if(phone)manual.append(button('Save server',()=>phone.save(i.From,r)));
-     if(local&&(!pinned||reviewed)&&window.harborProfileCheck){
+     if(local&&!technic?.scanned&&(!pinned||reviewed)&&window.harborProfileCheck){
        const checkPanel=node("div");c.append(checkPanel);
        window.harborProfileCheck(checkPanel,async data=>(await rpc({Op:"compareInvite",ID:i.ID,Name:data.Profile})).Comparison,true);
      }
-     if(local&&loader&&(!pinned||job.Loader!=='vanilla')){
-      const required='Minecraft '+r.Version+' · '+loader;
+     if(!direct&&local&&loader&&!technic?.scanned&&!r.Session?.startsWith('GT1.')&&(!pinned||job.Loader!=='vanilla')){
+      const required=(technic?technic.title+' · ':'')+'Minecraft '+r.Version+' · '+loader;
       const feedback=node('p');feedback.setAttribute('role','status');
+      const setup=node('div');
       const choose=button('Play in Prism',async()=>{
        choose.disabled=true;
+       setup.replaceChildren();
        try{
         const result=await rpc({Op:'matches',ID:i.ID});
         if(!choose.isConnected)return;
+        if(technic&&result.NeedPrism){
+         feedback.textContent='Install Prism Launcher and sign in with your Minecraft Java account. Then choose Play in Prism again.';
+         setup.append(getPrismButton());return
+        }
         const profiles=(result.Profiles||[]).filter(p=>p.Version===r.Version&&p.Loader===target.Loader&&
-         (p.Loader==='vanilla'||p.LoaderVersion===target.LoaderVersion)&&(!pinned||p.VerifiedRelease===true));
+         (p.Loader==='vanilla'||p.LoaderVersion===target.LoaderVersion)&&(!pinned||p.VerifiedRelease===true)&&(!technic||p.Technic===technic.release));
         if(!profiles.length){
-         const help=pinned?'No profile from this exact release was found. '+(job.State==='review'&&!job.NeedPrism?'Choose Install & join above, or copy the address to join manually.':'Copy the address to join manually, or check the pack again in Game Harbor.'):
+         if(technic){
+          feedback.textContent='No matching Prism profile found for '+required+'.';
+          missingTechnic(setup,technic,s.WorkshopPort);return
+         }
+         const help=pinned?'No profile from this exact release was found. '+(job.State==='review'&&!job.NeedPrism?'Use the reviewed pack above or copy the address to join manually.':'Copy the address to join manually, or check the pack again in Game Harbor.'):
           'No Prism profile found for '+required+'. '+(vanilla?'Create a Vanilla profile in Prism first.':'Set up the host’s pack in Prism first.');
          feedback.textContent=help;return
         }
@@ -564,15 +958,18 @@ function startCommunity(rpc, phone=null, getPrism=null){
          const previous=p.ID===job?.Previous;
          picker.add(new Option([previous?'Previous profile':'',p.ID,p.Pack,'Minecraft '+p.Version,loaderLabel(p),pinned?'Same release':''].filter(Boolean).join(' · '),p.ID,false,previous));
         }
-        const warning=pinned?'These profiles were installed from this release. Their files may have changed. Check your mods before joining.':
-         vanilla?'Use a Vanilla profile without gameplay mods.':'Only Minecraft and the loader were checked. Confirm the pack and mods with the host.';
+        const warning=pinned?'These profiles were installed from this release. Their files may have changed. Game Harbor will check before launching. If they differ, you can review a separate repair or copy the address to join manually.':
+         technic?'The install record matches. Check any local mod changes with your host.':vanilla?'Use a Vanilla profile without gameplay mods.':'Only Minecraft and the loader were checked. Confirm the pack and mods with the host.';
         feedback.remove();choose.remove();details.append(node('p',required),node('p',warning));
+        if(!player.field.isConnected)manual.append(player.field);
         manual.append(picker,button('Launch and join',()=>{
-         if(confirm('Launch '+picker.value+' with '+required+' and join '+i.From+'? '+warning+' Keep Game Harbor open.'))run('play',{ID:i.ID,Name:picker.value},'Opening Prism Launcher…')
+         const PrismPlayer=player.read();
+         if(PrismPlayer!==null&&confirm('Launch '+picker.value+' with '+required+' as '+(PrismPlayer||'Prism’s default player')+' and join '+i.From+'? '+warning+' Keep Game Harbor open.'))
+          run('play',{ID:i.ID,Name:picker.value,PrismPlayer});
         },true));
        }catch(e){feedback.textContent=String(e)}finally{choose.disabled=false}
       },true);
-      manual.append(choose);details.append(feedback)
+      manual.append(choose);details.append(feedback);if(technic)details.append(setup)
      }
     }else if(!s.JoinProblems?.[i.ID])c.append(node('p','Use the device that accepted this invite and keep Game Harbor open.'));
    }
@@ -586,15 +983,27 @@ function startCommunity(rpc, phone=null, getPrism=null){
   $('privacy').replaceChildren();
   for(const n of s.Blocked||[])row(card($('privacy'),n)).append(action('Unblock','unblock',n));
  }
- let queued,wait=0;
+ let queued,wait=0,sending=false;
  async function run(Op,args={},message=''){
+  if(Op==='say'&&sending)return;
   if(busy){if(Op!=='poll')queued=()=>run(Op,args,message);return}
   if(Op==='poll'&&Date.now()<wait)return;
-  busy=true;
+  busy=true;sending=Op==='say';
+  let tracked=['invite','join'].includes(Op);
   try{
-   if(Op!=='poll'){hideCode();note('')}
+   if(Op!=='poll'&&Op!=='read'){hideCode();note('')}
    let s=await rpc({Op,...args});
-   if(!phone&&Op==='join'&&s.Invites?.some(i=>i.ID===args.ID&&i.Accepted&&i.Recipient&&pinnedPack(i.Room))){
+   if(Op==='clearPlayer'){state.PlayerReview={};playerChoice(state);return}
+   if(['startDirect','confirmDirect','cancelDirect'].includes(Op)){
+    state.Direct=s.Direct;render();
+    const panel=$('directPlay');panel.open=true;
+    if(Op==='startDirect')panel.scrollIntoView({block:'nearest'});
+    return;
+   }
+   // From here on the invitation itself worked, whatever a pack check says.
+   const had=problem;
+   if(tracked){tracked=false;problem=null}
+   if(!phone&&Op==='join'&&s.Invites?.some(i=>i.ID===args.ID&&i.Accepted&&i.Recipient&&(pinnedPack(i.Room)||matchingTechnic(i.Room)?.scanned))){
      s=await rpc({Op:'reviewPack',ID:args.ID});
    }
    $('socialAlert').textContent='';wait=0;
@@ -608,8 +1017,8 @@ function startCommunity(rpc, phone=null, getPrism=null){
      s.FriendPass='';$('issuerCode').value='';
    }
    if(s.Secret)showSecret(Op==='device'?'Use once on your other device within 10 minutes':'Save privately. This replaces the old recovery code.',s.Secret,Op!=='device');
-   if(s.Current){page='messages';thread=s.Current;$('chatText').value=''}
-   if(Op==='profile')dirty=false;
+   if(s.Current){page='messages';if(s.Current!==thread)$('chatText').value='';thread=s.Current}
+   if(Op==='profile')dirty=value('mcName')!==args.Minecraft||value('avatar')!==args.Avatar||$('visible').checked!==args.Visible;
    if(Op==='poll'&&state.Me?.Name&&!s.Me?.Name){
     hideCode();$('timeline').replaceChildren();$('timeline').removeAttribute('data-last');
     $('chatText').value='';page='friends';dirty=false;thread='';
@@ -619,16 +1028,29 @@ function startCommunity(rpc, phone=null, getPrism=null){
     $('newMC').value=$('issuerCode').value=$('registration').value=$('signCode').value=$('chatText').value='';dirty=false;thread='';page='friends';
     updateSignup();if(!s.Me?.Name){$('timeline').replaceChildren();$('timeline').removeAttribute('data-last')}
    }
-   if(Op==='say')$('chatText').value='';
+   if(Op==='say'&&thread===args.ID&&value('chatText')===args.Text)$('chatText').value='';
    if(message)note(message);
    if(!first&&s.Alerts>prior){note('New activity in Friends & chat.');document.title='('+s.Alerts+') Game Harbor'}
    if(!s.Alerts)document.title='Game Harbor';
    first=false;prior=s.Alerts;
    const rest=v=>JSON.stringify(v,(k,x)=>k==='GuestCheck'?undefined:x);
-   const changed=lost||rest(state)!==rest(s);lost=false;
-   state=s;if(changed||!['poll','testGuest'].includes(Op))render();else checkUI?.();
-  }catch(e){$('socialAlert').textContent=String(e);if(Op==='poll'){wait=Date.now()+12000;lost=true;showLinks()}}
-  finally{busy=false;if(queued){const next=queued;queued=null;next()}}
+   settle(s);
+   const changed=lost||had!==problem||rest(state)!==rest(s);lost=false;
+   state=s;if(changed||!['poll','testGuest'].includes(Op))render();else {checkUI?.();if(page==='join')showGames()}
+   // A visible conversation can receive messages between clicks. Use only
+   // an idle poll so a read receipt never replaces a queued user action.
+   if(Op==='poll' && !queued && page==='messages' && !document.hidden && document.hasFocus() &&
+      $('timeline').getClientRects().length && s.Threads?.some(t=>t.ID===thread && t.Unread?.[s.Me?.Name]>0)){
+     const id=thread;
+     queued=()=>{if(page==='messages' && thread===id)run('read',{ID:id})};
+   }
+  }catch(e){$('socialAlert').textContent=String(e);if(tracked){problem={Op,args,me:state.Me?.Name,error:String(e)};render()}if(Op==='poll'){
+    wait=Date.now()+12000;lost=true;showLinks();showGames();
+    if(!phone&&(first||state.Direct)&&!state.Direct?.InviteID){
+     try{const local=await rpc({Op:'statusDirect'});if(local.Direct&&(local.Direct.State||!state.Direct?.State)){state.Direct=local.Direct;directUI(local.Direct)}}catch{}
+    }
+   }}
+  finally{busy=false;sending=false;if(queued){const next=queued;queued=null;next()}}
  }
  for(const icon of ['⚓','🌊','🌙','🦊','🐙','🐳','🌲','🚀'])$('avatar').add(new Option(icon,icon));
  for(const id of ['avatar','mcName','visible'])$(id).oninput=()=>dirty=true;
@@ -653,6 +1075,6 @@ function startCommunity(rpc, phone=null, getPrism=null){
  on('sendMessage',()=>run('say',{ID:thread,Text:value('chatText')}));
  $('chatText').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)$('sendMessage').click()};
  run('poll');setInterval(()=>{if(!phone||!document.hidden)run('poll')},4500);
- if(!phone)setInterval(()=>{if(state.GuestCheck?.State==='checking'||['checking','installing','ready'].includes(state.PackJob?.State))run('poll')},1250);
+ if(!phone)setInterval(()=>{if(state.PlayerReview?.Checking||['preparing','starting','stopping'].includes(state.Direct?.State)||state.GuestCheck?.State==='checking'||['checking','installing','ready'].includes(state.PackJob?.State))run('poll')},1250);
  return {navigate, refresh:()=>run('poll')};
 }

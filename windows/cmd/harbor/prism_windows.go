@@ -29,8 +29,9 @@ import (
 	"unicode/utf8"
 	"unsafe"
 
+	"gameharbor/windows/internal/packhub"
+	"gameharbor/windows/internal/social"
 	"golang.org/x/sys/windows"
-	"golang.org/x/sys/windows/registry"
 )
 
 //go:embed prism.js
@@ -74,15 +75,28 @@ var (
 	prismDownloads = func() (string, error) { return windows.KnownFolderPath(windows.FOLDERID_Downloads, 0) }
 	prismStart     = startPrism
 
+	prismSettingsCopy = copyPrismSettings
+
 	prismKernel = windows.NewLazySystemDLL("kernel32.dll")
 	prismNT     = windows.NewLazySystemDLL("ntdll.dll")
+	prismUser   = windows.NewLazySystemDLL("user32.dll")
+
+	prismStartup = 3 * time.Minute // Large packs can take a while to open a window.
+	prismShown   struct {
+		sync.Mutex
+		pids map[uint32]bool
+	}
 )
 
 type prismRequest struct {
-	Job, Instance, Revision, Mod, Name, File, Plan, Section string
-	Minimum, Maximum                                        int
-	Enabled, Override                                       *bool
-	Confirm                                                 bool
+	Pack                                                            packhub.Request
+	Ref, Slug, Project, Release, Game                               string
+	Job, Instance, Revision, Mod, Name, File, Plan, Section, Source string
+	Check, Target                                                   string
+	IDs                                                             []string
+	Minimum, Maximum                                                int
+	Enabled, Override                                               *bool
+	Confirm, SkipBackup, Resources, Shaders                         bool
 }
 
 type prismPlan struct {
@@ -121,6 +135,9 @@ func (a *app) prismTools(op, raw string) (any, error) {
 	if len(raw) > 8192 || decoder.Decode(&q) != nil || decoder.Decode(new(any)) != io.EOF {
 		return nil, errors.New("Check your Prism selection and try again.")
 	}
+	if q.SkipBackup && op != "launch" || (q.Resources || q.Shaders) && op != "updatecopy" {
+		return nil, errInvalid
+	}
 	home := a.home
 	job := func(limit time.Duration, work func(context.Context) (any, error)) (any, error) {
 		return startModJob(limit, func(ctx context.Context) (any, error) {
@@ -129,12 +146,77 @@ func (a *app) prismTools(op, raw string) (any, error) {
 		})
 	}
 	switch op {
+	case "assetsearch", "assetreview", "assetsave":
+		return job(10*time.Minute, func(ctx context.Context) (any, error) { return prismAssets(ctx, op, q) })
+	case "packhub":
+		return a.packHub(q.Pack)
+	case "handoff", "imports":
+		return job(time.Minute, func(context.Context) (any, error) { return prismHandoff(op, q) })
 	case "poll":
 		return a.pollModJob(q.Job)
 	case "list":
-		return job(20*time.Second, func(context.Context) (any, error) { return prismProfiles() })
+		return job(20*time.Second, func(context.Context) (any, error) {
+			data, err := prismProfiles()
+			if err == nil {
+				ids, _ := prismFavourites(home, "", nil)
+				data.(map[string]any)["favourites"] = ids
+				enrichPrismLibrary(data.(map[string]any))
+			}
+			return data, err
+		})
+	case "favourite":
+		if q.Enabled == nil || q.Instance == "" || len(q.Instance) > 1024 || strings.ContainsAny(q.Instance, "/\\:\r\n\x00") {
+			return nil, errInvalid
+		}
+		ids, err := prismFavourites(home, q.Instance, q.Enabled)
+		return map[string]any{"favourites": ids}, err
 	case "inspect":
 		return job(time.Minute, func(context.Context) (any, error) { return inspectPrism(q.Instance) })
+	case "leftovers":
+		return job(time.Minute, listPrismLeftovers)
+	case "leftover", "endleftover":
+		if !q.Confirm {
+			return nil, errors.New("Confirm which game to end first.")
+		}
+		// Windows owns the confirmation dialog on the dashboard thread.
+		value, err := a.recoverPrismLeftover(q.Check, op == "endleftover")
+		return value, prismFailure(err)
+	case "clientruntime", "liveevents":
+		return job(20*time.Second, func(context.Context) (any, error) { return prismClient(q.Instance, op) })
+	case "watch", "diagnose", "detectstatus", "working", "clearwatch", "clearbaseline":
+		return job(time.Minute, func(context.Context) (any, error) {
+			return diagnosePrism(home, q.Instance, op)
+		})
+	case "identify":
+		return job(3*time.Minute, func(ctx context.Context) (any, error) {
+			return sourceClient{key: a.curseKey()}.identify(ctx, q)
+		})
+	case "updates", "updateplan", "updatecopy":
+		if !q.Confirm {
+			return nil, errors.New("Confirm the update step first.")
+		}
+		c := sourceClient{key: a.curseKey()}
+		switch op {
+		case "updates":
+			return job(3*time.Minute, func(ctx context.Context) (any, error) { return c.checkUpdates(ctx, q) })
+		case "updateplan":
+			return job(5*time.Minute, func(ctx context.Context) (any, error) { return c.planUpdates(ctx, q) })
+		}
+		plan, err := takeUpdatePlan(q)
+		if err != nil {
+			return nil, err
+		}
+		return job(20*time.Minute, func(ctx context.Context) (any, error) { return c.add(ctx, plan, q.Name, home) })
+	case "loadercheck":
+		return job(3*time.Minute, func(ctx context.Context) (any, error) { return checkPackLoaders(ctx, q) })
+	case "packversions", "packcompare":
+		if !q.Confirm {
+			return nil, errors.New("Confirm the pack check first.")
+		}
+		if op == "packversions" {
+			return job(time.Minute, func(ctx context.Context) (any, error) { return packVersions(ctx, q) })
+		}
+		return job(10*time.Minute, func(ctx context.Context) (any, error) { return comparePack(ctx, q) })
 	case "files", "picture", "icon":
 		return job(time.Minute, func(context.Context) (any, error) { return browsePrism(op, q) })
 	case "downloads":
@@ -159,7 +241,7 @@ func (a *app) prismTools(op, raw string) (any, error) {
 			id, err := copyPrism(ctx, q.Instance, q.Name, q.Revision, nil)
 			return map[string]any{"instance": id}, err
 		case "launch":
-			return launchPrism(q)
+			return launchPrism(ctx, home, q, nil, false)
 		}
 		return editPrism(home, op, q)
 	})
@@ -556,13 +638,15 @@ func inspectPrism(id string) (any, error) {
 		locked = err.Error()
 	}
 	return map[string]any{"profile": s.profile, "revision": s.revision, "mods": s.mods, "linked": s.linked, "locked": locked,
-		"override": s.values["OverrideMemory"] == "true", "minimum": s.values["MinMemAlloc"], "maximum": s.values["MaxMemAlloc"]}, nil
+		"crashAt": prismCrashAt(instance, s.profile.LastPlayed, time.Now().UnixMilli()), "override": s.values["OverrideMemory"] == "true", "minimum": s.values["MinMemAlloc"], "maximum": s.values["MaxMemAlloc"]}, nil
 }
 
 // ---- Editing a profile ----
 
 func editPrism(home, op string, q prismRequest) (any, error) {
-	prismMu.Lock()
+	if !prismMu.TryLock() {
+		return nil, errors.New("Wait for the current Prism operation to finish before editing.")
+	}
 	defer prismMu.Unlock()
 	dir, root, instance, err := openPrismInstance(q.Instance)
 	if err != nil {
@@ -771,9 +855,27 @@ func prismNameFree(root *os.Root, name string) error {
 	return nil
 }
 
+// copyPrismReplacing also leaves out the enabled JARs that extras replace.
+// Updates also carry mod settings and game options. It returns how many of
+// those items stayed behind.
+func copyPrismReplacing(ctx context.Context, id, name, revision string, extras map[string][]byte, drop map[string]bool, packs prismPackSelection) (string, int, error) {
+	if len(extras) == 0 || revision == "" {
+		return "", 0, errors.New("Choose at least one update.")
+	}
+	update := &prismReplace{drop: drop, packs: packs}
+	created, err := copyPrism(ctx, id, name, revision, extras, update)
+	return created, update.skipped, prismFailure(err)
+}
+
+type prismReplace struct {
+	packs   prismPackSelection
+	drop    map[string]bool
+	skipped int
+}
+
 // copyPrism builds the copy in a hidden folder and renames it when complete.
 // An empty revision accepts the profile as it is now.
-func copyPrism(ctx context.Context, id, name, revision string, extras map[string][]byte) (created string, err error) {
+func copyPrism(ctx context.Context, id, name, revision string, extras map[string][]byte, update ...*prismReplace) (created string, err error) {
 	if !prismNewName.MatchString(name) || strings.TrimSpace(name) != name || prismDevice.MatchString(name) {
 		return "", errPrismName
 	}
@@ -802,14 +904,19 @@ func copyPrism(ctx context.Context, id, name, revision string, extras map[string
 	if kind := s.values["InstanceType"]; kind != "" && kind != "OneSix" {
 		return "", errors.New("Choose an installed modern Minecraft instance.")
 	}
-	if len(extras) > 0 && !s.profile.Fabric {
+	// Reviewed updates work with any single loader.
+	if len(extras) > 0 && !s.profile.Fabric && (len(update) == 0 || manifestLoader(s.manifest) == "") {
 		return "", errors.New("Adding mods supports Fabric profiles only.")
 	}
 	if s.linked > 0 {
 		return "", errors.New("Some mods are links, unreadable or over 256 MiB. Fix them in Prism before copying.")
 	}
-	if err = prismNameFree(root, name); err != nil {
+	if err = prismCopyNameFree(root, name); err != nil {
 		return "", err
+	}
+	if len(update) > 0 {
+		// The revision check below still compares the untouched original.
+		s.mods = slices.DeleteFunc(s.mods, func(m prismToolMod) bool { return m.Enabled && update[0].drop[strings.ToLower(m.File)] })
 	}
 	limit := maxPrismCopy
 	if len(extras) > 0 {
@@ -844,7 +951,7 @@ func copyPrism(ctx context.Context, id, name, revision string, extras map[string
 			err = errors.Join(err, errors.New("An unfinished .harbor-copy folder remains in Prism’s instances folder."))
 		}
 	}()
-	if err = stagePrism(ctx, root, temp, name, instance, s, enabled, extras); err != nil {
+	if err = stagePrism(ctx, root, temp, name, instance, s, enabled, extras, update...); err != nil {
 		return "", err
 	}
 	// Windows can't rename a folder with open files. Antivirus may still be
@@ -863,7 +970,7 @@ func copyPrism(ctx context.Context, id, name, revision string, extras map[string
 		if now.revision != s.revision {
 			return "", errPrismChanged
 		}
-		if err = prismNameFree(root, name); err != nil {
+		if err = prismCopyNameFree(root, name); err != nil {
 			return "", err
 		}
 		if err = root.Rename(temp, name); err == nil {
@@ -878,7 +985,7 @@ func copyPrism(ctx context.Context, id, name, revision string, extras map[string
 }
 
 // stagePrism closes every file in the new folder before it returns.
-func stagePrism(ctx context.Context, root *os.Root, temp, name string, instance *os.Root, s prismState, enabled map[string]bool, extras map[string][]byte) error {
+func stagePrism(ctx context.Context, root *os.Root, temp, name string, instance *os.Root, s prismState, enabled map[string]bool, extras map[string][]byte, update ...*prismReplace) error {
 	stage, err := openPrismChild(root, temp)
 	if err != nil {
 		return err
@@ -944,6 +1051,18 @@ func stagePrism(ctx context.Context, root *os.Root, temp, name string, instance 
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
+	// Before the two files that make this folder an instance, so an
+	// interrupted copy is never mistaken for a finished one.
+	if len(update) > 0 {
+		if update[0].skipped, err = prismSettingsCopy(ctx, root, temp, instance); err != nil {
+			return err
+		}
+		if len(update[0].packs) > 0 {
+			if err = copyPrismPacks(ctx, instance, stage, update[0].packs); err != nil {
+				return err
+			}
+		}
+	}
 	if err = writePrismBytes(ctx, stage, "mmc-pack.json", s.manifest); err != nil {
 		return err
 	}
@@ -995,6 +1114,9 @@ func copyPrismRecords(ctx context.Context, source, target *os.Root, enabled map[
 
 // extendPrism checks each added JAR inside the unpublished copy.
 func extendPrism(ctx context.Context, target *os.Root, s prismState, extras map[string][]byte) error {
+	if !s.profile.Fabric {
+		return extendPrismLoader(ctx, target, s, extras)
+	}
 	installed, _, err := prismInstalled(ctx, target, s.mods, true)
 	if err != nil {
 		return err
@@ -1170,23 +1292,27 @@ func openPrismDownloads() (*os.Root, error) {
 }
 
 func findPrismDownloads(root *os.Root) ([]prismDownload, error) {
+	return findPrismFiles(root, prismJarName, maxPrismJar)
+}
+
+func findPrismFiles(root *os.Root, pattern *regexp.Regexp, limit int64) ([]prismDownload, error) {
 	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		return nil, err
 	}
 	var found []fs.FileInfo
 	for _, entry := range entries {
-		if !safePrismFile(entry.Name(), prismJarName) {
+		if !safePrismFile(entry.Name(), pattern) {
 			continue
 		}
-		if info, err := entry.Info(); err == nil && info.Mode().IsRegular() && info.Size() > 0 && info.Size() <= maxPrismJar {
+		if info, err := entry.Info(); err == nil && info.Mode().IsRegular() && info.Size() > 0 && info.Size() <= limit {
 			found = append(found, info)
 		}
 	}
 	sort.SliceStable(found, func(i, j int) bool { return found[i].ModTime().After(found[j].ModTime()) })
 	files := []prismDownload{}
 	for _, info := range found[:min(len(found), 100)] {
-		if f, size, token, err := openPrismToken(root, info.Name(), maxPrismJar); err == nil {
+		if f, size, token, err := openPrismToken(root, info.Name(), limit); err == nil {
 			f.Close()
 			files = append(files, prismDownload{token, info.Name(), size})
 		}
@@ -1337,10 +1463,12 @@ func addPrismDownload(ctx context.Context, q prismRequest) (any, error) {
 
 // ---- Prism Launcher and Windows ----
 
-func launchPrism(q prismRequest) (any, error) {
-	prismMu.Lock()
+func launchPrism(ctx context.Context, home string, q prismRequest, restored *restoredWorld, quick bool) (any, error) {
+	if !prismMu.TryLock() {
+		return nil, errors.New("Wait for the current Prism operation to finish before playing.")
+	}
 	defer prismMu.Unlock()
-	_, root, instance, err := openPrismInstance(q.Instance)
+	dir, root, instance, err := openPrismInstance(q.Instance)
 	if err != nil {
 		return nil, err
 	}
@@ -1353,7 +1481,85 @@ func launchPrism(q prismRequest) (any, error) {
 	if s.revision != q.Revision || s.linked != 0 {
 		return nil, errPrismChanged
 	}
-	return map[string]any{"launched": true}, prismStart(q.Instance)
+	var worlds map[string]string
+	if !q.SkipBackup {
+		if err := prismBusy(dir); err != nil {
+			return nil, fmt.Errorf("Prism backup unavailable. %w", err)
+		}
+		saves, baseline, err := prismLiveWorlds(instance, true)
+		var failures []string
+		if err != nil {
+			failures = append(failures, prismFailure(err).Error())
+		}
+		for name := range baseline {
+			if err := prismWorldSnapshot(ctx, home, q.Instance, filepath.Join(saves, name), "start", func() error { return prismBusy(dir) }); err != nil {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				if busy := prismBusy(dir); busy != nil {
+					return nil, busy
+				}
+				failures = append(failures, fmt.Sprintf("Could not copy %s. %s", name, prismFailure(err)))
+			}
+		}
+		if len(failures) > 0 {
+			message := strings.Join(failures[:min(3, len(failures))], " ")
+			if len(failures) > 3 {
+				message += fmt.Sprintf(" And %d more.", len(failures)-3)
+			}
+			return nil, fmt.Errorf("Prism backup unavailable. %s", message)
+		}
+		worlds = baseline
+	} else if prismBusy(dir) == nil {
+		// Skipping a pre-launch retry still permits after-play copies.
+		_, worlds, _ = prismLiveWorlds(instance, false)
+	}
+	args := []string{"-l", q.Instance}
+	if restored != nil {
+		_, live, err := prismLiveWorlds(instance, true)
+		if err != nil {
+			return nil, err
+		}
+		current, err := readPrismState(instance, q.Instance)
+		if err != nil || current.revision != q.Revision || current.linked != 0 ||
+			!safePrismFile(restored.Folder, prismWorldName) || restored.token == "" ||
+			worlds[restored.Folder] != restored.token || live[restored.Folder] != restored.token {
+			return nil, errors.New("The restored world or profile changed. Review it in Prism before playing.")
+		}
+		if err := prismBusy(dir); err != nil {
+			return nil, err
+		}
+		if quick {
+			args = []string{"--launch", q.Instance, "--world", restored.Folder}
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// Backups can take minutes. Prism resolves IDs at launch, so pin the same
+	// library and recheck the files against the user's original selection.
+	liveDir, liveRoot, liveInstance, err := openPrismInstance(q.Instance)
+	if err != nil {
+		return nil, errPrismChanged
+	}
+	defer liveRoot.Close()
+	defer liveInstance.Close()
+	final, err := readPrismState(liveInstance, q.Instance)
+	if err != nil || liveDir != dir || final.revision != q.Revision || final.linked != 0 {
+		return nil, errPrismChanged
+	}
+	wait, err := prismStart(args...)
+	if err != nil {
+		return nil, err
+	}
+	if wait != nil {
+		if q.SkipBackup && worlds == nil {
+			go wait()
+		} else {
+			go finishPrismPlay(home, q.Instance, s.profile, worlds, wait)
+		}
+	}
+	return map[string]any{"launched": true}, nil
 }
 
 // prismProgram only uses a fixed filename in standard install folders or in the
@@ -1366,12 +1572,8 @@ func prismProgram() string {
 	if programs, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0); err == nil {
 		folders = append(folders, filepath.Join(programs, "PrismLauncher"), filepath.Join(programs, "Prism Launcher"))
 	}
-	key, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Uninstall\PrismLauncher`, registry.QUERY_VALUE)
-	if err == nil {
-		if value, _, err := key.GetStringValue("InstallLocation"); err == nil {
-			folders = append(folders, strings.Trim(value, `"`))
-		}
-		key.Close()
+	if folder := social.PrismInstallFolder(); folder != "" {
+		folders = append(folders, folder)
 	}
 	for _, folder := range folders {
 		program := filepath.Join(folder, "prismlauncher.exe")
@@ -1383,19 +1585,18 @@ func prismProgram() string {
 }
 
 // The instance ID is one argument to the launcher. No shell is involved.
-func startPrism(id string) error {
+func startPrism(args ...string) (func() error, error) {
 	missing := errors.New("Install Prism Launcher for Windows to sign in and play on this PC.")
 	program := prismProgram()
 	if program == "" {
-		return missing
+		return nil, missing
 	}
-	cmd := exec.Command(program, "-l", id)
+	cmd := exec.Command(program, args...)
 	cmd.Dir = filepath.Dir(program)
 	if cmd.Start() != nil {
-		return missing
+		return nil, missing
 	}
-	go cmd.Wait()
-	return nil
+	return cmd.Wait, nil
 }
 
 func prismFree(dir string) (uint64, error) {
@@ -1412,11 +1613,34 @@ func prismFree(dir string) (uint64, error) {
 
 // prismRunning blocks changes while Prism or one of its games is open, since
 // Prism can write cached settings on exit. Unrelated Java programs are ignored.
-func prismRunning(dir string) error {
-	unknown := errors.New("Could not check running games. Changes are locked.")
+func prismRunning(dir string) error { return prismProcessBusy(dir, false) }
+
+func prismProcessBusy(dir string, allowLauncher bool) error {
+	return prismProcessBusyForParent(dir, allowLauncher, 0)
+}
+
+// A zero parent scans the entire session. Integration tests can narrow the
+// scan to their own child processes while a real player is in a game.
+func prismProcessBusyForParent(dir string, allowLauncher bool, parent uint32) error {
+	games, launcherOpen, complete := scanPrismGames(dir, parent)
+	launcherOpen = launcherOpen && !allowLauncher
+	switch {
+	case len(games) > 0:
+		return prismGamesOpen(games, launcherOpen)
+	case launcherOpen:
+		return errors.New("Close Prism Launcher before making changes.")
+	case !complete:
+		return errPrismUnchecked
+	}
+	return nil
+}
+
+// scanPrismGames lists this session's Prism games without changing them.
+// It is incomplete when Windows withheld a process that could be a game.
+func scanPrismGames(dir string, parent uint32) (games []prismGame, launcherOpen, complete bool) {
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
-		return unknown
+		return nil, false, false
 	}
 	defer windows.CloseHandle(snapshot)
 	session := func(pid uint32) (uint32, bool) {
@@ -1425,9 +1649,13 @@ func prismRunning(dir string) error {
 		return id, ok != 0
 	}
 	own, known := session(uint32(os.Getpid()))
+	unchecked := false
 	entry := windows.ProcessEntry32{}
 	entry.Size = uint32(unsafe.Sizeof(entry))
 	for err = windows.Process32First(snapshot, &entry); err == nil; err = windows.Process32Next(snapshot, &entry) {
+		if parent != 0 && entry.ParentProcessID != parent {
+			continue
+		}
 		name := strings.ToLower(windows.UTF16ToString(entry.ExeFile[:]))
 		launcher := strings.HasPrefix(name, "prismlauncher")
 		if !launcher && name != "java.exe" && name != "javaw.exe" && name != "minecraft.exe" {
@@ -1438,23 +1666,170 @@ func prismRunning(dir string) error {
 			continue
 		}
 		if launcher {
-			return errors.New("Close Prism Launcher before making changes.")
+			launcherOpen = true
+			continue
 		}
 		command, running, err := prismCommand(entry.ProcessID)
 		if !running {
 			continue
 		}
 		if err != nil {
-			return unknown
+			unchecked = true
+			continue
 		}
 		if prismGameCommand(command, dir) {
-			return errors.New("Close Minecraft before making changes.")
+			age, memory := prismUsage(entry.ProcessID)
+			game := prismGame{label: prismGameLabel(command, dir, name, entry.ProcessID), pid: entry.ProcessID, age: age, memory: memory,
+				profile: prismGameProfile(command, dir), program: name}
+			game.client = prismClientCommand(command, dir, game.profile, name)
+			game.created, game.writes, game.counted = prismActivity(entry.ProcessID)
+			games = append(games, game)
 		}
 	}
-	if !errors.Is(err, windows.ERROR_NO_MORE_FILES) {
-		return unknown
+	if len(games) > 0 {
+		markHiddenGames(games, prismVisibleWindows())
 	}
-	return nil
+	return games, launcherOpen, !unchecked && errors.Is(err, windows.ERROR_NO_MORE_FILES)
+}
+
+// prismGame describes one running game. Unknown readings stay zero.
+type prismGame struct {
+	label  string
+	pid    uint32
+	age    time.Duration
+	memory uint64 // Committed bytes, including memory Windows has paged out.
+	hidden bool   // Past startup with no visible window.
+	shown  bool   // Has a visible window.
+
+	profile string // Empty when the command line doesn't name one.
+	program string
+	client  bool   // Started through Prism's own game launcher.
+	created int64  // Unix nanoseconds. With the PID, this identifies one process.
+	writes  uint64 // Write operations so far.
+	counted bool   // Both readings above are known.
+}
+
+// prismUsage reads the age and memory of a process without changing it.
+func prismUsage(pid uint32) (age time.Duration, memory uint64) {
+	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return 0, 0
+	}
+	defer windows.CloseHandle(process)
+	var created, exited, kernel, user windows.Filetime
+	if windows.GetProcessTimes(process, &created, &exited, &kernel, &user) == nil {
+		age = max(0, time.Since(time.Unix(0, created.Nanoseconds())))
+	}
+	// PROCESS_MEMORY_COUNTERS, with SIZE_T fields matching the architecture.
+	var info struct {
+		Size, Faults        uint32
+		Peak, WorkingSet    uintptr
+		Quota               [4]uintptr
+		Committed, PeakUsed uintptr
+	}
+	info.Size = uint32(unsafe.Sizeof(info))
+	if ok, _, _ := prismKernel.NewProc("K32GetProcessMemoryInfo").Call(uintptr(process), uintptr(unsafe.Pointer(&info)), uintptr(info.Size)); ok != 0 {
+		memory = uint64(info.Committed)
+	}
+	return age, memory
+}
+
+// Windows never frees callbacks, so every check shares this one.
+var prismWindowCallback = sync.OnceValue(func() uintptr {
+	visible, owner := prismUser.NewProc("IsWindowVisible"), prismUser.NewProc("GetWindowThreadProcessId")
+	return windows.NewCallback(func(hwnd, _ uintptr) uintptr {
+		if ok, _, _ := visible.Call(hwnd); ok != 0 {
+			var pid uint32
+			owner.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
+			prismShown.pids[pid] = true
+		}
+		return 1
+	})
+})
+
+// prismVisibleWindows lists processes with a visible window. Minimized windows
+// count. It returns nil when unsure, including outside a normal desktop.
+func prismVisibleWindows() map[uint32]bool {
+	prismShown.Lock()
+	defer prismShown.Unlock()
+	prismShown.pids = map[uint32]bool{}
+	if ok, _, _ := prismUser.NewProc("EnumWindows").Call(prismWindowCallback(), 0); ok == 0 || len(prismShown.pids) == 0 {
+		return nil
+	}
+	return prismShown.pids
+}
+
+// markHiddenGames ignores new processes, which may not have opened a window yet.
+func markHiddenGames(games []prismGame, visible map[uint32]bool) {
+	for i := range games {
+		games[i].shown = visible[games[i].pid]
+		games[i].hidden = visible != nil && !visible[games[i].pid] && games[i].age >= prismStartup
+	}
+}
+
+func (g prismGame) String() string {
+	text := g.label
+	if g.memory >= 100<<20 {
+		text += fmt.Sprintf(" using %.1f GB of memory", float64(g.memory)/(1<<30))
+	}
+	if g.hidden {
+		text += " with no visible window"
+	}
+	return text
+}
+
+// prismGamesOpen names the games because a closed window can leave Java running.
+// A busy check never ends a process. It may still be saving a world.
+func prismGamesOpen(games []prismGame, launcher bool) error {
+	// List leftovers first, since the player can't find them on screen.
+	games = slices.Clone(games)
+	sort.SliceStable(games, func(i, j int) bool { return games[i].hidden && !games[j].hidden })
+	var names []string
+	for _, game := range games[:min(3, len(games))] {
+		names = append(names, game.String())
+	}
+	list := strings.Join(names, ", ")
+	if len(games) > 3 {
+		list += fmt.Sprintf(" and %d more", len(games)-3)
+	}
+	message := "Minecraft is still running: " + list + ". "
+	if !games[len(games)-1].hidden {
+		message += "Save and quit any open game before switching packs or making changes. "
+	}
+	if games[0].hidden {
+		message += "A game with no visible window may not have closed fully. Wait a minute in case it’s still saving, then choose “Find a stuck game” in Prism instances. "
+	} else {
+		message += "If its window is already closed, wait a minute for it to finish saving. "
+	}
+	message += "Forcing a game to close can lose unsaved progress."
+	if launcher {
+		message += " Then close Prism Launcher."
+	}
+	return errors.New(message)
+}
+
+// prismGameLabel shows the profile folder's name, never its path or the command line.
+func prismGameLabel(command, dir, program string, pid uint32) string {
+	profile := "Unknown profile"
+	if id := prismGameProfile(command, dir); id != "" {
+		profile = "“" + id + "”"
+	}
+	return fmt.Sprintf("%s (%s, PID %d)", profile, program, pid)
+}
+
+// prismGameProfile returns the profile folder in a command line, or nothing.
+func prismGameProfile(command, dir string) string {
+	command = strings.ReplaceAll(command, "/", `\`)
+	folded, prefix := strings.ToLower(command), strings.ToLower(strings.TrimRight(strings.ReplaceAll(dir, "/", `\`), `\`)+`\`)
+	if len(folded) != len(command) {
+		command = folded // Lowercasing moved the offsets. Keep the name readable.
+	}
+	if at := strings.Index(folded, prefix); at >= 0 {
+		if id, _, ok := strings.Cut(command[at+len(prefix):], `\`); ok && validPrismID(id) {
+			return id
+		}
+	}
+	return ""
 }
 
 func prismGameCommand(command, dir string) bool {
@@ -1466,7 +1841,7 @@ func prismGameCommand(command, dir string) bool {
 // prismCommand reads a process command line through a documented-size query.
 // It never reads or changes the memory of the other process.
 func prismCommand(pid uint32) (command string, running bool, err error) {
-	const queryLimited, commandLine = 0x1000, 60
+	const queryLimited = windows.PROCESS_QUERY_LIMITED_INFORMATION
 	process, err := windows.OpenProcess(queryLimited, false, pid)
 	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
 		return "", false, nil // It closed after the snapshot.
@@ -1475,6 +1850,11 @@ func prismCommand(pid uint32) (command string, running bool, err error) {
 		return "", true, err
 	}
 	defer windows.CloseHandle(process)
+	return prismHandleCommand(process)
+}
+
+func prismHandleCommand(process windows.Handle) (command string, running bool, err error) {
+	const commandLine = 60
 	type header struct {
 		Length, Maximum uint16
 		Buffer          uintptr
@@ -1503,4 +1883,37 @@ func prismCommand(pid uint32) (command string, running bool, err error) {
 	start := (h.Buffer - base) / 2
 	text := unsafe.Slice((*uint16)(unsafe.Pointer(&buffer[0])), len(buffer)*4)
 	return windows.UTF16ToString(text[start : start+uintptr(h.Length)/2]), true, nil
+}
+
+var favouriteMu sync.Mutex
+
+func prismFavourites(home, id string, enabled *bool) ([]string, error) {
+	favouriteMu.Lock()
+	defer favouriteMu.Unlock()
+	file := filepath.Join(home, "prism-favourites.json")
+	ids := []string{}
+	info, err := os.Lstat(file)
+	if !errors.Is(err, fs.ErrNotExist) {
+		invalid := errors.New("Unable to read saved Prism favourites.")
+		if err != nil || !info.Mode().IsRegular() || info.Size() > 512<<10 {
+			return nil, invalid
+		}
+		b, e := os.ReadFile(file)
+		if e != nil || json.Unmarshal(b, &ids) != nil || ids == nil || len(ids) > 256 {
+			return nil, invalid
+		}
+	}
+	if enabled == nil {
+		return ids, nil
+	}
+	i := slices.Index(ids, id)
+	if *enabled && i < 0 {
+		if len(ids) >= 256 {
+			return nil, errors.New("Remove a favourite before adding another.")
+		}
+		ids = append(ids, id)
+	} else if !*enabled && i >= 0 {
+		ids = slices.Delete(ids, i, i+1)
+	}
+	return ids, writeValheim(file, ids)
 }

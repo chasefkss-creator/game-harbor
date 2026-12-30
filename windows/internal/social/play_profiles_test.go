@@ -105,3 +105,24 @@ func TestPrismManual829(t *testing.T) {
 		t.Fatal("missing loader version")
 	}
 }
+
+func TestTechnicInviteSeparatesIdenticalLoaders(t *testing.T) {
+	dir := t.TempDir()
+	for id, receipt := range map[string]string{"A": "tekkit-2@1.2.6", "B": "hexxit-ii@1.6.1", "Unknown": ""} {
+		fixture829(t, dir, id, "1.12.2", "net.minecraftforge", "14.23.5.2860", "")
+		if receipt != "" {
+			if e := os.WriteFile(filepath.Join(dir, id, "harbor.technic"), []byte(receipt), 0600); e != nil {
+				t.Fatal(e)
+			}
+		}
+	}
+	for title, want := range map[string]string{"Tekkit 2 · 1.2.6": "A", "Hexxit II 1.6.1": "B"} {
+		target, e := profileRequirement(Invite{Room: Room{Game: "Minecraft", Pack: title, Version: "1.12.2", Loader: "forge", LoaderVersion: "14.23.5.2860"}}, nil)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if got := matchingProfiles(dir, target); len(got) != 1 || got[0].ID != want || got[0].Technic == "" || got[0].Technic != target.technic {
+			t.Fatal(title, got)
+		}
+	}
+}

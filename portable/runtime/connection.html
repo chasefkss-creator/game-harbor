@@ -273,6 +273,7 @@ textarea { width: 100%; background: var(--page); color: #eee; margin-top: 8px; f
           <li>Check that the host PC is awake and the game is running. Everyone needs a compatible game version and matching mods.</li>
           <li>Use the same home network. Guest Wi-Fi, mobile data and some VPNs can keep devices apart.</li>
           <li>Compare the address with the running server’s join details. If it changes often, reserve the host PC’s current address in your router’s DHCP settings.</li>
+          <li>On Linux, type <code>network</code> to check local ports, then <code>firewall</code> in the Game Harbor terminal on the host PC. Review the UFW or firewalld rules for Game Night, invitations and running games. Approve only the ports you need.</li>
           <li>If a guest can’t open the invitation, allow inbound TCP __GUEST_PORT__ in the host PC’s firewall only from your home subnet <strong id="homeSubnet"></strong>. Keep the firewall on.</li>
           <li>If the game itself is blocked, allow its game port from the same trusted network. Minecraft Java at home normally uses TCP 25576. Check the running world for the actual port.</li>
         </ul>
@@ -280,13 +281,20 @@ textarea { width: 100%; background: var(--page); color: #eee; margin-top: 8px; f
     </section>
     <section id="minecraft" hidden>
       <ol>
+        <li>Start your Java server. Wait until it says Running, then choose <strong>Invite online</strong>.</li>
+        <li>In <strong>Friends &amp; chat</strong>, sign in online. Invite a friend who uses Game Harbor, or use <strong>Guest access</strong> to create a join address if your community supports it.</li>
+        <li>Check who can join. Wait for the connection test, then copy the guest invite and send it privately. Guests need matching mods. Keep Game Harbor open and choose <strong>Stop sharing</strong> when done.</li>
+      </ol>
+      <details><summary>Advanced · Use your own relay for Game Night</summary>
+      <ol>
         <li>Open <a id="minecraftSetup" href="/games#minecraft">the Minecraft setup guide</a><span id="offlineGuide" hidden><strong>Game addresses → Minecraft Java</strong> on the host dashboard</span>. A relay such as playit.gg can carry game traffic to this PC without changing your router.</li>
         <li>Save the public address and approved Java names. Stop running worlds safely, then close and reopen Game Harbor.</li>
         <li>In <strong>Game Night</strong>, choose <strong>Play now</strong> to start without an RSVP. For a scheduled start, a paired friend at home must confirm at least ten minutes early.</li>
         <li>Once the world is live, choose <strong>Invite friends to play</strong>. Send the instructions in a private message. Friends paste the public address into <strong>Multiplayer → Direct Connection</strong> in Minecraft Java.</li>
       </ol>
+      </details>
       <details>
-        <summary>Can’t connect from another home?</summary>
+        <summary>Can’t connect with your own relay?</summary>
         <ul>
           <li>Check your relay is running and sends Minecraft Java traffic to <strong id="target"></strong> on TCP. Keep your dashboard and regular Minecraft world private.</li>
           <li>Compare the public address in the invite with your relay. If it includes a port, copy that too. An at-home chat link won’t work away from home.</li>
@@ -356,7 +364,7 @@ textarea { width: 100%; background: var(--page); color: #eee; margin-top: 8px; f
 
   const headings = {
     home: ['Play on your home network', 'No router changes needed.'],
-    minecraft: ['Play Minecraft from different homes', 'Only the host needs to set up a relay.'],
+    minecraft: ['Play Minecraft from different homes', 'Use Game Harbor to invite friends without changing your router.'],
     valheim: ['Share a Crossplay join code', 'Valheim handles the connection. No port forwarding needed.'],
     online: ['Use a hosted game relay if available', 'Invite only players you approve.']
   };

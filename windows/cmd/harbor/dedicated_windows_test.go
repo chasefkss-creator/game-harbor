@@ -10,8 +10,82 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
+
+func TestDedicatedStopTimer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		s := dedicatedSession{cancel: cancel, Status: "Running Demo"}
+		s.setStopTimer(60)
+		time.Sleep(30 * time.Minute)
+		s.setStopTimer(120)
+		time.Sleep(45 * time.Minute)
+		synctest.Wait()
+		if ctx.Err() != nil {
+			t.Fatal("replaced timer stopped the world")
+		}
+		s.setStopTimer(0)
+		time.Sleep(2 * time.Hour)
+		synctest.Wait()
+		if s.expires != 0 || ctx.Err() != nil {
+			t.Fatal("cancelled timer still active")
+		}
+		s.setStopTimer(15)
+		time.Sleep(15 * time.Minute)
+		synctest.Wait()
+		if ctx.Err() == nil || s.stopTimer != nil || s.expires != 0 || !strings.HasPrefix(s.Status, "Stopping") {
+			t.Fatal("timer did not initiate normal shutdown")
+		}
+	})
+}
+
+func TestDedicatedTimerRequest(t *testing.T) {
+	home := t.TempDir()
+	previous := dedicatedRuns[Palworld]
+	s := &dedicatedSession{cancel: func() {}, Session: "current", Status: "Running Demo"}
+	dedicatedRuns[Palworld] = s
+	defer func() {
+		s.setStopTimer(0)
+		dedicatedRuns[Palworld] = previous
+	}()
+	room := HostRoom{Game: Palworld, Name: "Demo", ID: strings.Repeat("a", 32), Admin: strings.Repeat("b", 28),
+		Hours: 2, Preset: "standard", Network: "lan", Settings: map[string]float64{"players": 8, "xp": 1, "capture": 1, "resources": 1}}
+	s.ID = room.ID
+	raw, _ := json.Marshal([]HostRoom{room})
+	if err := os.WriteFile(filepath.Join(home, "dedicated-palworld.json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	change := func(session string, minutes any) error {
+		payload, _ := json.Marshal(map[string]any{"Game": Palworld, "ID": room.ID, "Session": session, "Minutes": minutes})
+		_, err := handleDedicated(home, "timer", string(payload))
+		return err
+	}
+	for _, minutes := range []any{nil, -1, 999, true, "30"} {
+		if change("current", minutes) == nil {
+			t.Fatalf("accepted %v", minutes)
+		}
+	}
+	if change("previous", 30) == nil || s.expires != 0 {
+		t.Fatal("accepted stale session")
+	}
+	if err := change("current", 30); err != nil || s.expires == 0 {
+		t.Fatalf("timer not set: %v", err)
+	}
+	if err := change("current", 0); err != nil || s.expires != 0 {
+		t.Fatalf("timer not cancelled: %v", err)
+	}
+	s.Status = "Stopping and saving…"
+	if change("current", 30) == nil {
+		t.Fatal("rescheduled during shutdown")
+	}
+	rooms, err := dedicatedRooms(home, Palworld)
+	if err != nil || rooms[0].Hours != 2 {
+		t.Fatal("session change modified profile")
+	}
+}
 
 func TestDedicatedProfiles(t *testing.T) {
 	home := t.TempDir()
@@ -402,5 +476,60 @@ func TestDedicatedSettingsAndWorkshop(t *testing.T) {
 	mods := scanZomboidMods(home)
 	if len(mods) != 1 || mods[0].ID != "Demo" || mods[0].Workshop != "123" || mods[0].Build != "42.13" || strings.Join(mods[0].Requires, ",") != "Dependency,Second" || strings.Join(mods[0].Maps, ",") != "Harbor" {
 		t.Fatal(mods)
+	}
+}
+
+func TestDedicatedPasswords(t *testing.T) {
+	for _, game := range []DedicatedGame{Palworld, Zomboid} {
+		t.Run(string(game), func(t *testing.T) {
+			dir := t.TempDir()
+			room := HostRoom{Game: game, Name: "Demo", Admin: strings.Repeat("b", 28), Preset: "standard", Settings: map[string]float64{"players": 8, "day": 1, "xp": 1}, sessionPassword: "ABCDEFGH23456789"}
+			data, err := json.Marshal(room)
+			if err != nil || strings.Contains(string(data), room.sessionPassword) {
+				t.Fatal("session password in profile")
+			}
+			config, key := "Config/WindowsServer/PalWorldSettings.ini", "ServerPassword=\""+room.sessionPassword+"\""
+			if game == Palworld {
+				if err = writeOptions(filepath.Join(dir, "DefaultPalWorldSettings.ini"), "OptionSettings=(ServerPassword=\"old\")"); err != nil {
+					t.Fatal(err)
+				}
+				err = palworldConfig(dir, dir, room)
+			} else {
+				config, key = "Server/harbor.ini", "Password="+room.sessionPassword+"\n"
+				room.Resume = true
+				if err = writeOptions(filepath.Join(dir, config), "Password=old\nResetID=10\n"); err != nil {
+					t.Fatal(err)
+				}
+				if err = writeOptions(filepath.Join(dir, "media/lua/shared/Sandbox/Apocalypse.lua"), "return {\nDayLength=3,\nGlobal=1,\nPopulationMultiplier=1,\nZombies=1,\n}"); err != nil {
+					t.Fatal(err)
+				}
+				err = zomboidConfig(dir, dir, room)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err = os.ReadFile(filepath.Join(dir, config))
+			if err != nil || !strings.Contains(string(data), key) || strings.Contains(string(data), "old") {
+				t.Fatal("missing or stale password", err)
+			}
+			previous := dedicatedRuns[game]
+			defer func() { dedicatedRuns[game] = previous }()
+			live := &dedicatedSession{Status: "Running Demo", Endpoint: "192.168.1.2:8211", password: room.sessionPassword, cancel: func() {}}
+			dedicatedRuns[game] = live
+			status := func() string {
+				v, err := handleDedicated(dir, "status", `{"Game":"`+string(game)+`"}`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return v.(map[string]any)["password"].(string)
+			}
+			if status() != room.sessionPassword {
+				t.Fatal("host lacks password")
+			}
+			live.saveAndStop()
+			if status() != "" {
+				t.Fatal("password retained after stop")
+			}
+		})
 	}
 }

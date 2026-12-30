@@ -4,9 +4,11 @@ import json
 import os
 from pathlib import Path
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -25,6 +27,29 @@ class Folder(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
+
+
+class InviteWorkshop(unittest.TestCase):
+    def test_invite_shares_prism_lock_and_rechecks_idle(self):
+        guard, child = socket.socketpair()
+        child.settimeout(2)
+        with mock.patch.object(prism, "require_primary"), mock.patch.object(prism, "_idle") as idle:
+            thread = threading.Thread(target=app.Community._prism_guard, args=(guard,), daemon=True)
+            thread.start()
+            with child:
+                with prism.LOCK:
+                    child.sendall(b"C")
+                    self.assertEqual(child.recv(1), b"0")
+                child.sendall(b"C")
+                self.assertEqual(child.recv(1), b"1")
+                self.assertTrue(prism.LOCK.locked())
+                idle.side_effect = ValueError("busy")
+                child.sendall(b"C")
+                self.assertEqual(child.recv(1), b"0")
+                child.sendall(b"R")
+            thread.join(timeout=2)
+            self.assertFalse(thread.is_alive())
+            self.assertFalse(prism.LOCK.locked())
 
 
 class Sandbox(Folder):
@@ -143,6 +168,7 @@ class PrismFolder(Folder):
         self.assertEqual(prism.game_folder(self.root).name, ".minecraft")
 
     def test_copy_keeps_mods_from_hidden_folder(self):
+        self.root = self.root / "instances"
         pack = self.root / "Pack"
         (pack / ".minecraft/mods").mkdir(parents=True)
         (pack / ".minecraft/mods/demo.jar").write_bytes(b"mod")
@@ -202,7 +228,7 @@ class CommunityRooms(unittest.TestCase):
                                                    guestHint="Use Repair", clientPack="repair")])
         games.handle.return_value = dict(rooms=[None, dict(status="running", game="zomboid", id="b",
             address="192.168.1.2:16261", mods=[dict(workshop="123"),dict(workshop="123")],
-            password="x"*20, admin="x"*30)])
+            network="online", session="run", password="x"*20, admin="x"*30)])
         parent = SimpleNamespace(harbor=SimpleNamespace(bind="192.168.1.2"),valheim=val,dedicated=games,
                                  terraria=SimpleNamespace(rooms=mock.Mock(side_effect=OSError())))
         with mock.patch.object(app,"minecraft_rooms",side_effect=ValueError()):
@@ -210,6 +236,8 @@ class CommunityRooms(unittest.TestCase):
         a,b = report["Rooms"]
         self.assertEqual((a["Address"],a["Pack"],a["World"]),("Join code 123456","Repair","Mist"))
         self.assertEqual(b["Workshop"],"123")
+        self.assertTrue(b["Protected"])
+        self.assertEqual(b["Session"],"run")
         self.assertNotIn("x"*20,str(report))
 
     def test_network_pause_masks_cached_rooms_and_old_addresses_expire(self):
@@ -224,6 +252,7 @@ class CommunityRooms(unittest.TestCase):
         with mock.patch.object(app, "minecraft_rooms", return_value=[]), mock.patch.object(app.time, "monotonic", return_value=1) as clock:
             active = community.report()
             self.assertEqual(active["Rooms"][0]["Address"], room["address"])
+            self.assertFalse(active["Rooms"][0]["Protected"])
             games.handle.side_effect = OSError("busy")
             parent.home_paused = True
             paused = community.report()

@@ -6,7 +6,7 @@ window.dedicatedPanel = (() => {
   const path = '/api/dedicated';
   let active = '', formGame = '', data, timer, reading = false, sending = false, revision = 0;
   let formSchema = '', roomView = '', restoredId = '';
-  let chosenHost, hostOptions = '';
+  let chosenHost, hostOptions = '', pendingTimer;
   const game = () => data?.games.find(item => item.id === active);
   const hosts = () => data?.owner ? (data.hosts || []).filter(host => host.game === active) : [];
   const offeredHost = id => hosts().find(host => host.id === id);
@@ -82,7 +82,7 @@ window.dedicatedPanel = (() => {
     const online = network.value === 'online';
     $('dsNetworkNote').textContent = windowsSelected() ?
       'Windows hosts are available on the home network. Keep port forwarding off.' : online ?
-      'Friends away need a public game address and a password. Once the server is running, choose Friends away to check setup.' :
+      'A new password is generated each time you start. Invite online in Friends & chat and send the password privately.' :
       'For friends away, choose Online. Home games have no password. Keep port forwarding off for this mode.';
     const defaults = current.defaults?.[preset] || {};
     const settings = inputs().flatMap(input => {
@@ -97,6 +97,7 @@ window.dedicatedPanel = (() => {
       return chosen == null ? [] : [current.settings[key][0] + ' ' + chosen];
     });
     if (active === 'zomboid') previewMods();
+    controls();
     const mods = active === 'zomboid' ? $('dsMods').value.split('\n').filter(line => line.trim()).length : 0;
     $('dsPreview').textContent = [
       'Preview', presetName(preset), duration($('dsHours').value), online ? 'Online' : 'Home network',
@@ -147,15 +148,28 @@ window.dedicatedPanel = (() => {
       (room.password ? 'Enter the server password in Server Password. ' : 'Leave Server Password blank. ') +
       'Save the favorite and connect with your in-game account, or choose Add New Account for a new player. ' +
       'Use the same account to continue an existing character.</p>' :
-      room.address ? '<p>In Palworld, open Join Multiplayer Game. Paste the address at the bottom, then choose Connect.</p>' : '';
+      room.address ? '<p>In Palworld, open Join Multiplayer Game. Paste the address at the bottom. ' +
+        (room.password ? 'Enable the password option. ' : '') + 'Choose Connect.</p>' : '';
     const network = room.address && room.network === 'online' ?
       '<p>Outside the home network, ask the host for their reachable address.</p>' : '';
     const address = endpoint ? field('ip', 'IP address', endpoint[1]) + field('port', 'Port', endpoint[2]) :
       field('address', 'Address', room.address);
     return '<details data-section="connection"' + (endpoint ? ' open' : '') + '><summary>' + heading +
       '</summary>' + steps + network + address +
-      field('password', zomboid ? 'Server password' : 'Password', room.password) +
+      (room.password ? '<details data-section="password"><summary>Show server password</summary>' +
+        field('password', 'Server password', room.password) + '<p>Send the password privately, separately from your invite.</p></details>' : '') +
       field('invite', 'Game Harbor invite', room.invite) + '</details>';
+  }
+
+  function stopTimer(room) {
+    if (!data.owner || room.status !== 'running' || room.location === 'windows' || !room.timerToken) return '';
+    const choices = [[15,'15 minutes'],[30,'30 minutes'],[60,'1 hour'],[120,'2 hours']];
+    if (room.expires) choices.push([0,'Cancel timer']);
+    return '<details data-section="timer"><summary>Save and stop timer</summary>' +
+      '<p>Choose how long to keep playing. The countdown starts now and replaces any timer for this session. Warn players before they disconnect.</p>' +
+      '<div class="line">' + choices.map(([minutes,label]) =>
+        '<button type="button" data-action="timer" data-minutes="' + minutes + '">' + label + '</button>'
+      ).join('') + '</div></details>';
   }
 
   function roomCard(room) {
@@ -167,12 +181,12 @@ window.dedicatedPanel = (() => {
       current.settings[key] ? [current.settings[key][0] + ' ' + value] : []);
     const mods = (room.mods || []).map(mod => mod.id || mod.workshop);
     const summary = [windows ? (room.hostName ? room.hostName + ' · Windows' : 'Windows') : '',
-      presetName(room.preset || ''), duration(room.hours),
+      presetName(room.preset || ''), running ? (room.expires ? 'Save and stop ' + when(room.expires) : 'Until stopped') : duration(room.hours),
       room.network === 'lan' ? 'Home network' : room.network === 'online' ? 'Online' : '',
       running && room.gameVersion ? 'Build ' + room.gameVersion : '',
       running && Number.isInteger(room.playerCount) && room.playerCount >= 0 ?
         room.playerCount + (room.playerCount === 1 ? ' player online' : ' players online') : '',
-      running && room.expires ? 'Ends ' + when(room.expires) : '', ...settings].filter(Boolean);
+      ...settings].filter(Boolean);
     const controls = !data.owner ? (status === 'pending' ? control('stop', 'Cancel request') : '') :
       status === 'pending' ?
       control('approve', 'Approve and start') + control('decline', 'Decline') :
@@ -203,7 +217,7 @@ window.dedicatedPanel = (() => {
       (room.message ? '<p>' + esc(room.message) + '</p>' : '') +
       (otherWorld ? '<p>Stop ' + esc(otherWorld.name) + ' before resuming this copy.</p>' : '') +
       connectionDetails(room) +
-      (controls ? '<div class="line">' + controls + '</div>' : '') + restore + '</article>';
+      (controls ? '<div class="line">' + controls + '</div>' : '') + stopTimer(room) + restore + '</article>';
   }
 
   function renderRooms() {
@@ -253,8 +267,11 @@ window.dedicatedPanel = (() => {
     while(data.rooms.some(r=>r.game===active && r.name?.toLowerCase()===name.toLowerCase())) name=base+' '+(++n);
     return name;
   }
+  const customDraft = () => $('dsName').value.trim() || network.value !== 'lan' ||
+    $('dsPreset').value !== 'standard' || $('dsHours').value !== '0' || inputs().some(input => input.value) ||
+    (active === 'zomboid' && $('dsMods').value.trim());
   $('dsRecommended').onclick = () => {
-    if (!data?.owner || !state.owner || !game()?.installed || $('dsRecommended').disabled || $('dsQuick').hidden) return;
+    if (customDraft() || !data?.owner || !state.owner || !game()?.installed || $('dsRecommended').disabled || $('dsQuick').hidden) return;
     lastRecommended=recommendedName();
     update({action:'start',game:active,name:lastRecommended,settings:{},mods:[],preset:'standard',hours:0,network:'lan'});
   };
@@ -264,7 +281,7 @@ window.dedicatedPanel = (() => {
     const unavailable = windowsSelected() ? !offeredHost(chosenHost.id) : !current?.installed;
     const live = data.rooms.find(r=>r.game===active && r.location!=='windows' && ['starting','running','stopping'].includes(r.status));
     const failed=data.rooms.find(r=>r.game===active && r.name===lastRecommended && r.status==='failed');
-    $('dsQuick').hidden = !current || !data.owner || !state.owner || windowsSelected() || !!editing;
+    $('dsQuick').hidden = !current || !data.owner || !state.owner || windowsSelected() || !!editing || (!live && !!customDraft());
     $('dsRecommended').disabled = sending || !!live || !current?.installed || !!current?.installing || !current?.presets.includes('standard');
     $('dsQuick').querySelector('h2').textContent=live ? 'Current server' : 'New world on this PC';
     $('dsQuick').querySelector('p').hidden=!!live;
@@ -275,7 +292,7 @@ window.dedicatedPanel = (() => {
       card?.scrollIntoView({block:'center'});
       card?.querySelector('[data-invite],summary')?.focus({preventScroll:true});
     };
-    $('dsQuickNote').textContent = live ? live.name+' · '+(live.status==='running' ? 'Running. Open Your worlds to copy an invite.' : live.message || live.status) :
+    $('dsQuickNote').textContent = live ? live.name+' · '+(live.status==='running' ? 'Running · '+(live.expires ? 'Save and stop '+when(live.expires) : 'Until stopped') : live.message || live.status) :
       failed ? 'Could not start '+failed.name+'. '+(failed.message || 'Check Your worlds below.') :
       current?.installing ? 'Wait for installation to finish.' : !current?.installed ? 'Install the dedicated server below first.' :
       !current.presets.includes('standard') ? 'Standard settings unavailable.' : 'New server · '+recommendedName();
@@ -358,6 +375,7 @@ window.dedicatedPanel = (() => {
     let focus;
     if (body) {
       sending = true;
+      pendingTimer = undefined;
       result.textContent = 'Sending…';
       problem();
       controls();
@@ -373,6 +391,19 @@ window.dedicatedPanel = (() => {
       if (restored) restoredId = restored.id;
       data = current;
       render();
+      if (body?.action === 'timer' && selected === active) {
+        pendingTimer = body;
+        result.textContent = 'Waiting for the server to update its timer…';
+      }
+      if (pendingTimer) {
+        const room = current.rooms.find(room => room.id === pendingTimer.id);
+        if (room?.status !== 'running' || pendingTimer.timerToken !== room.timerToken) {
+          result.textContent = room?.status !== 'running' ? 'Server is no longer running.' :
+            room.expires ? room.name + ' will save and stop ' + when(room.expires) + '.' :
+            room.name + ' will run until stopped.';
+          pendingTimer = undefined;
+        }
+      }
       if (active && (body || !actionProblem || !game())) problem(game() ? '' : 'This game is unavailable on the host PC.', !game());
       if (!body || selected !== active) return;
       if (body.action === 'join') {
@@ -400,6 +431,8 @@ window.dedicatedPanel = (() => {
         } else {
           result.textContent = 'Copy restored. Find “' + body.name + '” in Your worlds and choose Resume world.';
         }
+      } else if (body.action === 'timer') {
+        return;
       } else if (body.action === 'profile') {
         resetProfile();
         result.textContent = 'Saved ' + body.name + '. Choose Resume world under Your worlds to start it.';
@@ -690,6 +723,12 @@ window.dedicatedPanel = (() => {
     }
     const withdraw = action === 'stop' && room.status === 'pending';
     if (!action || !(data.owner || withdraw)) return;
+    if (action === 'timer') {
+      const minutes = Number(button.dataset.minutes);
+      if (minutes && !window.confirm('Save and stop ' + room.name + ' in ' + button.textContent +
+          '? Players will disconnect.' + (active === 'palworld' ? ' Harbor waits up to 65 seconds for an autosave.' : ''))) return;
+      return update({action,id,minutes,timerToken:room.timerToken});
+    }
     if (action === 'edit' || action === 'template') {
       resetProfile();
       editing = action === 'edit' ? room.id : '';
@@ -734,6 +773,7 @@ window.dedicatedPanel = (() => {
     clearSteam();
     steam.hidden = true;
     active = id;
+    pendingTimer = undefined;
     panel.hidden = !active;
     clearInterval(timer);
     if (!active) return;

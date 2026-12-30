@@ -71,6 +71,12 @@ type Service struct {
 	lock     *os.File
 }
 
+// Detect a vanished peer well within hostGrace, including on otherwise idle
+// games. TCP probes leave the unframed game protocol untouched.
+var relayKeepAlive = net.KeepAliveConfig{
+	Enable: true, Idle: 10 * time.Second, Interval: 5 * time.Second, Count: 3,
+}
+
 func Start(root, bind, advertise string) (*Service, error) {
 	return startService(root, bind, "", advertise, false)
 }
@@ -96,7 +102,8 @@ func startWithGate(root, bind, also, advertise string, public bool, gate *minecr
 	if e := os.MkdirAll(root, 0700); e != nil {
 		return nil, e
 	}
-	raw, e := net.Listen("tcp4", bind)
+	lc := net.ListenConfig{KeepAliveConfig: relayKeepAlive}
+	raw, e := lc.Listen(context.Background(), "tcp4", bind)
 	if e != nil {
 		return nil, e
 	}
@@ -111,7 +118,7 @@ func startWithGate(root, bind, also, advertise string, public bool, gate *minecr
 		}
 	}()
 	if also != "" {
-		if second, e = net.Listen("tcp4", also); e != nil {
+		if second, e = lc.Listen(context.Background(), "tcp4", also); e != nil {
 			second = nil
 			return nil, fmt.Errorf("Cannot open the second address: %w", e)
 		}
@@ -359,6 +366,7 @@ type packet struct {
 }
 
 func (s *Service) handle(ctx context.Context, c net.Conn) {
+	setRelayTimeout(c)
 	c.SetDeadline(time.Now().Add(8 * time.Second))
 	var p packet
 	if read(c, &p, 8192) != nil {
@@ -516,8 +524,12 @@ func dialPinned(ctx context.Context, address, pin string) (net.Conn, error) {
 		}
 		return nil
 	}}
-	d := tls.Dialer{Config: config, NetDialer: &net.Dialer{Timeout: dialLimit}}
-	return d.DialContext(ctx, "tcp4", address)
+	d := tls.Dialer{Config: config, NetDialer: &net.Dialer{Timeout: dialLimit, KeepAliveConfig: relayKeepAlive}}
+	conn, err := d.DialContext(ctx, "tcp4", address)
+	if err == nil {
+		setRelayTimeout(conn)
+	}
+	return conn, err
 }
 func (l login) call(q Request) (View, error) { return l.ask(context.Background(), q) }
 func (l login) ask(ctx context.Context, q Request) (View, error) {
@@ -542,6 +554,7 @@ func (l login) exchange(ctx context.Context, c net.Conn, q Request) (View, error
 	defer stop()
 	c.SetDeadline(time.Now().Add(6 * time.Second))
 	var v View
+	q.PrismPlayer = "" // Never forward a local launcher choice to the community.
 	e := frame(c, packet{l.Token, q})
 	if e == nil {
 		e = read(c, &v, 16<<20)

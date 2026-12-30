@@ -60,6 +60,9 @@ func (w World) directory(root string) string {
 	return filepath.Join(root, "world-"+w.ID)
 }
 
+// ValidWorldTitle lets backup imports validate a name before copying world data.
+func ValidWorldTitle(name string) bool { return validTitle(name) }
+
 func validTitle(name string) bool {
 	return len([]rune(name)) <= 60 && strings.TrimSpace(name) != "" && strings.IndexFunc(name, func(r rune) bool { return !unicode.IsPrint(r) || strings.ContainsRune("\\&", r) }) == -1
 }

@@ -10,6 +10,9 @@ import ipaddress
 import json
 from pathlib import Path
 import re
+import shlex
+import shutil
+import sys
 import subprocess
 
 
@@ -179,3 +182,162 @@ def restore(saved: dict):
         if all(current[key] == saved.get(key) for key in ("interface", "address", "subnet")):
             return current
     raise ValueError("Saved network changed. Choose your home network again.")
+
+
+# Firewall changes are deliberately terminal-only. No browser route supplies
+# arguments or approval, and no Harbor script ever runs with elevated rights.
+_SUDO = ("/usr/bin/sudo", "--")
+_FIREWALL = "/usr/bin/firewall-cmd"
+
+
+def _command(args):
+    try:
+        zone_query = args[0] == _FIREWALL and args[-1].startswith("--get-zone-of-interface=")
+        result = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT if zone_query else None,
+                                env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"},
+                                timeout=90 if args[0] == _SUDO[0] else 5, text=True)
+    except subprocess.TimeoutExpired:
+        raise ValueError("Firewall command timed out.") from None
+    return result.returncode, result.stdout.strip()
+
+
+def _active_zone(net):
+    result = _command((_FIREWALL, "--get-zone-of-interface=" + net["interface"]))
+    if result[1] == "no zone" and result[0] in (0, 1, 2):
+        return _command((_FIREWALL, "--get-default-zone"))
+    return result
+
+
+def _firewall(net):
+    """Inspect only. firewalld can report its active zone without sudo."""
+    if Path(_FIREWALL).is_file() and _command((_FIREWALL, "--state")) == (0, "running"):
+        code, zone = _active_zone(net)
+        if code or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}", zone):
+            raise ValueError("Could not determine the active firewall zone.")
+        if zone in ("trusted", "drop", "block"):
+            print("This zone has an explicit trust or blocking policy. Review it in your firewall settings.")
+            return
+        print("firewalld · zone", zone, "· temporary rules expire after four hours.")
+        return _FIREWALL, zone
+    ufw = shutil.which("ufw", path="/usr/sbin:/usr/bin")
+    if not ufw:
+        print("No running firewalld or installed UFW found. Check this PC’s firewall settings.")
+        return
+    status = (*_SUDO, ufw, "status")
+    print(shlex.join(status))
+    if input("Type check to read UFW status with administrator permission, or Enter to cancel. ").strip() != "check":
+        return
+    code, report = _command(status)
+    if code or report.partition("\n")[0] != "Status: active":
+        print("UFW is inactive or unavailable. No rules requested.")
+        return
+    print("UFW rules stay active until removed. Save the undo commands if you add rules.")
+    return ufw, report
+
+
+def _rule(net, firewall, protocol, port):
+    """Return exact add and undo commands. Skip known matches and unresolved checks."""
+    tool, state = firewall
+    ip, subnet, nic = net["address"], net["subnet"], net["interface"]
+    if tool == _FIREWALL:
+        base = (tool, "--zone=" + state)
+        rich = (f'rule family="ipv4" source address="{subnet}" destination address="{ip}" '
+                f'port port="{port}" protocol="{protocol}" accept')
+        for query in (f"--query-port={port}/{protocol}", "--query-rich-rule=" + rich):
+            code, _ = _command((*base, query))
+            if code == 0:
+                return
+            if code != 1:
+                raise ValueError("Could not check the existing rule.")
+        return ((*_SUDO, *base, "--add-rich-rule=" + rich, "--timeout=4h"),
+                (*_SUDO, *base, "--remove-rich-rule=" + rich))
+    for line in state.splitlines():
+        # UFW status columns are To, Action, From. Leave matching explicit denials alone too.
+        rule = " ".join(line.partition("#")[0].split())
+        match = re.fullmatch(r"(.+?) (ALLOW|DENY|REJECT|LIMIT)(?: IN)? (\S+)", rule)
+        if match and match[3] in (subnet, "Anywhere"):
+            if any(match[1] == f"{dest}{port}/{protocol}{interface}"
+                   for dest in ("", ip + " ") for interface in ("", " on " + nic)):
+                return
+    args = ("allow", "in", "on", nic, "proto", protocol, "from", subnet, "to", ip, "port", str(port))
+    return (*_SUDO, tool, *args), (*_SUDO, tool, "delete", *args)
+
+
+def review_firewall(saved, listeners, stopped):
+    """Run only on the desktop launcher's input thread, after typing firewall."""
+    if not sys.stdin.isatty() or not sys.stdout.isatty() or stopped.is_set():
+        return
+    net = restore(saved)
+    if ipaddress.IPv4Network(net["subnet"]).prefixlen < 16:
+        print("This subnet is very large. Review individual player addresses in your firewall settings.")
+        return
+    ports = listeners(net["address"])
+    print(f"Incoming connections from {net['subnet']} to {net['address']} on {net['interface']}.")
+    firewall = _firewall(net)
+    if not firewall:
+        return
+    print("Review only if players cannot connect. Matching rules are skipped. Other policies may still block traffic.")
+    for label, protocol, port in ports:
+        commands = _rule(net, firewall, protocol, port)
+        if not commands:
+            continue
+        add, undo = commands
+        print(f"{label} · {protocol.upper()} {port}\n{shlex.join(add)}")
+        answer = input("Type allow to apply this rule, Enter to skip or q to quit. ").strip()
+        if answer == "q":
+            break
+        if answer != "allow":
+            continue
+        # DHCP, a new game session or a different zone can invalidate a pending approval.
+        tool, state = firewall
+        if tool == _FIREWALL:
+            if _active_zone(net) != (0, state):
+                print("Firewall zone changed. Check the current rules again.")
+                return
+        else:
+            code, state = _command((*_SUDO, tool, "status"))
+            if code or state.partition("\n")[0] != "Status: active":
+                print("UFW is inactive or unavailable. Stopping here.")
+                return
+        if (_rule(net, (tool, state), protocol, port) != commands or stopped.is_set()
+                or restore(saved) != net or (label, protocol, port) not in listeners(net["address"])):
+            print("The firewall, network or server changed. Check the current rules again.")
+            return
+        code, _ = _command(add)
+        if code:
+            print("Could not apply this rule. Check administrator permission and the firewall settings.")
+            return
+        print("Firewall accepted the command. To remove this rule later, run", shlex.join(undo))
+    print("Review finished. Ask a player on your home network to try connecting again.")
+
+
+def check_listeners(saved, listeners):
+    """Show only the current Harbor endpoints. No probes or privilege changes."""
+    net = restore(saved)
+    ip = net["address"]
+    targets = listeners(ip)
+    sockets = {}
+    for label, protocol, port in targets:
+        if protocol not in sockets:
+            try:
+                code, rows = _command(("/usr/bin/ss", "-H", "-4", "-ln" + protocol[0]))
+            except (OSError, ValueError):
+                code, rows = 1, ""
+            sockets[protocol] = None if code else {
+                fields[3] for row in rows.splitlines() if len(fields := row.split()) >= 5
+            }
+        bound = sockets[protocol]
+        if bound is None:
+            status = "Could not read local sockets. Check that ss is installed."
+        elif {f"{ip}:{port}", f"0.0.0.0:{port}", f"*:{port}"} & bound:
+            status = "Port open locally. Test from a second device."
+        elif f"127.0.0.1:{port}" in bound:
+            status = "Only a loopback listener was found. Check the server address."
+        else:
+            status = "No matching IPv4 listener. Wait for startup and check the server log."
+        print(f"{label} · {protocol.upper()} {ip}:{port} · {status}")
+    if not targets:
+        print("Start a game or enable home sharing first.")
+    else:
+        print("Local ports do not confirm LAN access. If another device times out, check guest Wi-Fi isolation and type firewall to review rules.")

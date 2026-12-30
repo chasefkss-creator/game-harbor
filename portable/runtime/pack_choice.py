@@ -51,6 +51,9 @@ def _source(h, row):
     # The link is built only from the identity in the content-addressed
     # manifest. Never take a URL, launch argument or file path from a client.
     _, meta = runtimes._load(h.root, row["revision"])
+    if meta.get("technic"):
+        pin = runtimes.technic_server.SERVERS[meta["project"]]
+        return dict(row, project=meta["project"], release=pin.release, syncCode="", url=pin.page)
     if "custom" in meta:
         import workshop
         workshop.download(h.root, meta["custom"], meta["pack"])

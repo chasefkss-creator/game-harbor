@@ -154,7 +154,7 @@ func (b *bridge) forwardUDP(ctx context.Context, l login, id string) {
 // returns true if that never worked. first is cleared once it is sent.
 func (b *bridge) udpSession(ctx context.Context, l login, id string, first *datagram) bool {
 	b.dialling()
-	remote, explains, refused := l.stream(ctx, id)
+	remote, explains, refused := b.stream(ctx, l, id)
 	if remote == nil {
 		b.refused(refused)
 		return true
@@ -184,6 +184,11 @@ func (b *bridge) udpSession(ctx context.Context, l login, id string, first *data
 			silence = timer.C
 		}
 		write := func(d datagram) bool {
+			// A blocked dial or write may have outlasted the packet's useful
+			// lifetime. Don't replay old game input on the new connection.
+			if b.guest && time.Since(d.at) > b.pace.fresh {
+				return true
+			}
 			remote.SetWriteDeadline(time.Now().Add(8 * time.Second))
 			last.Store(int64(time.Since(opened)))
 			_, e := remote.Write(d.frame)
@@ -257,6 +262,11 @@ func (b *bridge) receive(remote net.Conn, arrived func()) bool {
 		}
 		if _, e := io.ReadFull(remote, buf[:n]); e != nil {
 			return false
+		}
+		// A stopped world can release this UDP port to a passwordless game
+		// before the next community poll. Recheck the exact local launch.
+		if b.localReady != nil && !b.localReady() {
+			return true
 		}
 		arrived()
 		if b.seen != nil {

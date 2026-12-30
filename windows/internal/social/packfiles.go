@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -274,7 +275,7 @@ func managedPackJava(raw string) bool {
 		raw = strings.ReplaceAll(raw, "\\\\", "\\")
 	}
 	version := filepath.Base(filepath.Dir(filepath.Dir(filepath.FromSlash(raw))))
-	if managedRuntime.MatchString(version) {
+	if managedRuntime.MatchString(version) || version == "jre-legacy" {
 		expected := filepath.Join(base, version, "bin", exe)
 		if filepath.FromSlash(raw) != expected {
 			return false
@@ -584,7 +585,166 @@ func packRuntimeState(name string) bool {
 }
 
 func reusablePack(ctx context.Context, dir *os.Root, plan packPlan) bool {
+	return checkPack(ctx, dir, plan, false)
+}
+
+// Retire before cleanup. A failure to detach is fatal, but a failure to
+// deduplicate must leave the detached files intact and never block play.
+func retireFabric(ctx context.Context, root *os.Root, id string, entries []fs.DirEntry) error {
+	old := filepath.Join(id, "minecraft", ".fabric")
+	st, err := root.Lstat(old)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !st.IsDir() {
+		return invalidPack
+	}
+	prefix := ".retired-fabric-" + id + "-"
+	name := prefix + rand.Text()
+	if err := root.Rename(old, name); err != nil {
+		return err
+	}
+	current := fabricDir(root, name)
+	if current == nil {
+		return nil
+	}
+	// Compare only with this profile's earlier retirements. Never modify
+	// those folders, or inspect legacy folders without a profile ID.
+	budget := fabricBudget{files: 16_384, bytes: 1 << 30}
+	for _, entry := range entries {
+		suffix, ok := strings.CutPrefix(entry.Name(), prefix)
+		if !ok || !packIDSuffix.MatchString(suffix) || !entry.IsDir() {
+			continue
+		}
+		if ctx.Err() != nil || budget.files <= 0 || budget.bytes <= 0 {
+			break
+		}
+		if prior := fabricDir(root, entry.Name()); prior != nil {
+			budget.pruneCopies(ctx, current, prior, ".")
+			prior.Close()
+		}
+	}
+	current.Close()
+	if after, err := root.Lstat(name); err == nil && os.SameFile(st, after) {
+		root.Remove(name) // only succeeds for an empty directory
+	}
+	return nil
+}
+
+// Open one directory component at a time, refusing even internal links.
+func fabricDir(parent *os.Root, name string) *os.Root {
+	st, err := parent.Lstat(name)
+	if err != nil || !st.IsDir() {
+		return nil
+	}
+	dir, err := parent.OpenRoot(name)
+	if err != nil {
+		return nil
+	}
+	if actual, err := dir.Stat("."); err != nil || !os.SameFile(st, actual) {
+		dir.Close()
+		return nil
+	}
+	return dir
+}
+
+// Bound both directory scans and hashing across all earlier retirements.
+type fabricBudget struct {
+	files int
+	bytes int64
+}
+
+func (budget *fabricBudget) pruneCopies(ctx context.Context, current, prior *os.Root, subdir string) {
+	if budget.files <= 0 {
+		return
+	}
+	dir, err := current.Open(".")
+	if err != nil {
+		return
+	}
+	entries, err := dir.ReadDir(budget.files)
+	dir.Close()
+	if err != nil {
+		return
+	}
+	budget.files -= len(entries)
+	for _, entry := range entries {
+		if ctx.Err() != nil || budget.bytes <= 0 {
+			return
+		}
+		name := entry.Name()
+		if entry.IsDir() {
+			if subdir != "remappedJars" && !(subdir == "." && (name == "processedMods" || name == "remappedJars")) {
+				continue
+			}
+			next := fabricDir(current, name)
+			if next == nil {
+				continue
+			}
+			if prev := fabricDir(prior, name); prev != nil {
+				budget.pruneCopies(ctx, next, prev, path.Join(subdir, name))
+				prev.Close()
+			}
+			st, err := next.Stat(".")
+			next.Close()
+			if after, e := current.Lstat(name); e == nil && err == nil && os.SameFile(st, after) {
+				current.Remove(name) // empty cache directories only
+			}
+			continue
+		}
+		if path.Ext(name) == ".jar" && (subdir == "processedMods" || path.Dir(subdir) == "remappedJars") {
+			budget.pruneJar(ctx, current, prior, name)
+		}
+	}
+}
+
+func (budget *fabricBudget) pruneJar(ctx context.Context, current, prior *os.Root, name string) {
+	a, e1 := current.Lstat(name)
+	b, e2 := prior.Lstat(name)
+	if e1 != nil || e2 != nil || !a.Mode().IsRegular() || !b.Mode().IsRegular() || a.Size() != b.Size() || a.Size() > 256<<20 {
+		return
+	}
+	budget.bytes -= a.Size()
+	if budget.bytes < 0 {
+		return
+	}
+	digest := func(dir *os.Root, st os.FileInfo) string {
+		f, err := dir.Open(name)
+		if err != nil {
+			return ""
+		}
+		defer f.Close()
+		if actual, err := f.Stat(); err != nil || !os.SameFile(st, actual) {
+			return ""
+		}
+		return cacheDigest(f, st.Size())
+	}
+	unchanged := func(dir *os.Root, st os.FileInfo) bool {
+		after, err := dir.Lstat(name)
+		return err == nil && os.SameFile(st, after) && after.Size() == st.Size() && after.ModTime().Equal(st.ModTime())
+	}
+	if sum := digest(current, a); sum != "" && sum == digest(prior, b) && ctx.Err() == nil && unchanged(prior, b) && unchanged(current, a) {
+		current.Remove(name)
+	}
+}
+
+// Direct play rebuilds Fabric's generated jars outside the reviewed plan.
+// Only ignore that directory when the caller detaches it before reuse.
+func checkPack(ctx context.Context, dir *os.Root, plan packPlan, direct bool) bool {
+	return inspectPack(ctx, dir, plan, direct, nil)
+}
+
+// Use the installer's exact reuse policy for the review. When collecting
+// differences, keep scanning after ordinary mismatches but never follow a link.
+func inspectPack(ctx context.Context, dir *os.Root, plan packPlan, direct bool, report *packCheck) bool {
 	matched := 0
+	var seen map[string]bool
+	if report != nil {
+		seen = make(map[string]bool, len(plan))
+	}
 	cache := map[string]bool{}
 	var cached int64
 	err := fs.WalkDir(dir.FS(), ".", func(name string, d fs.DirEntry, err error) error {
@@ -598,6 +758,9 @@ func reusablePack(ctx context.Context, dir *os.Root, plan packPlan) bool {
 			return invalidPack
 		}
 		if d.IsDir() {
+			if direct && name == "minecraft/.fabric" {
+				return fs.SkipDir
+			}
 			if name == "." || name == "minecraft" || strings.HasPrefix(name, "minecraft/") {
 				return nil
 			}
@@ -633,7 +796,7 @@ func reusablePack(ctx context.Context, dir *os.Root, plan packPlan) bool {
 				return nil
 			}
 			if strings.HasSuffix(strings.ToLower(name), ".jar") || strings.HasSuffix(strings.ToLower(name), ".jar.disabled") {
-				return invalidPack
+				return report.difference("Extra", name)
 			}
 			if strings.HasPrefix(name, "minecraft/logs/") || strings.HasPrefix(name, "minecraft/screenshots/") || strings.HasPrefix(name, "minecraft/saves/") {
 				return nil
@@ -643,10 +806,13 @@ func reusablePack(ctx context.Context, dir *os.Root, plan packPlan) bool {
 			}
 		} else {
 			matched++
+			if report != nil {
+				seen[name] = true
+			}
 		}
 		if file.remote != nil {
 			if !copyPackLocal(ctx, dir, name, file.remote, io.Discard) {
-				return invalidPack
+				return report.difference("Changed or unreadable", name)
 			}
 			return nil
 		}
@@ -666,30 +832,81 @@ func reusablePack(ctx context.Context, dir *os.Root, plan packPlan) bool {
 			return nil
 		}
 		if !samePackMetadata(name, b, file.data) {
-			return invalidPack
+			return report.difference("Changed", name)
 		}
 		return nil
 	})
+	if report != nil && err == nil {
+		for _, name := range slices.Sorted(maps.Keys(plan)) {
+			if !seen[name] {
+				report.difference("Missing", name)
+			}
+		}
+		if report.Differences > 0 {
+			return false
+		}
+	}
 	return err == nil && matched == len(plan) && verifyPackCache(ctx, dir, plan, cache)
 }
 
-func fetchPackFile(ctx context.Context, client *http.Client, e *packcheck.Entry, dst io.Writer) (bool, error) {
+// A partial download belongs only to this open staging file. On a retry
+// rehash the existing bytes together with the response before caching anything.
+func fetchPackFile(ctx context.Context, client *http.Client, e *packcheck.Entry, dst *os.File) (bool, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, e.Downloads[0], nil)
 	if err != nil {
 		return false, invalidPack
 	}
+	reset := func() error {
+		if err := dst.Truncate(0); err != nil {
+			return err
+		}
+		_, err := dst.Seek(0, 0)
+		return err
+	}
+	offset, err := dst.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return false, err
+	}
+	if offset >= e.Size {
+		if err = reset(); err != nil {
+			return false, err
+		}
+		offset = 0
+	}
 	req.Header.Set("User-Agent", "GameHarbor/0.1 (https://github.com/chasefkss-creator/game-harbor)")
+	req.Header.Set("Accept-Encoding", "identity")
+	if offset > 0 {
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
+	}
 	res, err := client.Do(req)
 	if err != nil {
 		return true, err
 	}
 	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK || res.ContentLength >= 0 && res.ContentLength != e.Size {
-		code := res.StatusCode
-		retry := code == 200 || code == 408 || code == 429 || code >= 500 && code < 600
-		return retry, fmt.Errorf("Modrinth did not return the expected file (HTTP %d).", res.StatusCode)
+	code := res.StatusCode
+	validSize := func(n int64) bool { return res.ContentLength < 0 || res.ContentLength == n }
+	switch {
+	case code == http.StatusOK && validSize(e.Size):
+		if offset > 0 {
+			if err = reset(); err != nil {
+				return false, err
+			}
+		}
+		err = verifyPackStream(ctx, e, res.Body, dst)
+	case offset > 0 && code == http.StatusPartialContent && validSize(e.Size-offset) &&
+		res.Header.Get("Content-Range") == fmt.Sprintf("bytes %d-%d/%d", offset, e.Size-1, e.Size):
+		stream := io.MultiReader(io.NewSectionReader(dst, 0, offset), io.TeeReader(res.Body, dst))
+		err = verifyPackStream(ctx, e, stream, io.Discard)
+	default:
+		badRange := offset > 0 && (code == http.StatusPartialContent || code == http.StatusRequestedRangeNotSatisfiable)
+		if badRange {
+			if err = reset(); err != nil {
+				return false, err
+			}
+		}
+		retry := badRange || code == 200 || code == 408 || code == 429 || code >= 500 && code < 600
+		return retry, fmt.Errorf("Modrinth did not return the expected file (HTTP %d).", code)
 	}
-	err = verifyPackStream(ctx, e, res.Body, dst)
 	var disk *os.PathError
 	return !errors.As(err, &disk), err
 }
@@ -905,7 +1122,7 @@ func (c *packRetry) keep(ctx context.Context, stage *os.Root, name string, e *pa
 }
 
 func stagePackFile(ctx context.Context, client *http.Client, stage, root *os.Root, candidates []string, name string, e *packcheck.Entry, retryCache *packRetry) (err error) {
-	dst, err := stage.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	dst, err := stage.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
 	}
@@ -938,7 +1155,7 @@ func stagePackFile(ctx context.Context, client *http.Client, stage, root *os.Roo
 			return err
 		}
 	}
-	// Retry only this file, from byte zero and with fresh hashes. Never retry a
+	// Resume only this file and verify both hashes from byte zero. Never retry a
 	// redirect, a permanent HTTP failure, a disk failure, or a cancelled job.
 	for attempt := 0; ; attempt++ {
 		retry, downloadErr := fetchPackFile(ctx, client, e, dst)
@@ -954,17 +1171,11 @@ func stagePackFile(ctx context.Context, client *http.Client, stage, root *os.Roo
 			return ctx.Err()
 		case <-time.After((250 * time.Millisecond) << (2 * attempt)):
 		}
-		if err = dst.Truncate(0); err != nil {
-			return err
-		}
-		if _, err = dst.Seek(0, 0); err != nil {
-			return err
-		}
 	}
 }
 
-// Used only as a suggestion in the profile picker. Reuse still requires
-// full file validation, or explicit manual selection and confirmation.
+// Prefer the most recently used profile for this release. A damaged instance
+// can still be reviewed by its managed name, but never reused on that basis.
 func previousProfile(instances, digest string) string {
 	if !filepath.IsAbs(instances) || !packHashFormat.MatchString(digest) {
 		return ""
@@ -977,7 +1188,7 @@ func previousProfile(instances, digest string) string {
 	entries, _ := fs.ReadDir(root.FS(), ".")
 	prefix := "GameHarbor-" + digest[:16] + "-"
 	var newest time.Time
-	var recent string
+	var recent, damaged string
 	for _, d := range entries {
 		name := d.Name()
 		if !d.IsDir() || !strings.HasPrefix(name, prefix) || !packIDSuffix.MatchString(name[len(prefix):]) {
@@ -991,8 +1202,13 @@ func previousProfile(instances, digest string) string {
 		if err == nil && cfg.Mode().IsRegular() && cfg.ModTime().After(newest) && string(prismSmall(dir, "harbor.sha512")) == digest {
 			newest = cfg.ModTime()
 			recent = name
+		} else if recent == "" {
+			damaged = name
 		}
 		dir.Close()
+	}
+	if recent == "" {
+		return damaged
 	}
 	return recent
 }
@@ -1002,11 +1218,15 @@ func installClientPack(ctx context.Context, client *http.Client, instances, game
 }
 
 func installClientPackWithRetry(ctx context.Context, client *http.Client, instances, game string, info *packcheck.ReviewInfo, progress func(int, int), home string) (string, error) {
-	id, err := installClientAttempt(ctx, client, instances, game, info, progress, home)
+	return installPackWithRetry(ctx, client, instances, game, info, progress, home, false)
+}
+
+func installPackWithRetry(ctx context.Context, client *http.Client, instances, game string, info *packcheck.ReviewInfo, progress func(int, int), home string, direct bool) (string, error) {
+	id, err := installClientAttempt(ctx, client, instances, game, info, progress, home, direct)
 	if home != "" && ctx.Err() == nil && retryDiskFull(err) {
 		// Free-space checks are advisory. The failed attempt has now removed
 		// its stage and released cached blobs. Retry just once without caching.
-		id, err = installClientAttempt(ctx, client, instances, game, info, progress, "")
+		id, err = installClientAttempt(ctx, client, instances, game, info, progress, "", direct)
 	}
 	if retryDiskFull(err) {
 		return "", fmt.Errorf("Free some disk space and try again. %w", err)
@@ -1014,7 +1234,7 @@ func installClientPackWithRetry(ctx context.Context, client *http.Client, instan
 	return id, err
 }
 
-func installClientAttempt(ctx context.Context, client *http.Client, instances, game string, info *packcheck.ReviewInfo, progress func(int, int), home string) (id string, resultErr error) {
+func installClientAttempt(ctx context.Context, client *http.Client, instances, game string, info *packcheck.ReviewInfo, progress func(int, int), home string, direct bool) (id string, resultErr error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -1063,12 +1283,17 @@ func installClientAttempt(ctx context.Context, client *http.Client, instances, g
 		if e != nil {
 			continue
 		}
-		ok := reusablePack(ctx, dir, plan)
+		ok := checkPack(ctx, dir, plan, direct)
 		dir.Close()
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
 		if ok {
+			if direct {
+				if e := retireFabric(ctx, root, entry.Name(), entries); e != nil {
+					return "", e
+				}
+			}
 			progress(len(downloads), len(downloads))
 			if ctx.Err() != nil {
 				return "", ctx.Err()

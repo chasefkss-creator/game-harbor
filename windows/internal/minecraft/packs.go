@@ -53,6 +53,9 @@ func validURL(u string) bool {
 var clientReleaseID = regexp.MustCompile("^[A-Za-z0-9]{8}[.][A-Za-z0-9]{8}$")
 
 func (p Pack) validate() error {
+	if p.technic() != nil {
+		return nil // An exact built-in release with its own pinned archive.
+	}
 	if p.ClientRelease != "" && (!clientReleaseID.MatchString(p.ClientRelease) || p.LoaderFamily != "" || p.Loader != "" || len(p.Mods) != 0 || p.SyncCode != "") {
 		return errors.New("A client pack must use a matching vanilla server.")
 	}
@@ -537,6 +540,9 @@ func verifiedSide(dir, name string, m Mod, wantClient bool) ([]byte, bool) {
 func preparePack(ctx context.Context, dir string, p Pack) error {
 	if err := p.validate(); err != nil {
 		return err
+	}
+	if server := p.technic(); server != nil {
+		return server.prepare(ctx, dir)
 	}
 	r, _ := FindRelease(p.Game)
 	if p.loaderRelease() == nil {

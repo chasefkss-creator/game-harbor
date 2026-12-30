@@ -149,7 +149,7 @@ func legacyJarsOK(dir string) bool {
 	return true
 }
 
-func prepareLegacyJars(ctx context.Context, source, dest string) error {
+func prepareLegacyLogging(ctx context.Context, source string) error {
 	// Forge 36 resolves these libraries through its launcher's fixed manifest.
 	for name, digest := range legacyLogging {
 		link := "https://repo.maven.apache.org/maven2/org/apache/logging/log4j/" + name + "/2.25.6/" + name + "-2.25.6.jar"
@@ -157,6 +157,12 @@ func prepareLegacyJars(ctx context.Context, source, dest string) error {
 			func(b []byte) bool { return fmt.Sprintf("%x", sha256.Sum256(b)) == digest }); err != nil {
 			return fmt.Errorf("Could not verify the updated Forge logging libraries: %w", err)
 		}
+	}
+	return nil
+}
+func prepareLegacyJars(ctx context.Context, source, dest string) error {
+	if err := prepareLegacyLogging(ctx, source); err != nil {
+		return err
 	}
 	if !legacyJarsOK(source) {
 		return errors.New("The legacy Forge launcher or Minecraft server failed verification.")

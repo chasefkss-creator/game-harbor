@@ -96,6 +96,9 @@ func tcpGame(t *testing.T, serve func(net.Conn)) net.Listener {
 
 // javaGame answers a status request, and fails the test on anything else.
 func javaGame(t *testing.T, status func() string) net.Listener {
+	return javaGameAt(t, ".play.example.org", status)
+}
+func javaGameAt(t *testing.T, suffix string, status func() string) net.Listener {
 	return tcpGame(t, func(c net.Conn) {
 		host, replay, e := minecraftHello(c)
 		if e != nil {
@@ -105,7 +108,7 @@ func javaGame(t *testing.T, status func() string) net.Listener {
 		size, _ := binary.ReadUvarint(in)
 		in.Discard(int(size))
 		var ask [2]byte
-		if _, e = io.ReadFull(in, ask[:]); e != nil || ask != [2]byte{1, 0} || !strings.HasSuffix(host, ".play.example.org") {
+		if _, e = io.ReadFull(in, ask[:]); e != nil || ask != [2]byte{1, 0} || !strings.HasSuffix(host, suffix) {
 			t.Errorf("not a status request: %q %v %v", host, ask, e)
 			return
 		}
@@ -495,4 +498,29 @@ func TestGuestCheckLiveTerraria(t *testing.T) {
 	c, s, _ := checkHost(t, room)
 	wantCheck(t, waitCheck(t, c, room, "poll"), checkOK, "")
 	slotsFree(t, s)
+}
+
+func TestJoinGameCount(t *testing.T) {
+	ln := javaGameAt(t, "127.0.0.1", func() string { return `{"players":{"online":2,"max":8,"sample":[{"name":"private"}]}}` })
+	b := &bridge{guest: true, minecraft: true, listener: ln}
+	c := Client{streams: map[string]*bridge{"accepted": b}}
+	for _, id := range []string{"", "127.0.0.1:25565", "expired"} {
+		if _, err := c.Handle(Request{Op: "gameStatus", ID: id}, nil); err == nil {
+			t.Fatal("accepted unowned target")
+		}
+	}
+	q := Request{Op: "gameStatus", ID: "accepted"}
+	v, err := c.Handle(q, nil)
+	if err != nil || v.PlayerCount != "2 / 8 players" || v.Connection != "online" {
+		t.Fatal(v, err)
+	}
+	b.state = linkReady
+	if _, err = c.Handle(q, nil); err == nil {
+		t.Fatal("interrupted a game")
+	}
+	b.state = linkWaiting
+	b.minecraft = false
+	if _, err = c.Handle(q, nil); err == nil {
+		t.Fatal("contacted another game")
+	}
 }

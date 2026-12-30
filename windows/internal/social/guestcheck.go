@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -322,7 +323,11 @@ func localJava(ctx context.Context, p guestPort) (javaStatus, bool, error) {
 	return v, true, e
 }
 
-func askJava(c net.Conn, address string) (v javaStatus, _ error) {
+func askJava(c net.Conn, address string) (javaStatus, error) {
+	return askJavaCount(c, address, nil)
+}
+
+func askJavaCount(c net.Conn, address string, count *string) (v javaStatus, _ error) {
 	host, port, e := net.SplitHostPort(address)
 	if e != nil {
 		return v, e
@@ -367,8 +372,14 @@ func askJava(c net.Conn, address string) (v javaStatus, _ error) {
 	if all == nil {
 		return v, denied
 	}
-	var players struct{ Max json.RawMessage }
+	var players struct{ Max, Online json.RawMessage }
 	json.Unmarshal(all["players"], &players)
+	if count != nil {
+		var max, online *int
+		if json.Unmarshal(players.Max, &max) == nil && json.Unmarshal(players.Online, &online) == nil && max != nil && online != nil && *max > 0 && *max <= 1000000 && *online >= 0 && *online <= 1000000 {
+			*count = fmt.Sprintf("%d / %d players", *online, *max)
+		}
+	}
 	return javaStatus{string(all["version"]), string(all["description"]), string(players.Max)}, nil
 }
 

@@ -17,7 +17,9 @@ import uuid
 
 import story_photos
 
-INSTANCES = Path.home().resolve() / ".local/share/PrismLauncher/instances"
+_data_home = Path(os.environ.get("XDG_DATA_HOME", ""))
+INSTANCES = (_data_home.resolve() if _data_home.is_absolute() else Path.home().resolve() / ".local/share") / "PrismLauncher/instances"
+FLATPAK = Path.home().resolve() / ".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher"
 BACKUPS = Path.home().resolve() / ".local/state/game-harbor/prism-backups"
 PROC = Path("/proc")
 LOCK = threading.Lock()
@@ -29,13 +31,15 @@ LOADERS = {"net.fabricmc.fabric-loader": "fabric", "net.minecraftforge": "forge"
            "net.neoforged.neoforge": "neoforge", "org.quiltmc.quilt-loader": "quilt"}
 SECTIONS = {"resources": "resourcepacks", "shaders": "shaderpacks",
             "worlds": "saves", "screenshots": "screenshots"}
+REPORT = re.compile(r"crash-\d{4}-\d\d-\d\d_\d\d\.\d\d\.\d\d-(?:client|server)\.txt")
 COPY_LIMIT = 1536 * 1024 * 1024
+SETTINGS_ITEMS, SETTINGS_BYTES, SETTINGS_FILE = 8192, 256 << 20, 32 << 20
 DIR_FLAGS = os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW
 READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
 CREATE_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
 
 
-def _busy():
+def _busy(*, allow_launcher=False):
     """Prism can write cached settings on exit. Ignore unrelated Java servers."""
     try:
         for proc in PROC.iterdir():
@@ -45,7 +49,7 @@ def _busy():
                 if proc.stat().st_uid != os.getuid():
                     continue
                 name = (proc / "comm").read_text().strip().lower()
-                if name.startswith("prismlauncher"):
+                if name.startswith("prismlauncher") and not allow_launcher:
                     return "Close Prism Launcher before making changes."
                 if name in ("java", "javaw", "minecraft"):
                     root = str(INSTANCES) + "/"
@@ -59,8 +63,8 @@ def _busy():
     return ""
 
 
-def _idle():
-    reason = _busy()
+def _idle(*, allow_launcher=False):
+    reason = _busy(allow_launcher=True) if allow_launcher else _busy()
     if reason:
         raise ValueError(reason)
 
@@ -139,7 +143,10 @@ def _metadata(path):
     result = {}
     try:
         with _directory(path / ".index") as directory:
-            for name in os.listdir(directory):
+            names = os.listdir(directory)
+            if len(names) > 2048:
+                return result
+            for name in names:
                 if not name.endswith(".pw.toml"):
                     continue
                 try:
@@ -148,7 +155,7 @@ def _metadata(path):
                     values = [entry.get(k, "") for k in ("filename", "name", "x-prismlauncher-version-number")]
                     if all(isinstance(v, str) for v in values):
                         result[values[0]] = values[1][:150], values[2][:80]
-                except (OSError, ValueError):
+                except (OSError, ValueError, RecursionError):
                     continue
     except (OSError, ValueError):
         pass
@@ -192,13 +199,40 @@ def _version(directory):
 
 
 def game_folder(instance):
-    """Prism uses .minecraft unless only minecraft exists."""
+    """Find the instance game directory."""
     hidden, plain = instance / ".minecraft", instance / "minecraft"
     return hidden if os.path.lexists(hidden) else plain
 
 
+def world_game_folder(instance):
+    if os.path.lexists(instance / "minecraft") and os.path.lexists(instance / ".minecraft"):
+        raise ValueError("This profile has two game folders. Keep one before using its backups.")
+    return game_folder(instance)
+
+
 def _number(value):
     return int(value) if re.fullmatch("[0-9]{1,14}", value) else 0
+
+
+def crash_at(instance, last_launch, now=None):
+    """Crash reports are identified by name and timestamp. Never open them."""
+    launched = last_launch if last_launch >= 10**11 else last_launch * 1000
+    now = int(time.time() * 1000) if now is None else now
+    if not 0 < launched <= now:
+        return 0
+    latest = 0
+    try:
+        game = world_game_folder(instance)
+        with _directory(game / "crash-reports") as folder, os.scandir(folder) as entries:
+            for entry in entries:
+                if REPORT.fullmatch(entry.name):
+                    info = entry.stat(follow_symlinks=False)
+                    stamp = info.st_mtime_ns // 10**6
+                    if _regular(info) and launched <= stamp <= now:
+                        latest = max(latest, stamp)
+    except (OSError, ValueError):
+        pass
+    return latest
 
 
 def _instance(name):
@@ -222,31 +256,177 @@ def _instance(name):
         pass
     revision = _token("instance.cfg", info)
     snapshot = [name, revision, version.pop("manifest", ""), sorted(m["id"] for m in mods)]
+    inventory = hashlib.sha256(json.dumps(snapshot).encode()).hexdigest()
     playable = version["minecraft"] and not linked and cfg.get("InstanceType", "OneSix") == "OneSix"
+    last_played = _number(cfg.get("lastLaunchTime", ""))
     return dict(id=name, name=cfg.get("name") or name, **version,
-                lastPlayed=_number(cfg.get("lastLaunchTime", "")), playTime=_number(cfg.get("totalTimePlayed", "")),
-                hasIcon=bool(cfg.get("iconKey")), linked=linked,
-                playRevision=hashlib.sha256(json.dumps(snapshot).encode()).hexdigest() if playable else "",
+                lastPlayed=last_played, crashAt=crash_at(path, last_played), playTime=_number(cfg.get("totalTimePlayed", "")),
+                hasIcon=bool(cfg.get("iconKey")), hasNotes=_has_notes(raw), linked=linked,
+                inventoryRevision=inventory, playRevision=inventory if playable else "",
                 revision=revision, override=cfg.get("OverrideMemory") == "true",
                 minimum=cfg.get("MinMemAlloc", ""), maximum=cfg.get("MaxMemAlloc", ""),
                 mods=sorted(mods, key=lambda m: m["name"].casefold()))
 
 
-def listing():
-    instances, skipped = [], 0
+def _has_notes(raw):
+    return bool(re.search(rb"(?mi)^notes=[^\r\n]+", raw))
+
+
+def _library_dirs(base):
+    """Read Prism's ordered roots without creating missing folders."""
     try:
-        with _directory(INSTANCES) as directory:
-            names = sorted(os.listdir(directory), key=str.casefold)
-        for name in names:
-            if name.startswith((".", "-", "_")) or not name.isprintable() or any(c in name for c in "\\:"):
-                continue
+        with _directory(base) as folder:
+            raw, _ = _read(folder, "prismlauncher.cfg")
+    except FileNotFoundError:
+        return [base / "instances"]
+    settings = {}
+    for line in raw.decode().splitlines():
+        key, _, value = line.partition("=")
+        if key.strip() in ("InstanceDir", "AdditionalInstanceDirs"):
+            settings[key.strip()] = value.strip().strip('"')
+    roots = [settings.get("InstanceDir") or "instances"]
+    extra = settings.get("AdditionalInstanceDirs")
+    if extra:
+        try:
+            # QSettings escapes the JSON quotes, even for a single root.
+            if r'\"' in extra and not extra.lstrip(' [').startswith('"'):
+                extra = json.loads('"' + extra + '"')
+            values = json.loads(extra)
+            if isinstance(values, list):
+                roots.extend(v for v in values[:64] if isinstance(v, str) and v)
+        except (ValueError, RecursionError):
+            pass
+    def normalize(value):
+        path = Path(os.path.normpath(base / value))
+        home = Path.home()
+        return home.resolve() / path.relative_to(home) if path.is_relative_to(home) else path
+    return list(dict.fromkeys(normalize(value) for value in roots))
+
+
+def _groups(base, primary):
+    for path in (base, primary):
+        try:
+            with _directory(path) as folder:
+                raw, _ = _read(folder, "instgroups.json")
+            data = json.loads(raw)
+            if str(data.get("formatVersion", 1)) != "1":
+                break
+            return {name: group[:120] for group, row in data["groups"].items()
+                    if group.isprintable() and isinstance(row.get("instances"), list)
+                    for name in row["instances"] if isinstance(name, str)}
+        except FileNotFoundError:
+            continue
+        except (KeyError, AttributeError, TypeError, ValueError, OSError, RecursionError):
+            break
+    return {}
+
+
+def require_primary():
+    try:
+        if _library_dirs(INSTANCES.parent)[0] == INSTANCES:
+            return
+    except (ValueError, OSError):
+        pass
+    raise ValueError("Prism’s primary folder changed. Refresh the library and use Open in Prism.")
+
+
+def primary_editor_id(name):
+    require_primary()
+    if (isinstance(name, str) and name.isprintable() and not name.startswith((".", "-", "_"))
+            and not any(c in name for c in "/\\:")):
+        try:
+            with _directory(INSTANCES / name) as folder:
+                _config(_read(folder, "instance.cfg")[0])
+            return name
+        except (OSError, ValueError):
+            pass
+    raise ValueError("Refresh and select an available Prism profile.")
+
+
+def _libraries(*, resolving=False):
+    # Extra folders never enter the editable list. Their IDs are meaningful only
+    # within the owning installation and may be shadowed by an earlier folder.
+    for base, flatpak in ((INSTANCES.parent, False), (FLATPAK, True)):
+        try:
+            with _directory(base):
+                pass
+            roots = _library_dirs(base)
+        except (OSError, ValueError):
+            continue
+        groups = _groups(base, roots[0])
+        seen = set()
+        uncertain = False
+        for index, path in enumerate(roots):
+            editable = not flatpak and not index and path == INSTANCES
+            kind = "Primary" if path == base / "instances" else "Custom primary"
+            label = ("Flatpak" if flatpak else "Native") + " · " + (f"Additional {index}" if index else kind)
+            rows = []
+            library = dict(label=label, profiles=rows, available=False, skipped=0)
             try:
-                instances.append(_instance(name))
+                with _directory(path) as folder:
+                    names = sorted(os.listdir(folder), key=str.casefold)
+                library["available"] = True
+            except FileNotFoundError:
+                names = []
             except (OSError, ValueError):
-                skipped += 1
-    except (OSError, ValueError):
-        return dict(instances=[], skipped=0, locked="Prism’s instances folder isn’t available.")
-    return dict(instances=instances, skipped=skipped, locked=_busy())
+                uncertain, names = True, []
+            for name in names:
+                if name.startswith((".", "-", "_")) or not name.isprintable() or any(c in name for c in "\\:"):
+                    continue
+                try:
+                    if stat.S_ISREG((path / name).lstat().st_mode):
+                        continue
+                    with _directory(path / name) as child:
+                        os.stat("instance.cfg", dir_fd=child, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                except (OSError, ValueError):
+                    pass  # A linked or unreadable profile may still claim this ID.
+                shadowed = name in seen
+                seen.add(name)
+                if editable and resolving:
+                    continue
+                try:
+                    if editable:
+                        row = _instance(name)
+                    else:
+                        with _directory(path / name) as folder:
+                            raw, info = _read(folder, "instance.cfg")
+                            cfg = _config(raw)
+                            version = _version(folder)
+                        token = _token(str(path / name), info)
+                        ref = hashlib.sha256((str(base) + token).encode()).hexdigest()
+                        row = dict(id=name, name=cfg.get("name") or name, minecraft=version["minecraft"],
+                                   loader=version["loader"], hasNotes=_has_notes(raw), shadowed=shadowed,
+                                   ref="" if shadowed or uncertain else ref)
+                    row.update(group="" if shadowed else groups.get(name, ""), library=label)
+                    rows.append(row)
+                except (OSError, ValueError):
+                    library["skipped"] += 1
+            yield library, editable, flatpak
+
+
+def resolve_library(ref):
+    if isinstance(ref, str) and re.fullmatch("[0-9a-f]{64}", ref):
+        for library, editable, flatpak in _libraries(resolving=True):
+            if not editable:
+                for row in library["profiles"]:
+                    if row["ref"] == ref:
+                        return row["id"], flatpak
+    raise ValueError("This library changed or the profile is shadowed. Refresh and select it again.")
+
+
+def listing():
+    instances, libraries, skipped = [], [], 0
+    locked = "Prism’s default instances folder isn’t available."
+    for library, editable, _ in _libraries():
+        skipped += library["skipped"]
+        if editable and library["available"]:
+            instances = library["profiles"]
+            locked = _busy()
+        else:
+            libraries.append(library)
+    return dict(instances=instances, skipped=skipped, locked=locked, libraries=libraries)
 
 
 def _png(folder, name, token=None):
@@ -464,6 +644,121 @@ def _copy_mods(source, destination):
                     _new_file(dest, name, raw)
 
 
+def _review_packs(instance):
+    """Only offer visible library ZIPs. Keep names and file tokens on the host."""
+    game = game_folder(INSTANCES / instance)
+    packs, summary = {}, {}
+    for section in ("resources", "shaders"):
+        try:
+            with _directory(game / SECTIONS[section]) as folder:
+                listing = _files(folder, section)
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError):
+            summary[section] = dict(unavailable=True)
+            continue
+        files = [row for row in listing["files"] if row["enabled"] and row["size"]]
+        size = sum(row["size"] for row in files)
+        if len(files) > 512 or size > 1 << 30:
+            summary[section] = dict(unavailable=True)
+            continue
+        skipped = listing["skipped"] + len(listing["files"]) - len(files)
+        summary[section] = dict(count=len(files), size=size, skipped=skipped)
+        if files:
+            packs[section] = files
+    return packs, summary
+
+
+def _copy_packs(source, destination, packs):
+    """Stream just the reviewed files to the unpublished copy, without extracting."""
+    total = sum(row["size"] for files in packs.values() for row in files)
+    if total and shutil.disk_usage(destination).free < total + (1 << 30):
+        raise ValueError("Free more space or leave the packs in the original.")
+    changed = "A pack changed. Review the update again."
+    for section, files in packs.items():
+        directory = SECTIONS[section]
+        with _directory(source / directory) as src, _directory(destination / directory, create=True) as dest:
+            for row in files:
+                name = row["name"]
+                with os.fdopen(os.open(name, READ_FLAGS, dir_fd=src), "rb") as stream:
+                    info = os.fstat(stream.fileno())
+                    if not _regular(info) or _token(name, info) != row["id"]:
+                        raise ValueError(changed)
+                    with os.fdopen(os.open(name, CREATE_FLAGS, 0o600, dir_fd=dest), "wb") as out:
+                        remaining = row["size"]
+                        while remaining:
+                            data = stream.read(min(remaining, 1 << 20))
+                            if not data:
+                                raise ValueError(changed)
+                            out.write(data)
+                            remaining -= len(data)
+                        out.flush()
+                        os.fsync(out.fileno())
+                    if _token(name, os.fstat(stream.fileno())) != row["id"]:
+                        raise ValueError(changed)
+
+
+def _copy_settings(source, destination):
+    """Carry options.txt and config/ into an unpublished copy of a game folder.
+
+    Links, special files and anything over the limits stay behind. Returns how many.
+    """
+    skipped = items = total = 0
+
+    def copy(folder, target, name):
+        nonlocal total
+        with os.fdopen(os.open(name, READ_FLAGS, dir_fd=folder), "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not _regular(info) or info.st_size > SETTINGS_FILE or total + info.st_size > SETTINGS_BYTES:
+                return False
+            data = stream.read(info.st_size + 1)
+            if len(data) != info.st_size:
+                raise ValueError("Settings changed during the copy. Close Minecraft and try again.")
+        _new_file(target, name, data)
+        total += len(data)
+        return True
+
+    def walk(relative, depth):
+        nonlocal skipped, items
+        with _directory(source / relative) as folder, _directory(destination / relative, create=True) as target, \
+                os.scandir(folder) as entries:
+            for entry in entries:
+                items += 1
+                if items > SETTINGS_ITEMS:
+                    skipped += 1
+                    return  # Stop reading, however much is left.
+                name, mode = entry.name, entry.stat(follow_symlinks=False).st_mode
+                if stat.S_ISDIR(mode) and depth < 8:
+                    walk(relative / name, depth + 1)
+                elif not stat.S_ISREG(mode) or not copy(folder, target, name):
+                    skipped += 1
+
+    with _directory(source) as folder, _directory(destination, create=True) as target:
+        for name, kind in (("options.txt", stat.S_ISREG), ("config", stat.S_ISDIR)):
+            try:
+                mode = os.stat(name, dir_fd=folder, follow_symlinks=False).st_mode
+            except FileNotFoundError:
+                continue
+            if not kind(mode):
+                skipped += 1
+            elif kind is stat.S_ISDIR:
+                walk(Path(name), 0)
+            elif not copy(folder, target, name):
+                skipped += 1
+    return skipped
+
+
+def _check_copy_name(name):
+    require_primary()
+    for path in _library_dirs(INSTANCES.parent)[1:]:
+        try:
+            with _directory(path) as folder:
+                if any(existing.casefold() == name.casefold() for existing in os.listdir(folder)):
+                    raise ValueError("That name is already in use in an additional Prism folder.")
+        except FileNotFoundError:
+            continue
+
+
 def _duplicate(instance, source, raw, name, *, extend=None):
     if (not isinstance(name, str) or name != name.strip() or
             not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _+-]{0,47}", name)):
@@ -480,6 +775,7 @@ def _duplicate(instance, source, raw, name, *, extend=None):
     config = "[General]\n" + "".join(f"{k}={v}\n" for k, v in values.items())
     manifest = _read(source, "mmc-pack.json")[0]
     original = INSTANCES / instance
+    _check_copy_name(name)
     with _directory(INSTANCES) as root:
         if any(existing.casefold() == name.casefold() for existing in os.listdir(root)):
             raise ValueError("That instance name is already in use.")
@@ -494,13 +790,16 @@ def _duplicate(instance, source, raw, name, *, extend=None):
                     _new_file(dest, "modrinth.index.json", index)
             with _directory(stage) as dest:
                 _new_file(dest, "mmc-pack.json", manifest)
-                _new_file(dest, "instance.cfg", config.encode())
             if extend:
                 extend(stage / "minecraft/mods")
             _idle()
             if (_read(source, "instance.cfg")[0] != raw or _read(source, "mmc-pack.json")[0] != manifest or
                     any(existing.casefold() == name.casefold() for existing in os.listdir(root))):
                 raise ValueError("Instances changed. Refresh and try again.")
+            _check_copy_name(name)
+            # Written last: a copy interrupted before here is not an instance.
+            with _directory(stage) as dest:
+                _new_file(dest, "instance.cfg", config.encode())
             os.rename(temp, name, src_dir_fd=root, dst_dir_fd=root)
         except BaseException:
             shutil.rmtree(temp, dir_fd=root)
@@ -560,8 +859,11 @@ def handle(body):
     if (not isinstance(name, str) or not name or not name.isprintable() or name.startswith(".")
             or "/" in name or "\\" in name):
         raise ValueError("Choose a Prism instance.")
-    with LOCK:
+    if not LOCK.acquire(blocking=False):
+        raise ValueError("Wait for the current Prism operation to finish.")
+    try:
         _idle()
+        require_primary()
         try:
             saved = _edit(name, body)
         except FileExistsError:
@@ -569,3 +871,5 @@ def handle(body):
         except OSError:
             raise ValueError("Check Prism file access, available space and running games. Refresh before retrying.") from None
         return saved if isinstance(saved, dict) else dict(backup=saved)
+    finally:
+        LOCK.release()

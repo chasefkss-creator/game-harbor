@@ -39,11 +39,12 @@ def submitted(data):
     return {key:value for key,value in settings.items() if key in data}
 
 
-def properties(settings):
+def properties(settings, *, legacy=False):
     """Include the legacy PvP and monster properties for pre-1.21.9 servers."""
     s = validate(settings)
+    difficulty = choices()["difficulty"].index(s["difficulty"]) if legacy else s["difficulty"]
     return (f"max-players={s['players']}\n"
-            f"difficulty={s['difficulty']}\n"
+            f"difficulty={difficulty}\n"
             f"view-distance={s['view_distance']}\n"
             f"simulation-distance={s['simulation_distance']}\n"
             f"pvp={str(s['pvp']).lower()}\n"

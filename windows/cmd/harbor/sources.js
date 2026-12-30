@@ -188,6 +188,7 @@ function initSources() {
   function review(data, title, Instance) {
     const manual = data.mods.some(file => file.manual);
     const box = card("Review · " + title, "For " + data.profile + " · Minecraft " + data.game, data.message);
+    window.harborDependencies(box,data);
     for (const file of data.mods) {
       const node = card(file.title,
         [providers[file.source] || "From Downloads", file.number, file.type, megabytes(file.size), file.manual && "Manual download"].filter(Boolean).join(" · "),

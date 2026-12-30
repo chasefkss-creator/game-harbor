@@ -5,7 +5,7 @@ const html = require('node:fs').readFileSync(require('node:path').join(__dirname
 for (const script of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) new vm.Script(script[1]);
 const values = {};
 const $ = id => values[id] ||= {
-  querySelectorAll:()=>[], dataset:{}, value:'', children:[], classList:{remove(){}},
+  querySelectorAll:()=>[], dataset:{}, value:'', children:[], classList:{remove(){},contains(){return false}},
   addEventListener(name, listener) {this[name] = listener;},
   replaceChildren(...items) {this.children=items; this.value=items[0]?.value || '';},
 };
@@ -14,6 +14,7 @@ let profiles = [{title:'Fabulously Optimized',version:'26.3',state:'ready',loade
 const reads = [], actions = [], navigation=[];
 const env = vm.createContext({
   $, document:{querySelector:$,body:{hasAttribute(){return false;}}}, window:{addEventListener(){}},
+  MutationObserver:class {observe(){}},
   Option:class {constructor(label,value) {this.label=label;this.value=value;}},
   location:{assign: href=>navigation.push(href)}, isDedicatedGame:()=>false, gameName:{},
   worldChoices:{new:'Fresh',creative:'Creative'}, when:()=>'', updateSettings(){},
@@ -26,7 +27,7 @@ vm.runInContext(section('let state, selected','function renderGames()')+
                 section("$('submit').onclick =", "$('serverControlList').onclick ="),env);
 const saved = {actor:'Host',game:'minecraft',backup:true,status:'stopped',version:'26.3'};
 const select = owner=>{
-  env.input={owner,actor:'Host',games:[{id:'minecraft',version:'1.21.5',available:true}],
+  env.input={owner,directStart:owner,actor:'Host',games:[{id:'minecraft',version:'1.21.5',available:true}],
     requests:[{...saved,id:'plain',modpack:'vanilla'},{...saved,id:'pack',modpack:'catalog',mod_revision:revision}]};
   vm.runInContext("state=input; selectGame('minecraft')",env);
 };
@@ -48,7 +49,8 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
   select(true);
   assert.equal($('javaVersion').value,'26.3');
   assert.equal($('javaVersion').disabled,true);
-  assert.equal($('launchAction').textContent, 'Start server');
+  assert.equal($('launchAction').textContent, 'Start vanilla server');
+  assert.equal($('mcQuick').hidden,true);
   assert.deepEqual($('world').children.map(o=>o.value),['new','creative','copy:pack']);
   $('submit').onclick();
   assert.deepEqual(actions[1],{game:'minecraft',world:'creative',hours:2,seed:'Coast',players:6,modpack:'catalog',mod_revision:revision});
@@ -66,6 +68,7 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
   $('world').value='copy:plain';
   $('world').change();
   assert.equal($('javaVersion').value,'26.3');
+  assert.equal($('mcQuick').hidden,true);
   $('submit').onclick();
   assert.ok(!('version' in actions[2]));
   select(false);

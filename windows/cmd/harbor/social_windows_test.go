@@ -78,3 +78,22 @@ func TestInvitationBeforeWhitelist(t *testing.T) {
 		t.Fatal("failed approval did not close invite")
 	}
 }
+
+// A guest who pastes a Discord link here has not chosen a network yet.
+func TestDiscordLinkInHomeInvitation(t *testing.T) {
+	a := &app{home: t.TempDir()}
+	link := "https://boof.life/play/#v1/" + strings.Repeat("a", 26) + ".play.boof.life/1.12.2/tekkit-2"
+	for _, value := range []string{link, "  " + link + "\n", "https://boof.life/play"} {
+		if err := a.openFriends(value); !errors.Is(err, errPlayLink) {
+			t.Fatal("no guidance for an invite link", err)
+		}
+	}
+	for _, value := range []string{"https://boof.life.example.org/play/#v1", "https://boof.life/playground", "http://192.168.1.22:8798/friends"} {
+		if err := a.openFriends(value); err == nil || errors.Is(err, errPlayLink) {
+			t.Fatal("mistook another link for an invite", value, err)
+		}
+	}
+	if strings.Contains(errPlayLink.Error(), "play.boof.life") {
+		t.Fatal("message repeats the private address")
+	}
+}

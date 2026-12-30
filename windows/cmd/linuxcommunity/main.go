@@ -5,6 +5,7 @@ package main
 import (
 	"crypto/rand"
 	"crypto/subtle"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -34,13 +35,16 @@ type world struct {
 	social.Room
 	SyncCode   string
 	Stale      bool
+	Protected  bool // dedicated session password is set; the password stays on the host
 	Restricted bool
 	Verified   bool
 	Players    []string
+	Online     []string // joined players, or nil when the host cannot tell
 }
 type report struct {
-	IP    string
-	Rooms []world
+	WorkshopPort uint16
+	IP           string
+	Rooms        []world
 }
 type companion struct {
 	reportMu sync.Mutex
@@ -89,6 +93,35 @@ func (c *companion) current() report {
 	return c.latest
 }
 
+func (c *companion) gameRunning(r social.Room) bool {
+	c.reportMu.Lock()
+	defer c.reportMu.Unlock()
+	if time.Since(c.seen) > inviteLife || c.latest.IP == "" {
+		return false
+	}
+	for _, w := range c.latest.Rooms {
+		if !w.Stale && w.Game == r.Game && w.Session == r.Session && w.Address == r.Address && r.Address != "" && strings.HasPrefix(r.Address, c.latest.IP+":") {
+			return w.Game == "Terraria" || w.Protected
+		}
+	}
+	return false
+}
+
+// online answers from a recent report only. An old one cannot show who is playing.
+func (c *companion) online(r social.Room) ([]string, bool) {
+	c.reportMu.Lock()
+	defer c.reportMu.Unlock()
+	if c.seen.IsZero() || time.Since(c.seen) > inviteLife || c.latest.IP == "" || r.Address == "" {
+		return nil, false
+	}
+	for _, w := range c.latest.Rooms {
+		if !w.Stale && w.Game == "Minecraft" && w.Session == r.Session && w.Address == r.Address {
+			return w.Online, w.Online != nil
+		}
+	}
+	return nil, false
+}
+
 // admits checks the player list Minecraft already uses. It never adds a name.
 func (w world) admits(player string) error {
 	if !w.Restricted {
@@ -106,7 +139,7 @@ func (w world) admits(player string) error {
 }
 
 func (c *companion) account(q social.Request) (social.Screen, error) {
-	if q.Op == "testConnection" {
+	if q.Op == "testConnection" || q.Op == "gameStatus" {
 		// It changes nothing, so chat and invitations need not wait for it.
 		return c.client.Handle(q, nil)
 	}
@@ -136,12 +169,13 @@ func (c *companion) account(q social.Request) (social.Screen, error) {
 		rooms = append(rooms, w.Room)
 	}
 	result, err := c.client.Handle(q, rooms)
+	result.WorkshopPort = now.WorkshopPort
 	// Report running sessions for continuity but never offer a paused
 	// destination to the host as an invitation target.
 	if now.IP == "" {
 		result.Rooms = nil
 	}
-	if err == nil && result.Code == "" {
+	if err == nil && result.Code == "" && q.Op != "clearPlayer" && !strings.HasSuffix(q.Op, "Direct") {
 		c.refreshed = time.Now()
 		c.watching = false
 		for _, i := range result.Invites {
@@ -249,6 +283,9 @@ func (c *companion) handler(authority, key string) http.Handler {
 }
 
 func run() error {
+	if len(os.Args) == 2 && os.Args[1] == "--pack-hub" {
+		return packHub(os.Stdin, os.Stdout)
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--compare-profile" {
 		data, err := io.ReadAll(io.LimitReader(os.Stdin, social.MaxProfileRequest+1))
 		if err != nil {
@@ -261,6 +298,7 @@ func run() error {
 		return json.NewEncoder(os.Stdout).Encode(result)
 	}
 	data := flag.String("data", "", "Private storage directory")
+	guard := flag.Int("prism-guard", -1, "Inherited workshop lock channel")
 	flag.Parse()
 	if *data == "" {
 		return errors.New("Open Friends & chat from the Game Harbor dashboard.")
@@ -276,6 +314,19 @@ func run() error {
 	}
 	defer ln.Close()
 	c := &companion{client: social.Client{Home: *data}}
+	if *guard >= 3 {
+		file := os.NewFile(uintptr(*guard), "workshop")
+		if file == nil {
+			return errors.New("Missing workshop connection.")
+		}
+		conn, err := net.FileConn(file)
+		file.Close()
+		if err != nil {
+			return errors.New("Could not connect to the workshop.")
+		}
+		defer conn.Close()
+		c.client.Technic = invitePackHub(conn)
+	}
 	// A dedicated world has server.properties in its working directory
 	// before Java starts listening, even during a delayed supervisor report.
 	c.client.LANManaged = func(pid, _ int) bool {
@@ -290,19 +341,7 @@ func run() error {
 		}
 		return c.latest.IP
 	}
-	c.client.GameRunning = func(r social.Room) bool {
-		c.reportMu.Lock()
-		defer c.reportMu.Unlock()
-		if time.Since(c.seen) > inviteLife || c.latest.IP == "" {
-			return false
-		}
-		for _, w := range c.latest.Rooms {
-			if !w.Stale && w.Game == r.Game && w.Session == r.Session && w.Address == r.Address && r.Address != "" && strings.HasPrefix(r.Address, c.latest.IP+":") {
-				return true
-			}
-		}
-		return false
-	}
+	c.client.GameRunning = c.gameRunning
 	c.client.MinecraftRunning = func(r social.Room, anyone bool) bool {
 		c.reportMu.Lock()
 		defer c.reportMu.Unlock()
@@ -316,6 +355,7 @@ func run() error {
 		}
 		return false
 	}
+	c.client.MinecraftPlayers = c.online
 	authority := ln.Addr().String()
 	key := rand.Text()
 	srv := &http.Server{
@@ -358,8 +398,12 @@ func main() {
 
 // Windows approves a name when inviting. Linux requires an existing approval,
 // so the shared confirmation must not promise to add one.
+//
+//go:embed art.js
+var art string
+
 func script() string {
-	return strings.Replace(social.Script,
+	return art + "\n;" + strings.Replace(social.Script,
 		"On a restricted world check access for '+(friend.Minecraft||'their Java name')+'. Windows adds this player to the approved list. Verify the name before continuing.",
 		"If this world has an approved player list, '+(friend.Minecraft||'their Java name')+' must already be on it.", 1)
 }
@@ -411,7 +455,7 @@ const pageEnd = `<p class="hint">Closing this tab leaves you online. Use Stop Fr
 
 const boot = `
 (()=>{
- const offered=location.hash.slice(1),worlds=document.getElementById('worlds');
+ const join=location.hash.startsWith("#join-"),offered=location.hash.slice(join?6:1),worlds=document.getElementById('worlds');
  if(offered){sessionStorage.setItem('harbor',offered);history.replaceState(null,'','/')}
  const key=sessionStorage.getItem('harbor');
  if(!key){
@@ -419,14 +463,20 @@ const boot = `
   worlds.textContent='Open Friends & chat from your Game Harbor dashboard.';
   return;
  }
- startCommunity(async q=>{
+ const panel=startCommunity(async q=>{
   let r;
   try{r=await fetch('/account',{method:'POST',headers:{'Content-Type':'application/json','X-Harbor':key},body:JSON.stringify(q)})}
   catch{worlds.textContent='Friends & chat is closed.';throw 'Reopen Friends & chat from your Game Harbor dashboard.'}
   if(!r.ok)throw (await r.text()).trim();
   const s=await r.json(),rooms=s.Rooms||[];
-  if(!['forget','compareInvite','testConnection'].includes(q.Op))worlds.textContent=rooms.length?'Running now: '+rooms.map(w=>[w.Game,w.Version,w.Pack,w.Address].filter(Boolean).join(' · ')).join(' | '):'No world is running. Start one on the Game Harbor dashboard to invite friends.';
+  if(!join&&q.Op!=="clearPlayer"&&!q.Op.endsWith('Direct')&&!['forget','compareInvite','testConnection','gameStatus'].includes(q.Op))worlds.textContent=rooms.length?'Running now: '+rooms.map(w=>[w.Game,w.Version,w.Pack,w.Address].filter(Boolean).join(' · ')).join(' | '):'No world is running. Start one on the Game Harbor dashboard to invite friends.';
   return s;
  });
+ if(join){
+   worlds.textContent="";
+   document.querySelector('.hero').hidden=true;
+   document.querySelector('main').style.width='min(1150px,95%)';
+   panel.navigate('join');
+ }
 })();
 `

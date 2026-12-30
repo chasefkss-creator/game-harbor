@@ -88,6 +88,27 @@ func modrinthRow(project, release, file string, jar []byte, deps string) string 
 		"hashes":{"sha1":"%x","sha512":"%x"}}]}`, release, project, deps, file, project, release, file, len(jar), sha1.Sum(jar), sha512.Sum512(jar))
 }
 
+func TestSourceConflictReview(t *testing.T) {
+	profile := sourceProfile{jars: map[string]sourceJar{
+		"lib.jar": {project: "modrinth/Library1", release: "Release1", file: "Lib.jar"},
+	}, files: map[string]bool{"lib.jar": true}}
+	top := sourceItem{source: "modrinth", project: "Example1", release: "Example2", file: "demo.jar", link: "verified",
+		deps: []sourceDep{{"Library1", "Release1"}}, conflicts: []sourceDep{{"Library1", "Release2"}}}
+	links, err := dependencyReview(profile, []sourceItem{top})
+	if err != nil || len(links) != 1 || links[0]["kept"] != true || links[0]["target"] != "Lib.jar" || links[0]["pin"] != "Release1" {
+		t.Fatal(links, err)
+	}
+	for _, dep := range []sourceDep{{"Library1", ""}, {"Library1", "Release1"}, {"", "Release1"}} {
+		top.conflicts = []sourceDep{dep}
+		if _, err := savePlan(profile, []sourceItem{top}, ""); err == nil || !strings.Contains(err.Error(), "incompatible with Lib.jar") {
+			t.Fatal(dep, err)
+		}
+	}
+	if _, err := dependencyReview(profile.without(map[string]bool{"lib.jar": true}), []sourceItem{top}); err != nil {
+		t.Fatal("replaced file caused a false conflict", err)
+	}
+}
+
 func TestSourcesModrinth(t *testing.T) {
 	a, mods, _, copies := sourceFixture(t)
 	top := modArchive(t, "fabric.mod.json", `{"id":"top","depends":{"minecraft":">=26.3","lib":"*"}}`)
@@ -139,9 +160,29 @@ func TestSourcesModrinth(t *testing.T) {
 		if err != nil || len(plan["mods"].([]any)) != 2 || plan["plan"] == "" {
 			t.Fatal(plan, err)
 		}
+		links := plan["dependencies"].([]any)
+		if len(links) != 1 || links[0].(map[string]any)["target"] != "lib.jar" {
+			t.Fatal(links)
+		}
 		return sourceRequest{Instance: "Friends", Plan: plan["plan"].(string), Name: "With mods", Confirm: true}
 	}
 
+	original := topRow
+	topRow = strings.Replace(original, `"project_id":"OOOOOOOO","dependency_type":"optional"`, `"file_name":"other.jar","dependency_type":"incompatible"`, 1)
+	if topRow == original {
+		t.Fatal("missing test dependency")
+	}
+	review()
+	topRow = strings.Replace(topRow, `"dependency_type":"incompatible"`, `"dependency_type":"required"`, 1)
+	if _, err := runSources(t, a, "plan", q); err == nil {
+		t.Fatal("accepted unidentified required dependency")
+	}
+	topRow = original
+	topRow = strings.Replace(topRow, `"project_id":"OOOOOOOO","dependency_type":"optional"`, `"project_id":"LLLLLLLL","dependency_type":"incompatible"`, 1)
+	if _, err := runSources(t, a, "plan", q); err == nil || !strings.Contains(err.Error(), "incompatible with lib.jar") {
+		t.Fatal("published incompatibility accepted", err)
+	}
+	topRow = original
 	add := review()
 	unapproved := add
 	unapproved.Confirm = false
@@ -165,8 +206,24 @@ func TestSourcesModrinth(t *testing.T) {
 		t.Fatal("reused an approval")
 	}
 
+	// A new review may reuse both files. Corrupt both the cached and the
+	// remote top-level JAR to exercise fallback and the final checksum check.
 	served = bytes.Clone(top)
 	served[len(served)/2] ^= 1
+	if _, err = runSources(t, a, "add", review()); err != nil || len(*copies) != 2 || !bytes.Equal((*copies)[1]["top.jar"], top) {
+		t.Fatal("did not reuse the verified copy", err)
+	}
+	cache := filepath.Join(a.home, modCacheFolder)
+	entries, err := os.ReadDir(cache)
+	if err != nil || len(entries) != 2 {
+		t.Fatal("expected the approved JAR and its dependency", entries, err)
+	}
+	for _, entry := range entries {
+		file := filepath.Join(cache, entry.Name())
+		if data, err := os.ReadFile(file); err == nil && bytes.Equal(data, top) {
+			putSource(t, file, served)
+		}
+	}
 	if _, err = runSources(t, a, "add", review()); err == nil || !strings.Contains(err.Error(), "checksum") {
 		t.Fatal("accepted changed bytes", err)
 	}
@@ -176,7 +233,7 @@ func TestSourcesModrinth(t *testing.T) {
 	if _, err = runSources(t, a, "add", stale); !errors.Is(err, errSourceChanged) {
 		t.Fatal("accepted a changed profile", err)
 	}
-	if len(*copies) != 1 {
+	if len(*copies) != 2 {
 		t.Fatal("created an extra profile")
 	}
 

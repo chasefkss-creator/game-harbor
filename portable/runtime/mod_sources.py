@@ -1,4 +1,4 @@
-"""Owner-selected Fabric mod metadata and bounded CDN transfers.
+"""Owner-selected mod metadata and bounded CDN transfers.
 
 Only resolve() supplies download records. The installer must verify the staged
 bytes against their expected hashes before inspecting or publishing the JAR.
@@ -24,8 +24,10 @@ _CF_CDN = "edge.forgecdn.net"
 _CF_SITE = "https://www.curseforge.com/minecraft/"
 _MR_SITE = "https://modrinth.com/mod/"
 _TYPES = ("release", "beta", "alpha")
-_BROWSER = "Open CurseForge in your browser and choose a Fabric file for this Minecraft version."
-_INVALID = "Choose a published Fabric mod for this Minecraft version."
+LOADERS = dict(fabric=["fabric"], quilt=["quilt", "fabric"], forge=["forge"], neoforge=["neoforge"])
+_CF_LOADERS = dict(fabric=("Fabric", 4), quilt=("Quilt", 5), forge=("Forge", 1), neoforge=("NeoForge", 6))
+_BROWSER = "Open CurseForge in your browser and choose a file for this loader and Minecraft version."
+_INVALID = "Choose a published mod for this loader and Minecraft version."
 _BAD = (KeyError, TypeError, IndexError, AttributeError, ValueError, OverflowError)
 
 
@@ -33,19 +35,27 @@ class _BrowserOnly(ValueError):
     """The official API is unavailable. Offer its public site without using mirrors."""
 
 
-def _cf_read(host, path, limit, sink=None):
+def _cf_read(host, path, limit, sink=None, *, fingerprints=None):
     """Only official API and authenticated edge requests. Never follow redirects."""
     if not _KEY or not _KEY.isascii() or not _KEY.isprintable():
         raise _BrowserOnly(_BROWSER)
     headers = {"User-Agent": catalog.AGENT, "Accept-Encoding": "identity", "x-api-key": _KEY}
-    if host == _CF_API and sink is None and path.startswith("/v1/mods/"):
+    body = None
+    if fingerprints is not None:
+        if (host != _CF_API or path != "/v1/fingerprints/432" or sink is not None
+                or not 1 <= len(fingerprints) <= 50
+                or not all(type(n) is int and 0 <= n < 2**32 for n in fingerprints)):
+            raise ValueError("Invalid CurseForge fingerprint request.")
+        headers["Content-Type"] = headers["Accept"] = "application/json"
+        body = json.dumps(dict(fingerprints=fingerprints)).encode()
+    elif host == _CF_API and sink is None and path.startswith("/v1/mods/"):
         headers["Accept"] = "application/json"
     elif host != _CF_CDN or sink is None or not path.startswith("/files/"):
         raise ValueError(_BROWSER)
     conn = http.client.HTTPSConnection(host, timeout=10)
     try:
         deadline = time.monotonic() + (900 if sink else 12)
-        conn.request("GET", path, headers=headers)
+        conn.request("POST" if body else "GET", path, body=body, headers=headers)
         response = conn.getresponse()
         if response.status != 200 or (response.length is not None and response.length > limit):
             raise _BrowserOnly(_BROWSER)
@@ -58,6 +68,8 @@ def _cf_read(host, path, limit, sink=None):
                 raw.extend(chunk)
             else:
                 sink.write(chunk)
+        if body and headers["x-api-key"].encode() in raw:
+            raise _BrowserOnly(_BROWSER)
         return raw
     except (OSError, http.client.HTTPException, UnicodeError):
         raise _BrowserOnly(_BROWSER) from None
@@ -190,14 +202,16 @@ def _cdn(source, project, release, name, url, number=None):
     return prefix + quote(name, safe="")
 
 
-def _matches(info, row, game):
+def _matches(info, row, game, loader):
     if info["source"] == "modrinth":
         return (row["project_id"] == info["project"] and row["status"] == "listed"
-                and _contains(row["loaders"], "fabric") and _contains(row["game_versions"], game))
+                and any(_contains(row["loaders"], family) for family in LOADERS[loader])
+                and _contains(row["game_versions"], game))
     return (_cf_id(row["modId"]) == info["project"] and row["gameId"] == 432
             and row["isAvailable"] is True and row["fileStatus"] in (4, 10)
             and not row.get("isEarlyAccessContent") and not row.get("isServerPack")
-            and _contains(row["gameVersions"], game) and _contains(row["gameVersions"], "Fabric"))
+            and _contains(row["gameVersions"], game)
+            and any(_contains(row["gameVersions"], _CF_LOADERS[family][0]) for family in LOADERS[loader]))
 
 
 def _side(project, version):
@@ -213,9 +227,9 @@ def _side(project, version):
     return "both"
 
 
-def _record(info, raw, row, game):
+def _record(info, raw, row, game, loader):
     """One release, one exact game version and one primary JAR."""
-    if not _matches(info, row, game):
+    if not _matches(info, row, game, loader):
         raise ValueError(_INVALID)
     source, project = info["source"], info["project"]
     if source == "modrinth":
@@ -279,24 +293,35 @@ def _metadata(source, project):
         raise ValueError(_INVALID) from None
 
 
-def versions(source, game, project):
+def versions(source, game, project, loader="fabric"):
     _provider(source, game)
     _id(source, project)
+    if loader not in LOADERS:
+        raise ValueError(_INVALID)
     try:
         info, raw = _metadata(source, project)
         if source == "modrinth":
-            rows = catalog._api("project/" + project + "/version", loaders=json.dumps(["fabric"]),
+            rows = catalog._api("project/" + project + "/version", loaders=json.dumps(LOADERS[loader]),
                                 game_versions=json.dumps([game]), include_changelog="false")
         else:
-            rows = _cf(project + "/files", gameVersion=game, modLoaderType=4, pageSize=50)
+            rows = []
+            for family in LOADERS[loader]:
+                page = _cf(project + "/files", gameVersion=game, modLoaderType=_CF_LOADERS[family][1], pageSize=50)
+                if not isinstance(page, list):
+                    raise ValueError(_INVALID)
+                rows.extend(page)
     except _BrowserOnly:
         return dict(versions=[], message=_BROWSER, url=_CF_SITE + "search?class=mc-mods")
     if not isinstance(rows, list):
         raise ValueError(_INVALID)
-    found = []
+    found, seen = [], set()
     for row in rows:
         try:
-            item = _record(info, raw, row, game)
+            item = _record(info, raw, row, game, loader)
+            # CurseForge can list the same file under both Quilt and Fabric.
+            if source == "curseforge" and item["release"] in seen:
+                continue
+            seen.add(item["release"])
             found.append({k: item[k] for k in ("release", "name", "number", "type", "published", "url", "manual")})
         except _BAD:
             continue
@@ -304,26 +329,32 @@ def versions(source, game, project):
     return dict(versions=found[:50])
 
 
-def _required(source, row):
+def _relations(source, row):
     entries = row["dependencies"]
     if not isinstance(entries, list) or len(entries) > 500:
         raise ValueError(_INVALID)
-    result, missing = [], set()
+    result, conflicts, missing = [], [], set()
     for dep in entries:
         if source == "modrinth":
-            if dep["dependency_type"] != "required":
+            incompatible = dep["dependency_type"] == "incompatible"
+            if not incompatible and dep["dependency_type"] != "required":
                 continue
             release = _id(source, dep["version_id"]) if dep.get("version_id") is not None else ""
+            if incompatible and not release and dep.get("project_id") is None:
+                continue  # File-only references cannot identify a provider project.
             if release and dep.get("project_id") is None:
                 project = ""
-                missing.add(release)
+                if not incompatible:
+                    missing.add(release)
             else:
                 project = _id(source, dep["project_id"])
         else:
-            if dep["relationType"] != 3:
+            incompatible = dep["relationType"] == 5
+            if not incompatible and dep["relationType"] != 3:
                 continue
             project, release = _cf_id(dep["modId"]), ""
-        result.append(dict(project=project, release=release))
+        target = conflicts if incompatible else result
+        target.append(dict(project=project, release=release))
     if missing:
         # Resolve nullable project IDs in one request. The installer then
         # revalidates the full matching release when following each dependency.
@@ -336,20 +367,22 @@ def _required(source, row):
         for dep in result:
             if not dep["project"]:
                 dep["project"] = projects[dep["release"]]
-    return result
+    return result, conflicts
 
 
-def resolve(source, game, project, release):
+def resolve(source, game, project, release, loader="fabric"):
     _provider(source, game)
     _id(source, project)
     _id(source, release)
+    if loader not in LOADERS:
+        raise ValueError(_INVALID)
     info, raw = _metadata(source, project)
     row = catalog._api("version/" + release) if source == "modrinth" else _cf(project + "/files/" + release)
     try:
-        item = _record(info, raw, row, game)
+        item = _record(info, raw, row, game, loader)
         if item["release"] != release:
             raise ValueError
-        item["dependencies"] = _required(source, row)
+        item["dependencies"], item["conflicts"] = _relations(source, row)
         return item
     except _BAD:
         raise ValueError(_INVALID) from None
@@ -365,8 +398,8 @@ class _Transfer:
         self.remaining -= len(chunk)
 
 
-def download(item, sink):
-    """Stream a resolved record only to the installer's temporary file."""
+def download_target(item):
+    """Validate the current approval before either a cache lookup or a transfer."""
     if not isinstance(item, dict) or item.get("manual") is not False:
         raise ValueError("Use the official project page to get this file.")
     source = item.get("source")
@@ -376,11 +409,19 @@ def download(item, sink):
     url = _cdn(source, project, release, item.get("file"), item.get("download"), item.get("number"))
     size = item.get("size")
     if (not url or url != item["download"] or type(size) is not int or not 0 < size <= runtimes.MAX_JAR
-            or not isinstance(item.get("sha1"), str) or not re.fullmatch("[a-f0-9]{40}", item["sha1"])):
+            or not isinstance(item.get("sha1"), str) or not re.fullmatch("[a-f0-9]{40}", item["sha1"])
+            or source == "modrinth" and (not isinstance(item.get("sha512"), str)
+                                         or not re.fullmatch("[a-f0-9]{128}", item["sha512"]))):
         raise ValueError(_INVALID)
-    target = urlsplit(url)
+    return urlsplit(url)
+
+
+def download(item, sink):
+    """Stream a resolved record only to the installer's temporary file."""
+    target = download_target(item)
+    size = item["size"]
     transfer = _Transfer(sink, size)
-    if source == "modrinth":
+    if item["source"] == "modrinth":
         catalog._read(catalog.CDN, target.path, size, sink=transfer, timeout=15)
     else:
         _cf_read(target.hostname, target.path, size, sink=transfer)

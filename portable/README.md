@@ -2,7 +2,37 @@
 
 Host a game on your Linux PC. Use the dashboard in a browser on a trusted home network. For friends elsewhere, use Friends & chat in Game Harbor and a compatible copy of the game.
 
-## Lighthouse Preview 18 · Linux x64
+## Lighthouse Preview 25 · In testing · Linux x64
+
+**Join game** shows invitations from friends. Open an invite to accept it and review the game or pack. For accepted Minecraft relays, **Check players** requests a live count. For a private Tekkit 2 or Hexxit II link, choose **Paste invite link**. Review the pack, then use the server address in Minecraft. Keep the link private.
+
+**Bring a saved world** · In World tools → Backups, back up a Prism world and choose **Copy to server**. Match the Minecraft version and any required mods before starting the new server. Keep your original backup.
+
+**Preview 25 test build** · On the Servers page, expand the getting-started guide for shortcuts to invitations, Prism and backups. Check public builds on GitHub by channel. The check runs on request or, if enabled, when the dashboard opens. It looks for a platform download and checksum list. Verify your download before running it. A public build can be older than this development build.
+
+**Minecraft Java** · The host can see uptime, processor use, memory and free disk space where supported. A full CPU core is 100%. Low disk space and recent tick delays can trigger warnings. If startup fails, look for a suggested fix before retrying.
+
+**Prism** · Open the profile comparison to check enabled mods between two local instances. Check unmatched files manually. When reviewing a Fabric mod installation or update, inspect required dependencies, version restrictions and declared conflicts. Compatibility depends on the metadata available for each mod.
+
+**Prism instances → Crash Detective** checks local evidence for the selected instance. For the clearest result, choose **Watch next launch** before playing once. After closing Minecraft, choose **Check watched run**. Stop the watch before starting another. Without a watch, a missing launch time can leave up to seven days of old evidence in scope. A clean exit alone cannot confirm gameplay.
+
+Crash Detective can flag a damaged archive, a locked save, invalid Java arguments, configuration errors or a registry failure. Use the suggested buttons to inspect memory, mods, shaders or resource packs. Review changes before saving. Keep the original world closed while testing changes to mods or data packs.
+
+After reaching gameplay, choose **These settings worked** to save a local comparison. Check changes to Minecraft, loader, instance Java and memory settings, and enabled mod file metadata. Global settings and actual mod contents may differ. **Forget comparison** removes this reference. **Set up a test copy** opens the existing copy controls for review. Saves and personal settings stay with the original.
+
+For a repeatable crash, open **Isolate a mod**. Make a disposable copy, then select the original again in Harbor. In Prism Launcher, change only the copy and avoid opening saved worlds. Reproduce the crash before testing. Exclude required libraries from the checklist and report each result to narrow down the enabled files. A different error can mean a missing dependency. Start over and keep that dependency enabled. Refreshing or switching profiles clears the guide.
+
+The summary uses fixed labels and advice. Preview it before copying it into a support request. Harbor does not upload logs or automatically repair instances.
+
+For a supported Modrinth invitation, Harbor checks a previous profile against the reviewed files. **Repair & join** builds a separate profile and leaves the old one intact. **Resume & join** rechecks saved downloads. If an individual transfer breaks, Harbor requests the remaining bytes when possible and checks the complete file. Cancelling discards any incomplete file.
+
+If your connection drops, Harbor retries temporary relay failures while a friend invitation is active. You may need to rejoin from the game. If public sharing stops, start sharing again and send the current address.
+
+In **Backups → Copies on another drive**, choose **Check copy** before migrating. Harbor checks the recorded file sizes and checksums and reads the Minecraft server settings. **Bring back** checks again and creates a separate world. Keep the original until you have loaded the new world and checked your progress.
+
+Under **Backups**, choose **Verify copy** on a local Prism world backup. New copies have a checksum. Copies without one get a basic readability check. A match cannot guarantee the world will load.
+
+Type `network` in the host terminal to see which local game ports are listening. This leaves firewall rules alone. Test connectivity from another device.
 
 Choose **Minecraft → Find a modpack** and search by name across Minecraft versions and loaders. Select a supported pack and choose **Download and add to Game settings**. The pack chooses its Minecraft version. For unsupported releases, **Download file only** saves the verified archive to Downloads/Game Harbor. For previously saved Game Harbor archives, use **Review download** to check a supported release and add it to Game settings.
 
@@ -14,7 +44,7 @@ Start your server and use **Invite** next to your friend. On Linux, approve thei
 
 The limited public preview uses the Toronto service, separate from any private community. The operator can read messages and relayed game traffic. Signup is limited to 5 accounts per source address and 40 total per rolling day, with 250 accounts overall. The service allows eight active relay pairs with up to four per account. Each account can receive up to 20 GiB of relay game data monthly, subject to a shared 200 GiB UTC monthly outbound allowance. The last 10 GiB is reserved for non-game traffic. The service may refuse new connections when full. Use a private community code instead if you already have one.
 
-For a supported Minecraft pack, open **Friends & chat → Invitations** on your gaming PC. Choose **Accept & check pack** to check the exact Modrinth release. Review the publisher’s pack, version, size and any skipped extras. Choose **Install & join** only if you trust it. The mods run with your permissions. Sign in to [Prism Launcher](https://prismlauncher.org/download/) first and leave Game Harbor open. A matching Game Harbor profile can be reused. Otherwise, the app creates a separate profile and checks each file. Your existing profiles remain intact.
+For a supported Minecraft pack, open **Friends & chat → Invitations** on your gaming PC. Choose **Accept & check pack** to check the exact client release. The host checks the server’s mod files against the managed release before offering automatic setup. This works for supported Modrinth releases and two paired Technic packs, Tekkit 2 1.2.6 and Hexxit II 1.6.1. Only the release reference travels with the invitation. The guest gets the client pack from its publisher. If server mods have changed or the pack is unknown, check with the host before joining. Review the publisher’s pack, version, size and any skipped extras. Choose **Install & join** only if you trust it. The mods run with your permissions. Sign in to [Prism Launcher](https://prismlauncher.org/download/) first and leave Game Harbor open. A matching Game Harbor profile can be reused. Otherwise, the app creates a separate profile and checks each file. Your existing profiles remain intact.
 
 Supported packs include published Fabric releases in the catalog and Fabulously Optimized 15.0.0. These two additional releases set up their own Minecraft mod loader.
 
@@ -23,7 +53,7 @@ Supported packs include published Fabric releases in the catalog and Fabulously 
 
 For first-time Forge setup on Linux x64, close Prism, including its tray icon, before selecting **Install & join**. On systems with zlib-ng, Game Harbor uses a verified compression library for the installer. If Prism was open, quit it and retry **Play in Prism**.
 
-Other Forge and NeoForge releases remain file downloads. The server uses default settings and omits client-only files. The player profile includes verified supported client settings. Both players should use Preview 17. Custom packs, old saves that lack a release reference, local file imports, manually added mods and packs requiring unsupported files still need manual setup. You can use **Play in Prism** to choose an existing matching profile. A Minecraft version alone cannot guarantee that mods match.
+Other Forge and NeoForge releases remain file downloads. The server uses default settings and omits client-only files. The player profile includes verified supported client settings. Both players should use Preview 25. Custom packs, old saves that lack a release reference, local file imports, manually added mods and packs requiring unsupported files still need manual setup. You can use **Play in Prism** to choose an existing matching profile. A Minecraft version alone cannot guarantee that mods match.
 
 This preview includes Terraria dedicated hosting, Minecraft server controls, and alternate game ports when the usual ones are busy. An explicitly configured external forward still needs its original port. Home invitations, Game Night, Open Door and shared photos remain separate from the online community. No router changes are made. Keep compatible game versions and mods on both devices.
 
@@ -80,10 +110,18 @@ Open Door sessions stay together through a rename or a new permission grant. Man
 Open **World tools → Backups**. Each world shows its last good save, how much space its copies use and a warning if the last session ended unexpectedly.
 
 - **Restore as a new copy** makes a new world from that save. The original stays as it is.
-- **Keep forever** protects a save from clean-up. Each world can have up to ten. For Valheim, Project Zomboid and Palworld, Harbor otherwise keeps the six newest good saves and the six newest copies made before a start or after a crash. Terraria keeps six and three. Copies you make by hand and Minecraft sessions are always kept.
+- **Keep forever** protects a save from clean-up. Each world can have up to ten. Valheim, Project Zomboid and Palworld default to six good saves and six copies made before a start or after a crash. For a local Project Zomboid or Palworld world, open its backups and choose **Change limit** to keep 6, 12 or 24 copies per group. Lowering the limit removes older automatic copies at the next backup cleanup. Terraria keeps six and three. Copies you make by hand and Minecraft sessions are always kept.
 - **Save to another drive** writes the world into a **Game Harbor Backups** folder on a different disk. It leaves out Harbor's passwords and invitations. A game's own save files can still contain player names, and a Project Zomboid save includes its player accounts, so keep that drive private. Use **Check my drives**, then **Bring back**, to make a new world from it. Harbor checks every file first and refuses a damaged copy.
 
 A copy made on Linux comes back on Linux, and one made on Windows comes back on Windows. World Story photos and notes are not part of these copies.
+
+Prism singleplayer worlds appear here too. Close Prism and Minecraft before choosing **Back up now** or starting a new session with **Play on this PC**. Playing through Game Harbor makes a copy before launch, then copies changed saves after Minecraft exits if Game Harbor is still running and Prism recorded the play time. The Prism panel shows the date of a Minecraft crash report from the latest recorded session. To restore a copy, set up the original Prism instance first and give the new save folder a different name. Minecraft may still display the original world name.
+
+To host a singleplayer save, close the game and Prism, open **World tools → Backups**, expand the Prism world and choose **Back up now**. On the new backup choose **Copy to server**. Game Harbor reads the Minecraft release from the save and lists matching server choices. Choose Vanilla only for worlds that work without gameplay mods. For a modded save, select an existing server with the same pack. Version matching alone cannot verify mod compatibility. A missing mod may remove blocks. The server copy starts with default settings and stays stopped until you choose it in **Servers**. Review access before starting. Singleplayer inventory may differ on a server. The original save, server worlds and backups stay intact.
+
+After a restore or drive import, **Play restored world** requests that exact save folder through Prism. Check the folder and title before playing. If your game lacks singleplayer Quick Play, use **Launch normally** and choose the world in Minecraft. The shortcut lasts until the next backup operation or restart.
+
+When joining a Minecraft invitation, optionally enter a Java player name already signed in to Prism on this PC. Leave it blank to use Prism’s default. A launch request does not confirm you joined the server.
 
 ## Safe Copy
 
@@ -96,7 +134,9 @@ Trials use the same Minecraft server slot as normal sessions. Keep the slot free
 - **Minecraft Java** — On Linux x64, Game Harbor can prepare its own verified copy of Java 17, 21 or 25 if a compatible runtime is missing. Keep the PC online for the first setup. In **Set up Minecraft**, read the official EULA and continue only if you accept. Harbor checks the server download before saving it. **Java versions** lists supported stable releases. **Play now** needs a relay and approved player names. Scheduled games require a paired friend to confirm ten minutes ahead. A scheduled plain world may replace an empty plain world after a fresh player check and backup. Modded sessions and Play now need a free server.
 - **Minecraft Bedrock** — Open **Bedrock** for setup help and a copyable invitation to an existing Bedrock Dedicated Server. Start that server separately. Java mods, the Java player list and Pack Helper apply only to Java Edition.
 - **Valheim** — Install the Linux Valheim Dedicated Server tool using Steam. For friends away, select **Crossplay** to get a join code. Send the password separately.
-- **Project Zomboid and Palworld** — Install SteamCMD from your distribution or put a complete executable SteamCMD installation at `~/Steam/steamcmd.sh`. Choose the game and use its install button to fetch that game’s server. Use a password for online play.
+- **Project Zomboid and Palworld** — Install SteamCMD from your distribution or put a complete executable SteamCMD installation at `~/Steam/steamcmd.sh`. Choose the game and use its install button to fetch that game’s server. Choose **Online** for friends in other homes. Game Harbor generates a fresh server password on each start. Send it privately, separately from the invitation. Home games have no password and cannot use the built-in online relay.
+
+For **Project Zomboid** or **Palworld** running on this Linux host, the owner can open **Your worlds → Save and stop timer**. Choose 15, 30, 60 or 120 minutes from now and confirm. Check the stop time after the server responds. You can replace the timer or choose **Cancel timer** to keep playing until you stop the server. The saved profile stays unchanged. Warn players yourself before the normal shutdown begins. Palworld may wait up to 65 seconds for an autosave.
 
 The dashboard, invitations and chat are for the trusted home network. If TCP 8798 is already in use, the host tries TCP 8808 on the same interface. Use the address and port in the invitation. An away friend uses the game’s own connection screen. Open **Connection help** and select the game for instructions. See [Connection guide](Connection%20guide.md). Setting an address only tells Harbor what to copy into an invite. It does not buy a relay or open a port.
 
@@ -117,6 +157,8 @@ Close Prism and Minecraft before editing. **Resource packs** and **Shaders** let
 **Manage mods** opens the same page. On Linux, use native Prism Launcher. Adding mods and sharing custom packs require Fabric. **Java modpacks** finds published Modrinth releases, including the original version behind an installed profile. A published client-only pack gets a matching plain server. Supported releases include 1.20.1, 1.20.5, 1.20.6, 1.21.x and 26.x.
 
 For a supported published pack, start the server and choose **Friends & chat → Invite to Minecraft**. On their gaming PC, friends sign in to Prism Launcher, open **Invitations → Accept & check pack** in Game Harbor, review the release and choose **Install & join** if they trust it. A copied address or Discord message alone uses manual setup.
+
+**Mods → Check for updates** looks for newer releases that fit the instance’s Minecraft version and loader, for enabled mods only. It sends their file hashes to Modrinth, and CurseForge project IDs if you saved a key. Betas are offered only for mods you already run as betas, and are never ticked for you. If an update requires one particular beta of another mod, the review labels it. Mods locked in Prism are left alone. Harbor makes no copy if an update would need to change a locked mod or clearly breaks a version rule that a mod declares. For supported Fabric, Forge, NeoForge and Quilt instances, **Review** lists each replaced and newly required file before **Make updated copy** builds a separate instance. The original stays as it is. The copy gets your enabled mods, the mod settings in `config` and your game options in `options.txt`. You can include visible resource and shader ZIPs separately, up to 256 MiB each and 512 files or 1 GiB per folder, whichever comes first. Worlds, unpacked packs and turned-off mods stay in the original. Settings files can hold private details, such as server addresses or a mod’s access key; they stay on this PC. Links and very large settings files are left behind and counted. Mixed loaders and unsupported metadata can prevent a copy. CurseForge checks require your approved API key. Test the copy before moving any worlds.
 
 ### Share a custom pack manually
 
@@ -139,3 +181,35 @@ Game Harbor is independent and has no affiliation with Mojang, Microsoft, Prism 
 ## Local verification
 
 From the extracted folder run `PYTHONPATH=runtime python3 -B -m unittest discover -s tests -v`. Tests use synthetic network information, temporary homes and loopback listeners. The source bundle contains no game server binaries, player accounts, configured real networks or pre-paired devices. The included checksum list detects accidental changes and does not authenticate the publisher.
+
+### Home firewall review
+
+With your server running, type `firewall` in the Game Harbor terminal. Check the home network, game and port. Type `check` if UFW asks to inspect the current rules, then `allow` only for the rules you want. The terminal prints the removal commands. UFW rules persist. Firewalld rules expire after four hours. If you use a different firewall, review the displayed ports manually. No guest or browser can approve a firewall change.
+
+### Local mod details and download retries
+
+When Prism has no verified record, **Identify installed files** reads supported Fabric, Quilt, Forge, NeoForge and legacy metadata inside the JAR. Search by name, ID, version or loader. These labels come from the file and do not verify its publisher. Online provider checks still require your approval.
+
+When adding or updating mods in a copy, Game Harbor can reuse complete downloads after verifying the approved checksums again. The local cache keeps up to 256 files and 512 MiB. Manual downloads still require the author’s download page.
+
+### Your Prism library
+
+Open Prism instances and search by profile name, loader or Minecraft version. Star a profile to keep it in Favourites on this PC. Recent shows up to ten profiles using Prism’s recorded launch times. Play checks the selected profile again and asks before opening Prism. If a profile disappears, its star stays until you choose to forget missing favourites.
+
+When switching to a saved version, Setup checks local file hashes. These checks detect damage and do not authenticate the publisher. Setup blocks switching to older versions with a fixed six-copy limit if a Palworld or Project Zomboid world uses a larger or unreadable limit. Keep separate backups before changing versions. Reopen Setup from the latest download to switch again.
+
+### Installing client modpacks
+
+Open **World tools → Prism instances → Find & install modpacks**. Pick Modrinth, CurseForge, FTB, Technic or ATLauncher and search by pack name. For a local import, save a Modrinth MRPACK, CurseForge ZIP or Prism instance ZIP in Downloads and choose **Local archive → Scan Downloads**.
+
+Choose **Show releases**, select a version, then choose **Review files**. Review can download archives to inspect them. Read any warnings, choose optional files and save any required manual downloads under the listed filenames in Downloads. Close Prism and Minecraft before choosing **Install new instance**. Harbor checks the reviewed release again and creates a separate profile. Choose **Play** to launch through Prism. Install only trusted packs because mods and scripts can run code.
+
+CurseForge metadata needs an approved API key in Mod sources. FTB also uses that key for CurseForge files when available. Technic automatic installs support official Solder packages. Public ATLauncher releases use standard loaders and exclude custom launch actions. Some packs still require a provider launcher. **Import packs & open Prism tools** remains available for other imports. Personal Prism ZIPs carry ordinary mod JARs, pack ZIPs and game options. They omit worlds, accounts, private mod settings and launch commands.
+
+The installer handles client packs with up to 4,096 files and 2 GiB total, with a 256 MiB limit per download or local archive. Keep 1 GiB free beyond the reviewed size. Server setup is separate.
+
+### Hosting Tekkit 2 or Hexxit II
+
+Choose **Continue as guest** for local setup or sign in for online invitations. Use Tekkit 2 1.2.6 or Hexxit II 1.6.1 for paired setup. Review the pack and server settings before installing. Harbor prepares separate client and server files from the publisher. A matching, unchanged Harbor client can be reused. Minecraft Java sign-in in Prism is still required to play.
+
+After startup, use a friend invitation or check the public guest address before copying a Discord link. Only share the link with intended players. The page explains which release to install and how to copy the address into Minecraft. Close guest access when finished.

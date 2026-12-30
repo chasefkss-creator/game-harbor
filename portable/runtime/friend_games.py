@@ -133,13 +133,17 @@ def minecraft_session(root, key):
             if version != meta["version"]:
                 return None
             sync = runtimes.sync_code(meta)
-            if "custom" in meta:
+            if meta.get("technic"):
+                pin = runtimes.technic_server.SERVERS[meta["project"]]
+                steps.append(f"Install {meta['title']} from Technic for {meta['loader']} · {pin.page}")
+            elif "custom" in meta:
                 steps.append(f"Use the attached .mrpack for {meta['loader']}.")
                 attachment = f"/export/{meta['custom']}.mrpack"
             else:
                 url = f"https://modrinth.com/modpack/{meta['project']}/version/{meta['release']}"
                 steps.append(f"Matching pack for {meta['loader']} · {url}")
-            steps.extend([pack_steps(sync), sync])
+            if sync:
+                steps.extend([pack_steps(sync), sync])
         return started, dict(game='minecraft', title='Minecraft Java', address=host, port=port, packFile=attachment,
                              code='', password='', version=version, steps=steps + [
                                  f'Open Minecraft Java {version} with the account your host added.',

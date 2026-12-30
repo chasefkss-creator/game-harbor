@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -41,7 +45,7 @@ func newPrismFixture(t *testing.T) prismFixture {
 	busy, downloads, start := prismBusy, prismDownloads, prismStart
 	prismBusy = func(string) error { return nil }
 	prismDownloads = func() (string, error) { return f.downloads, nil }
-	prismStart = func(string) error { t.Error("started Prism"); return nil }
+	prismStart = func(...string) (func() error, error) { t.Error("started Prism"); return nil, nil }
 	t.Cleanup(func() { prismBusy, prismDownloads, prismStart = busy, downloads, start })
 	putPrism(t, filepath.Join(f.instance, "instance.cfg"), []byte("[General]\r\n; keep comment\r\nname=Friday\r\nPreLaunchCommand=calc.exe\r\nInstanceAccountId=secret\r\nManagedPackID=abc\r\n[UI]\r\nMaxMemAlloc=9\r\n"))
 	putPrism(t, filepath.Join(f.instance, "mmc-pack.json"), []byte(`{"formatVersion":1,"components":[{"uid":"net.minecraft","version":"26.3"},{"uid":"net.fabricmc.fabric-loader","version":"0.20.1"}]}`))
@@ -323,9 +327,13 @@ func TestPrismLocksAndLaunch(t *testing.T) {
 		t.Error("copied while Prism was open")
 	}
 	var started []string
-	prismStart = func(id string) error { started = append(started, id); return nil }
+	prismStart = func(args ...string) (func() error, error) { started = append(started, args...); return nil, nil }
 	q := prismRequest{Instance: "Friends", Revision: revision, Confirm: true}
-	if _, err := f.run(t, "launch", q); err != nil || len(started) != 1 || started[0] != "Friends" {
+	if _, err := f.run(t, "launch", q); err == nil || len(started) != 0 {
+		t.Fatal("launched while Prism was open")
+	}
+	prismBusy = func(string) error { return nil }
+	if _, err := f.run(t, "launch", q); err != nil || len(started) != 2 || started[0] != "-l" || started[1] != "Friends" {
 		t.Fatal(started, err)
 	}
 	q.Revision = strings.Repeat("0", 64)
@@ -372,5 +380,147 @@ func TestPrismRules(t *testing.T) {
 	}
 	if free, err := prismFree(t.TempDir()); err != nil || free == 0 {
 		t.Fatal(free, err)
+	}
+}
+
+func TestPrismGameLabel(t *testing.T) {
+	dir := `C:\Users\Me\AppData\Roaming\PrismLauncher\instances`
+	for command, want := range map[string]string{
+		`javaw "-Djava.library.path=c:/users/me/appdata/roaming/prismlauncher/INSTANCES/Stone Block/natives" x`: "“Stone Block” (javaw.exe, PID 42)",
+		`javaw -cp C:\Users\Me\NewLaunch.jar org.prismlauncher.EntryPoint`:                                      "Unknown profile (javaw.exe, PID 42)",
+		`javaw -cp ` + dir + `\a.jar;C:\Users\Me\b.jar x`:                                                       "Unknown profile (javaw.exe, PID 42)",
+	} {
+		if got := prismGameLabel(command, dir, "javaw.exe", 42); got != want {
+			t.Errorf("%s: %s", command, got)
+		}
+	}
+	message := prismGamesOpen([]prismGame{{label: "a"}, {label: "b"}, {label: "c"}, {label: "d"}, {label: "e"}}, true).Error()
+	if !strings.Contains(message, "a, b, c and 2 more.") || !strings.HasSuffix(message, "Then close Prism Launcher.") {
+		t.Error(message)
+	}
+}
+
+func TestPrismHiddenGames(t *testing.T) {
+	games := []prismGame{
+		{label: "open", pid: 1, age: time.Hour},
+		{label: "starting", pid: 2, age: prismStartup - time.Second},
+		{label: "unreadable", pid: 3},
+		{label: "leftover", pid: 4, age: time.Hour, memory: 7 << 29},
+	}
+	markHiddenGames(games, nil)
+	for _, game := range games {
+		if game.hidden {
+			t.Error("guessed without a window list", game.label)
+		}
+	}
+	markHiddenGames(games, map[uint32]bool{1: true})
+	for _, game := range games {
+		if game.hidden != (game.label == "leftover") {
+			t.Error(game.label, game.hidden)
+		}
+	}
+	const save, closed = "Save and quit any open game", "may not have closed fully"
+	message := prismGamesOpen(games, false).Error()
+	for _, want := range []string{"leftover using 3.5 GB of memory with no visible window, open, starting and 1 more.", save, closed, "still saving", "can lose unsaved progress"} {
+		if !strings.Contains(message, want) {
+			t.Errorf("missing %q: %s", want, message)
+		}
+	}
+	if games[0].label != "open" {
+		t.Error("reordered the caller’s list")
+	}
+	if message = prismGamesOpen(games[3:], false).Error(); strings.Contains(message, save) || !strings.Contains(message, closed) {
+		t.Error(message)
+	}
+	if message = prismGamesOpen(games[:1], false).Error(); !strings.Contains(message, save) || strings.Contains(message, closed) {
+		t.Error(message)
+	}
+}
+
+// TestPrismLeftoverHelper stands in for a Java process with no window.
+func TestPrismLeftoverHelper(t *testing.T) {
+	if os.Getenv("HARBOR_TEST_LEFTOVER") == "" {
+		t.Skip("only runs as a child process")
+	}
+	io.Copy(io.Discard, os.Stdin)
+}
+
+func TestPrismLeftoverGame(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder := t.TempDir()
+	java, dir := filepath.Join(folder, "javaw.exe"), filepath.Join(folder, "instances")
+	if err := os.WriteFile(java, raw, 0700); err != nil {
+		t.Fatal(err)
+	}
+	start := func(argument string) (string, func() error) {
+		t.Helper()
+		cmd := exec.Command(java, "-test.run=^TestPrismLeftoverHelper$", argument)
+		cmd.Env = append(os.Environ(), "HARBOR_TEST_LEFTOVER=1")
+		input, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		stop := sync.OnceValue(func() error { input.Close(); return cmd.Wait() })
+		t.Cleanup(func() { stop() })
+		return fmt.Sprintf("(javaw.exe, PID %d)", cmd.Process.Pid), stop
+	}
+	game, stopGame := start(filepath.Join(dir, "StoneBlock", "natives"))
+	other, stopOther := start("server.jar")
+	err = prismProcessBusyForParent(dir, true, uint32(os.Getpid()))
+	if err == nil || !strings.Contains(err.Error(), "“StoneBlock” "+game) {
+		t.Fatal("leftover game was not named", err)
+	}
+	if strings.Contains(err.Error(), other) || strings.Contains(err.Error(), folder) {
+		t.Fatal("named unrelated Java or a private path", err)
+	}
+	if strings.Contains(err.Error(), "no visible window") {
+		t.Fatal("reported a game that may still be starting", err)
+	}
+	if age, memory := prismUsage(uint32(os.Getpid())); age <= 0 || memory == 0 {
+		t.Fatal("could not read this process", age, memory)
+	}
+	// A test session without a desktop can't list windows.
+	if prismVisibleWindows() != nil {
+		startup := prismStartup
+		prismStartup = 0
+		err = prismProcessBusyForParent(dir, true, uint32(os.Getpid()))
+		prismStartup = startup
+		if err == nil || !strings.Contains(err.Error(), "with no visible window") {
+			t.Fatal("missed the closed window", err)
+		}
+	}
+	// Both exit cleanly only when asked, so the check did not end them.
+	if err := errors.Join(stopGame(), stopOther()); err != nil {
+		t.Fatal("the check disturbed a process", err)
+	}
+	if err := prismProcessBusyForParent(dir, true, uint32(os.Getpid())); err != nil && strings.Contains(err.Error(), game) {
+		t.Fatal("still reported after exit", err)
+	}
+}
+
+func TestPrismFavourites(t *testing.T) {
+	home := t.TempDir()
+	on, off := true, false
+	for _, id := range []string{"Home", "Other", "Home"} {
+		if _, err := prismFavourites(home, id, &on); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := prismFavourites(home, "Home", &off); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := prismFavourites(home, "", nil)
+	if err != nil || len(ids) != 1 || ids[0] != "Other" {
+		t.Fatal(ids, err)
 	}
 }

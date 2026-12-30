@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<title>Game Harbor · Preview 18</title><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Game Harbor · Preview 25</title><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{color-scheme:dark;--accent:#bca4ff;--stroke:#343858;--muted:#b2b8d5;--layer:#191c34}
@@ -81,6 +81,10 @@ main details[open]>summary,dialog details[open]>summary{color:#f9f7ff}
 .config{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start}
 .config h2{margin-bottom:18px}
 #findPack{width:100%;text-align:center}
+#technicReview{margin:12px 0 18px;padding:14px;background:#1b233c;border:1px solid #414f72;border-radius:14px;overflow-wrap:anywhere}
+#technicReview strong,#technicProgress{color:#a7f2da}
+#technicReview p{margin:6px 0;color:#d4d9ef}
+#technicConsent{margin:10px 0 0}
 #newPack p,#packResult,#chosenVersion{margin:8px 0 14px}
 #packResult,#chosenVersion,#savedPackTitle{color:#b8f5df;overflow-wrap:anywhere}
 #packResult:empty{display:none}
@@ -176,6 +180,38 @@ main .game:focus-visible{outline:3px solid #c7aeff;outline-offset:3px}
 @media(max-width:510px){.harborNav>button,.harborNav>a,.harborNav>details>summary{font-size:13px}.harborNav>button>svg,.harborNav>a>svg,.harborNav>details>summary>svg:not(.drop){display:none}.harborHero p{max-width:55%;font-size:13px}.harborHero h1{font-size:21px}.harborHero svg.nightSky{width:61%;mask-image:linear-gradient(90deg,transparent,#000 60%)}main .games{grid-template-columns:repeat(2,minmax(0,1fr))}main .game:last-child:nth-child(odd){grid-column:span 2;height:94px}}
 @media(prefers-reduced-motion:reduce){main .game{transition:none}main .game:hover{transform:none}}
 
+
+#savedFind{margin:10px 0 14px;display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+#savedFind input{max-width:100%;width:min(100%,380px);min-height:42px;box-sizing:border-box;padding:9px 12px;background:#141832;color:#f4efff;border:1px solid #5b6287;border-radius:9px;font-size:16px}
+#savedFind input:focus-visible{outline:2px solid #ac93ff}
+#savedFind small{font-size:14px;color:#c6cce6}
+#savedFind[hidden],#savedList .savedRow[hidden]{display:none}
+#hostEntry{display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:14px 16px;border-radius:14px;border:1px solid #424b71;background:linear-gradient(110deg,#182b40,#252043);margin:0 0 14px}
+#hostEntry p{flex:1 1 270px;margin:0;color:#d1d9f3;font-size:14px;line-height:1.5}
+#hostEntry strong{display:block;color:#fff;font-size:16px}
+#hostEntry .nightButton{flex:1 0 auto}
+#create.settings #hostEntry,#hostEntry[hidden]{display:none}
+#startGuide{margin:0 0 16px;border:1px solid #494869;border-radius:14px;background:#1b2038;color:#eeeafa;font-size:15px;text-align:left}
+#startGuide>summary{display:list-item;cursor:pointer;padding:12px 16px;line-height:1.45;font-weight:650;color:#d5c8ff;list-style:revert}
+#startGuide>summary::marker{color:#ba9cff}
+#startGuide>summary:after{content:none}
+#startGuide>summary:focus-visible,#startGuide button:focus-visible{outline:3px solid #aaeff1;outline-offset:2px}
+#startGuide>p{margin:0 16px 14px;color:#d8d9ef;font-size:15px;line-height:1.55}
+#startGuide>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));gap:8px;padding:0 12px 12px}
+#startGuide button{display:block;min-height:68px;width:100%;height:auto;text-align:left;border-radius:10px;border:1px solid #41496a;background:#292f50;color:white;white-space:normal;padding:12px;font-size:15px;line-height:1.4;cursor:pointer}
+#releaseCheck{margin:0 14px 14px;padding-top:10px;border-top:1px solid #494869}
+#releaseCheck select,#startGuide #releaseCheck button{display:inline-block;width:auto;max-width:100%;min-height:42px;padding:8px 12px;margin:0;vertical-align:middle}
+#releaseBadge:not(:empty){color:#8beacf;font-size:14px}
+#releaseCheck .autoNotice{display:flex;gap:9px;align-items:center;font-size:14px;margin-top:7px}
+#releaseCheck .autoNotice input{width:19px;height:19px;min-width:19px;appearance:auto;accent-color:#a58dff}
+#releaseCheck label{display:inline-block;max-width:100%;margin:0 8px 6px 0}
+#releaseCheck select{appearance:auto;height:42px;margin-left:4px}
+#startGuide #releaseCheck [role=status]:not(:empty){color:#eeeafa;margin:10px 0;line-height:1.5}
+#startGuide #releaseCheck [hidden]{display:none}
+#startGuide small{display:block;font-size:14px;font-weight:400;color:#c7cee6;margin-top:4px}
+#startGuide button:hover{border-color:#a395ef;background:#343961}
+#create.settings #startGuide,#startGuide[hidden]{display:none}
+@media(max-width:1000px){.harborBar{flex-wrap:wrap;height:auto}.harborNav{min-height:46px;flex-wrap:wrap}}@media(max-width:575px){.harborNav{height:auto;gap:6px}.harborNav>button,.harborNav>details>summary{font-size:12px;min-height:38px}}
 </style></head>
 <body>
 <svg style="position:absolute;width:0;height:0" xmlns="http://www.w3.org/2000/svg">
@@ -219,9 +255,10 @@ main .game:focus-visible{outline:3px solid #c7aeff;outline-offset:3px}
 </svg>
 <header class="harborBar"><div class="brand">
 <svg viewBox="0 0 40 40"><path d="M3 25 21 3v23H3Z" fill="#b692ff"/><path d="M24 10 37 26H24Z" fill="#8059ff"/><path d="M3 29h34l-5 6H9Z" fill="#9b73ff"/><path d="M21 3v23H11Z" fill="#9064fa"/></svg>
-Game Harbor <small style="font-size:11px;color:#c8bee4">Preview 18</small></div>
+Game Harbor <small style="font-size:11px;color:#c8bee4">Preview 25</small></div>
 <nav aria-label="Main" class="harborNav">
 <button id="myServers" aria-current="page"><svg class="servers" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.2M7 17h.2"/></svg>Servers</button>
+<button id="joinNav">Join game</button>
 <button id="communityNav"><svg class="chat" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 11c0 4.8-4.1 8.5-9.1 8.5a10 10 0 0 1-4.1-.8L3 20l1.25-4.5A8.2 8.2 0 0 1 3 11a9 8.5 0 0 1 18 0Z"/><path d="M8.5 11h.1m3.3 0h.1m3.3 0h.1"/></svg><span id="people">Friends &amp; chat</span></button>
 <details id="toolNav"><summary><svg class="tools" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M17.5 14v7m-3.5-3.5h7"/></svg>World tools<svg class="drop" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></summary>
 <div class="harborMenu">
@@ -236,11 +273,17 @@ Game Harbor <small style="font-size:11px;color:#c8bee4">Preview 18</small></div>
 <main>
 <div id="notice" role="alert"></div>
 <section id="liveBar" hidden>
- <div><h2 id="nightHeading"></h2><p id="activity"></p></div>
+ <div><h2 id="nightHeading"></h2><p id="activity"></p>
+ <p id="livePack"></p>
+ <p id="joinMyServerStatus" role="status"></p>
+ <p id="serverHealth" title="Minecraft Java process and world drive"></p>
+ <strong id="serverWarning" role="status"></strong>
+ <details id="serverHistory" hidden><summary>Recent CPU and RAM</summary><div id="serverHistoryBody"></div></details></div>
  <div id="nightActions" class="row">
+  <button class="nightButton primary" id="joinMyServer" hidden>Join my server</button>
   <button class="nightButton primary" id="mcControls" hidden>Server controls</button>
-  <button class="nightButton" id="mcOnline" hidden>Invite online</button>
-  <button class="nightButton" id="copy" hidden>Copy LAN address</button>
+  <button class="nightButton primary" id="mcOnline" hidden>Invite online</button>
+  <button class="nightButton" id="copy" hidden>Copy home network address</button>
   <button class="nightButton" id="save" hidden>Save now</button>
   <button class="nightButton" id="stop" hidden>Save and stop</button>
  </div>
@@ -283,10 +326,35 @@ Game Harbor <small style="font-size:11px;color:#c8bee4">Preview 18</small></div>
  <h1 id="heroTitle">Host a server</h1>
  <p>Choose a game to get started.</p>
 </section>
+<section id="hostEntry" aria-label="Hosting options">
+  <p><strong>Play with friends</strong>Sign in for online invites or host on your home network as a guest. Minecraft still requires a game account.</p>
+  <button type="button" id="hostLogin" class="nightButton primary">Sign in or create account</button>
+  <button type="button" id="hostGuest" class="nightButton">Continue as guest</button>
+</section>
+<details id="startGuide">
+  <summary>Getting started &amp; updates <span id="releaseBadge" role="status"></span></summary>
+  <p><strong>Host for friends</strong> · Choose a game below, name your world and start the server. Invite friends once it’s ready. Stop the server before closing Game Harbor.</p>
+  <div>
+    <button type="button" data-start="friends">Join a friend →<small>Find an invitation in Friends &amp; chat and review the game or modpack.</small></button>
+    <button type="button" data-start="prism">Play Minecraft →<small>Open a Prism instance, manage mods or check why a launch failed.</small></button>
+    <button type="button" data-start="backups">Protect a world →<small>Back up a save or restore a separate copy before making changes.</small></button>
+  </div>
+  <section id="releaseCheck" aria-label="Game Harbor updates">
+    <label>Release channel <select><option value="preview">Preview</option><option value="stable">Stable</option></select></label>
+    <button type="button" data-release="check">Check for updates on GitHub</button>
+    <small>You’re running Preview 25 (in testing). Checking does not install anything.</small>
+    <label class="autoNotice"><input type="checkbox" disabled data-release="notify">Check this channel on GitHub when the dashboard opens</label>
+    <small role="status"></small>
+    <button type="button" data-release="open" hidden>View release on GitHub ↗</button>
+  </section>
+</details>
 <div class="games" role="group" aria-label="Choose a game"></div>
 <section id="savedArea">
  <h2>My servers</h2>
- <div id="savedList"></div>
+ <div id="savedFind" hidden>
+  <input id="savedQuery" type="search" placeholder="Find a saved server or game" aria-label="Find a saved server or game" autocomplete="off">
+  <small id="savedCount" role="status"></small>
+</div><div id="savedList"></div>
  <p id="savedEmpty" hidden>Your saved servers will appear here.</p>
  <p id="savedWarning" role="status" hidden></p>
 </section></section>
@@ -315,14 +383,14 @@ Game Harbor <small style="font-size:11px;color:#c8bee4">Preview 18</small></div>
  <p>Only the players listed here can join. No public invite. Missing Java and server files may download.</p>
  <label>Minecraft Java names, including yours<input id="mcQuickNames" maxlength="214" placeholder="Separate names with commas"></label>
  <label class="consent"><input type="checkbox" id="mcQuickAccept" autocomplete="off"> I accept the Minecraft EULA for this new server.</label>
- <div class="row"><button class="nightButton primary" id="mcRecommended" disabled>Start with recommended settings</button><button class="link" id="mcQuickEula">Read Minecraft EULA</button></div>
- <p>For packs or custom settings, use the controls below.</p>
+ <div class="row"><button class="nightButton primary" id="mcRecommended" disabled>Start survival without mods</button><button class="link" id="mcQuickEula">Read Minecraft EULA</button></div>
+ <p>For mods, choose Find a modpack below. For custom settings, use the controls below.</p>
 </section>
 <section class="config" id="minecraft">
 <div><h2>Game settings</h2>
  <div id="newPack">
   <button class="nightButton primary" id="findPack">Find a modpack</button>
-  <p id="packHint">Search by name. Game Harbor sets the Minecraft version automatically.</p>
+  <p id="packHint">Choose Tekkit 2 or Hexxit II in the Modpack list to install Prism player files and the server together.</p>
  </div>
  <label id="packField">Modpack<select id="pack"></select></label>
  <p id="downloadHint" role="status" hidden></p>
@@ -333,6 +401,12 @@ Game Harbor <small style="font-size:11px;color:#c8bee4">Preview 18</small></div>
  <label id="versionField">Minecraft Java version<select id="version"></select></label>
  <p id="chosenVersion" hidden></p>
  <p id="requirements"></p>
+ <section id="technicReview" hidden>
+  <strong id="technicTitle"></strong>
+  <p id="technicPlayers"></p>
+  <label id="technicConsent"><input type="checkbox" id="technicTrust" autocomplete="off"> I trust this pack. Install the matching Prism client and server files and run third-party mods on this PC.</label>
+  <p id="technicProgress" role="status"></p>
+ </section>
  <p id="lockedPack" hidden>This world keeps its original pack. <button class="link" id="differentPack">Create a new world with another pack</button></p>
  <details><summary>World rules &amp; performance</summary> <div id="options">
   <div class="settingGrid">
@@ -362,7 +436,7 @@ Game Harbor <small style="font-size:11px;color:#c8bee4">Preview 18</small></div>
 </div>
 <div><h2>Your world</h2>
  <label>World<select id="world"></select></label>
- <label id="nameRow">Server name<input id="name" maxlength="60" placeholder="My home server"></label>
+ <label id="nameRow">Server name<input id="name" maxlength="60" placeholder="My home server"><small id="nameHelp">After you create the server, choose who can join and review the Minecraft EULA before starting.</small></label>
  <p id="address"></p>
  <div id="access" hidden>
   <label>Who can join?
@@ -371,10 +445,11 @@ Game Harbor <small style="font-size:11px;color:#c8bee4">Preview 18</small></div>
     <option value="anyone">Anyone on my network or with a shared address</option>
    </select>
   </label>
-  <label id="playerList">Minecraft player names<input id="players" maxlength="214" placeholder="Minecraft names, separated by commas"></label>
+  <label id="playerList">Minecraft Java names, including yours<input id="players" maxlength="214" placeholder="Separate names with commas"></label>
   <label class="consent"><input type="checkbox" id="accepted"> I accept the Minecraft EULA for this server.</label>
   <button class="link" id="eula">Read Minecraft EULA</button>
  </div>
+ <p id="rollbackHelp" hidden><span id="rollbackText"></span> <button type="button" class="link" data-tool="backupsPanel"><span>Backups</span></button></p>
  <details id="worldActions"><summary>Copy this world</summary><div class="row"><input id="copyName" maxlength="60" placeholder="Name for the copy" aria-label="Name for the copy"><button class="nightButton" id="copyWorld">Copy world</button></div></details>
 </div>
 </section>
@@ -396,5 +471,26 @@ Game Harbor <small style="font-size:11px;color:#c8bee4">Preview 18</small></div>
 <button data-tab="packs">Find packs</button><button data-tab="sources">Add mods</button><button data-tab="prism">Prism instances</button><button data-tab="inspect">Review mods</button><button data-tab="export">Prepare &amp; share</button><button data-tab="helper">Use a code</button>
 </nav>
 <div id="packReady" role="status" hidden></div><div id="modsPanel"></div><div id="prismTools"></div><div id="profileCheck" hidden></div><div id="sourcesPanel"></div><div id="exportPanel"></div>
-<div id="helperPanel"><h3>Use a friend’s pack</h3><p id="helperMsg" role="status">Have a GH1 or GH2 code? Open Pack Helper to review the pack and install a copy.</p><button class="nightButton primary" id="openPackHelper">Open Pack Helper</button></div>
+<div id="helperPanel"><details><summary>Mod metadata reader license · BurntSushi TOML</summary><p>The MIT License (MIT)
+
+Copyright (c) 2013 TOML authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the &quot;Software&quot;), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED &quot;AS IS&quot;, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+</p></details><h3>Use a friend’s pack</h3><p id="helperMsg" role="status">Have a GH1 or GH2 code? Open Pack Helper to review the pack and install a copy.</p><button class="nightButton primary" id="openPackHelper">Open Pack Helper</button></div>
 </dialog>

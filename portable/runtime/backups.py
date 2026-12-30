@@ -4,6 +4,7 @@ Each game keeps its copies in its own way. This module only lists them in one
 shape, then hands each action back to the game that owns the world. The page
 sends names of copies, never paths.
 """
+from contextlib import nullcontext
 import errno
 import hashlib
 import io
@@ -20,12 +21,14 @@ import time
 
 from access import OWNER
 import copies
+import prism_worlds
 import dedicated
 import dedicated_games
 import harbor
 import server_options
 import terraria
 import valheim
+import workshop
 
 FOLDER = "Game Harbor Backups"
 RECORD = "harbor-copy.json"
@@ -38,6 +41,8 @@ CHECK = "Check it before relying on it"  # Part of the message on any session wh
 DAMAGED = "This copy is damaged or incomplete, so it was not used. Try another one."
 GONE = "That saved copy is no longer available. Refresh the list and choose again."
 UNREADABLE = "The settings in this copy cannot be read, so it was not used."
+UNREAD = "Could not read this copy. Check the drive and try again."
+MISSING = (errno.ENOENT, errno.ELOOP, errno.ENOTDIR, errno.ENXIO)  # Gone, or replaced by a link or device.
 
 
 def mounts():
@@ -132,22 +137,88 @@ def private(game, rel):
 def _checked(reader, target, progress):
     """Copy one open file and return its size and hash."""
     digest, size = hashlib.sha256(), 0
-    with reader, open(target, "xb") as writer:
+    with reader, open(target, "xb") if target else nullcontext() as writer:
         while chunk := reader.read(1 << 20):
             digest.update(chunk)
-            writer.write(chunk)
+            if writer:
+                writer.write(chunk)
             size += len(chunk)
             progress(len(chunk))
-        writer.flush()
-        os.fsync(writer.fileno())
+        if writer:
+            writer.flush()
+            os.fsync(writer.fileno())
     return dict(Size=size, Hash=digest.hexdigest())
 
 
-def _sweep(parent, prefix):
-    """Remove what an interrupted copy of ours left behind a day or more ago."""
-    for path in parent.glob(prefix+"*"):
-        if not path.is_symlink() and path.is_dir() and time.time()-path.stat().st_mtime > 86400:
-            shutil.rmtree(path, ignore_errors=True)
+def _sync(path):
+    """Flush one file, or the names in one folder, so a power cut cannot undo it."""
+    here = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        os.fsync(here)
+    except OSError as error:
+        if error.errno not in (errno.EINVAL, errno.ENOTSUP):  # Some drives cannot flush a folder.
+            raise
+    finally:
+        os.close(here)
+
+
+def _flush(root, *, files):
+    def fail(error):
+        raise error
+    for folder, _, names in os.walk(root, topdown=False, onerror=fail):
+        for name in names if files else ():
+            _sync(Path(folder)/name)
+        _sync(folder)
+
+
+def _parts(key):
+    """The steps to a listed file. Only the plain form that an export writes is accepted."""
+    rel = PurePosixPath(key)
+    if rel.is_absolute() or not rel.parts or ".." in rel.parts or "\0" in key or rel.as_posix() != key:
+        raise ValueError("This copy lists an unsafe file, so it was not used.")
+    return rel.parts
+
+
+def _preflight(folder, record):
+    """Find missing, resized or unsafe files before anything is read or copied."""
+    total = 0
+    for key, want in record["Files"].items():
+        parts = _parts(key)
+        try:
+            with _inside(folder, ("data", *parts)) as file:
+                size = os.fstat(file.fileno()).st_size
+        except OSError as error:
+            raise ValueError(DAMAGED if error.errno in MISSING else UNREAD) from None
+        if not isinstance(want, dict) or want.get("Size") != size:
+            raise ValueError(DAMAGED)
+        total += size
+    if total != record["Bytes"]:
+        raise ValueError(DAMAGED)
+
+
+def _minecraft_name(name):
+    if not re.fullmatch(r"[\w .'()-]{1,60}", name):
+        raise ValueError("Use a name of 1 to 60 letters, numbers or spaces.")
+
+
+def _minecraft_profile(raw):
+    """Server settings from a copy on another drive, checked before use."""
+    try:
+        if (raw["modpack"] not in ("vanilla", "fabric26", "catalog") or raw["hours"] not in server_options.choices()["hours"]
+                or not all(isinstance(raw[k], str) for k in ("mod_revision", "_options", "_profile", "_base_version"))
+                or not re.fullmatch("[0-9A-Za-z._-]{0,128}", raw["mod_revision"])
+                or not re.fullmatch("[0-9A-Za-z._-]{1,32}", raw["_base_version"])):
+            raise ValueError
+        options = json.dumps(server_options.validate(json.loads(raw["_options"])))
+        meta = {}
+        if raw["modpack"] == "catalog":
+            meta = {k: v for k, v in json.loads(raw["_profile"]).items() if k in ("title", "version", "loader", "syncCode")}
+            if not {"title", "version", "loader"} <= meta.keys() or not all(isinstance(v, str) and len(v) <= 400 for v in meta.values()):
+                raise ValueError
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise ValueError(UNREADABLE) from None
+    return dict(hours=raw["hours"], modpack=raw["modpack"], mod_revision=raw["mod_revision"], _options=options,
+                _profile=json.dumps(meta) if meta else "", _base_version=raw["_base_version"], _mode=raw.get("_mode"))
 
 
 class Backups:
@@ -201,7 +272,10 @@ class Backups:
         data = self.app.dedicated.handle(OWNER, "owner", True, self.app.harbor.bind)
         for row in data["rooms"]:
             if row["game"] == wanted and row.get("location") != "windows" and row["status"] != "pending":
-                yield self._room(wanted, row, self.app.dedicated.root/wanted/"rooms"/row["id"]/"backups")
+                folder = self.app.dedicated.root/wanted/"rooms"/row["id"]
+                item = self._room(wanted, row, folder/"backups")
+                item.update(retention=dedicated.backup_limit(folder), separateStarts=True)
+                yield item
 
     def _valheim(self):
         data = self.app.valheim.handle(OWNER, "owner", True, self.app.harbor.bind)
@@ -244,25 +318,25 @@ class Backups:
 
     def _worlds(self, game):
         rows = list(self._minecraft() if game == "minecraft" else self._valheim() if game == "valheim"
-                    else self._terraria() if game == "terraria" else self._dedicated(game))
+                    else self._terraria() if game == "terraria" else prism_worlds.listing() if game == "prism" else self._dedicated(game))
         for world in rows:
             world["copies"].sort(key=lambda c: c["at"], reverse=True)
-            world["lastGood"] = next((c["at"] for c in world["copies"] if c["kind"] not in ("start", "unsure")), 0)
+            world["lastGood"] = next((c["at"] for c in world["copies"] if c["kind"] not in ("start", "unsure", "after")), 0)
         return rows
 
     def listing(self):
         worlds, warnings = [], []
-        for game, label in (("minecraft", "Minecraft"), ("valheim", "Valheim"), ("zomboid", "Project Zomboid"),
+        for game, label in (("minecraft", "Minecraft"), ("prism", "Prism singleplayer"), ("valheim", "Valheim"), ("zomboid", "Project Zomboid"),
                             ("palworld", "Palworld"), ("terraria", "Terraria")):
             try:
-                worlds += [{k: v for k, v in w.items() if k != "source"} for w in self._worlds(game)]
+                worlds += [{k: v for k, v in w.items() if k not in ("source", "profile", "live")} for w in self._worlds(game)]
             except (OSError, ValueError, KeyError, TypeError):
                 warnings.append(f"Could not read the {label} saves. Their files are still on this PC.")
         return dict(worlds=worlds, warnings=warnings, job=self.status())
 
     def _find(self, body):
         game, world, copy = (body.get(k) for k in ("game", "world", "copy"))
-        if game not in ("minecraft", "valheim", "zomboid", "palworld", "terraria"):
+        if game not in ("minecraft", "prism", "valheim", "zomboid", "palworld", "terraria"):
             raise ValueError("Choose a game.")
         item = next((w for w in self._worlds(game) if w["id"] == world), None)
         chosen = next((c for c in item["copies"] if c["id"] == copy), None) if item else None
@@ -280,11 +354,15 @@ class Backups:
         with self.lock:
             self.job["done"] += size
 
-    def _start(self, message, total, work):
+    def _start(self, message, total, work, *, restored=None):
         with self.lock:
             if self.job["busy"]:
                 raise ValueError("Wait for the current copy to finish.")
+            if restored and self.job.get("restored") != restored:
+                raise ValueError("The restore result has expired.")
             self.job = dict(id=self.job["id"]+1, busy=True, message=message, error="", done=0, total=total)
+            if restored:
+                self.job["restored"] = restored
 
         def run():
             result = dict(message="", error="Could not finish. Check the drive and free disk space.")
@@ -313,11 +391,59 @@ class Backups:
         if not isinstance(name, str) or len(name) > 60 or action in ("restore", "import") and not name.strip():
             raise ValueError("Give the restored world a name.")
         name = name.strip()
-        if action == "import":
+        if action == "check":
+            folder, record = self._open(body)
+            self._start(f"Checking {record['World']}…", record["Bytes"], lambda: self._check(folder, record))
+        elif action == "import":
             folder, record = self._open(body)
             self._start(f"Bringing back {record['World']}…", record["Bytes"], lambda: self._import(folder, record, name))
+        elif action == "play":
+            target = self.status().get("restored")
+            if (not target or set(body) != {"action", "world", "confirm", "quick"} or
+                    body["world"] != target["id"] or body["confirm"] is not True or type(body["quick"]) is not bool):
+                raise ValueError("Confirm the restored world before playing.")
+
+            def launch():
+                workshop.play(target["instance"], target["revision"], restored=target, quick=body["quick"])
+                return f"Launch requested from Prism. If Minecraft shows the menu, choose Singleplayer and the folder “{target['folder']}”."
+
+            self._start("Backing up worlds before play…", 0, launch, restored=target)
+        elif action == "manual":
+            world = next((w for w in self._worlds("prism") if w["id"] == body.get("world") and w["canBackup"]), None)
+            if not world or body.get("game") != "prism":
+                raise ValueError("Choose an available Prism world.")
+            self._start(f"Backing up {world['name']}…", 0, lambda: prism_worlds.manual(world))
+        elif action == "retention":
+            game, keep = body.get("game"), body.get("retention")
+            if game not in ("zomboid", "palworld") or type(keep) is not int or keep not in dedicated.BACKUP_LIMITS:
+                raise ValueError("Choose a listed backup limit for a local server.")
+            host = self.app.dedicated
+            with host.lock:
+                world = next((w for w in self._dedicated(game) if w["id"] == body.get("world")), None)
+                if not world:
+                    raise ValueError("Choose a world on this PC.")
+                dedicated._write(host.root/game/"rooms"/world["id"]/"retention.json", keep)
         elif action == "pin":
             self._pin(*self._find(body), body.get("pinned"))
+        elif action in ("serverPlan", "serverCopy"):
+            if body.get("game") != "prism":
+                raise ValueError("Choose a Prism singleplayer backup.")
+            world, copy, path, _ = self._find(body)
+            version, plans = self._server_plans(path)
+            if action == "serverPlan":
+                return dict(version=version, choices=[dict(id=k, label=v[0]) for k, v in plans.items()])
+            selection = body.get("template")
+            if (body.get("confirm") is not True or body.get("version") != version or
+                    not isinstance(selection, str) or selection not in plans):
+                raise ValueError("Review the matching server settings again.")
+            _minecraft_name(name)
+            self._start(f"Copying {world['name']} to a new server…", 0,
+                        lambda: self._server_copy(path, copy["bytes"], version, plans[selection][1], name))
+        elif action == "verify":
+            if body.get("game") != "prism" or set(body) != {"action", "game", "world", "copy"}:
+                raise ValueError("Choose a Prism singleplayer copy.")
+            world, copy, path, _ = self._find(body)
+            self._start(f"Checking {world['name']}…", copy["bytes"], lambda: prism_worlds.verify(path, self._progress))
         elif action == "restore":
             world, copy, path, row = self._find(body)
             self._start(f"Restoring {world['name']}…", 0, lambda: self._restore(world, copy, path, row, name))
@@ -334,7 +460,9 @@ class Backups:
             raise ValueError("Choose whether to keep this copy.")
         if copy["fixed"]:
             raise ValueError("This copy is always kept.")
-        if world["game"] != "terraria":
+        if world["game"] == "prism":
+            prism_worlds.pin(path, on)
+        elif world["game"] != "terraria":
             copies.pin(path.parent, copy["id"], on)
         elif not on:
             path.with_name(path.name+".pinned").unlink(missing_ok=True)
@@ -350,6 +478,8 @@ class Backups:
         bind = self.app.harbor.bind
         if world["game"] == "minecraft":
             self._place_minecraft(dict(row), path, name, copy["kind"])
+        elif world["game"] == "prism":
+            self._restore_prism(path, row, name)
         elif world["game"] == "terraria":
             self.app.terraria.handle(bind, dict(action="restore", name=world["id"], backup=copy["id"], copyName=name))
         else:
@@ -357,17 +487,61 @@ class Backups:
             host.handle(OWNER, "owner", True, bind, dict(action="restore", id=world["id"], backup=copy["id"], name=name))
         return f"Restored as {name}. The original world was not changed."
 
+    def _server_plans(self, source):
+        version = prism_worlds._level_title(source, version=True)
+        if not version or not re.fullmatch(r"[0-9]+(?:[.][0-9]+){1,2}", version):
+            raise ValueError("Could not read a release version from level.dat. Save the world in its original version and back it up again.")
+        choices = {}
+        if harbor.runtimes.MC.fullmatch(version):
+            choices["vanilla"] = ("Vanilla · no gameplay mods", dict(
+                modpack="vanilla", mod_revision="" if version == harbor.VERSION else version,
+                _base_version=version, _profile="", _options=json.dumps(server_options.DEFAULTS), hours=0))
+        for world in self._worlds("minecraft"):
+            if not world["copies"]:
+                continue
+            row = world["source"][world["copies"][0]["id"]][1]
+            if row["modpack"] == "vanilla":
+                continue
+            info = harbor._public(row)
+            if info["version"] == version:
+                label = info.get("pack_title") or "Fabric"
+                plan = {k: row[k] for k in ("modpack", "mod_revision", "_base_version", "_profile")}
+                plan.update(hours=0, _options=json.dumps(server_options.DEFAULTS))
+                choices[row["id"]] = (label + " · from " + world["name"], plan)
+        return version, choices
+
+    def _server_copy(self, source, size, version, plan, name):
+        root = self.app.harbor.root
+        if shutil.disk_usage(root).free < 2*size+SPARE:
+            raise ValueError("There is not enough free space to copy this world.")
+        with tempfile.TemporaryDirectory(prefix=".import-", dir=root) as temp:
+            folder = Path(temp)
+            with prism_worlds.prism.LOCK:
+                if not prism_worlds._expected(source):
+                    raise ValueError("Make a fresh backup with a checksum first.")
+                prism_worlds._publish(source, folder, "save", guard=lambda: None)
+            if prism_worlds._level_title(folder/"save", version=True) != version:
+                raise ValueError("The world version changed. Review the copy again.")
+            self._place_minecraft(plan, folder/"save", name, "manual")
+        return f"Created {name} for Minecraft {version}. Open Servers and choose this saved world to start it. Your singleplayer save is unchanged."
+
     def _place_minecraft(self, row, source, name, kind):
         """A new stopped world that starts from this copy."""
-        if not re.fullmatch(r"[\w .'()-]{1,60}", name):
-            raise ValueError("Use a name of 1 to 60 letters, numbers or spaces.")
+        _minecraft_name(name)
         h = self.app.harbor
         ident = secrets.token_hex(16)
         folder = h.root/ident
-        folder.mkdir(mode=0o700)
+        # Only remove the destination on rollback if this job published it.
+        published = False
+        if os.path.lexists(folder):
+            raise ValueError("A world already uses this location. Try restoring again.")
+        stage = Path(tempfile.mkdtemp(prefix=".import-", dir=h.root))
         try:
-            harbor._copy_world(source, folder/"backup.partial")
-            (folder/"backup.partial").rename(folder/"backup")
+            harbor._copy_world(source, stage/"backup")
+            _flush(stage, files=True)  # The list must never name a world that a power cut could empty.
+            stage.rename(folder)
+            published = True
+            _sync(h.root)
             mode = row.get("_mode") if row.get("_mode") in harbor.MODES else "new"
             row.update(id=ident, game="minecraft", actor=OWNER, world=mode, _mode=mode, world_name=name, created=int(time.time()),
                        expires=0, status="stopped", message="Restored copy ready."+("" if kind in ("good", "manual") else " "+CHECK+"."), backup=1, _bind=h.bind, _started=0,
@@ -378,7 +552,7 @@ class Backups:
                 keys = [k for k in row if k in known]
                 db.execute(f"INSERT INTO requests ({','.join(keys)}) VALUES ({','.join('?'*len(keys))})", [row[k] for k in keys])
         except BaseException:
-            shutil.rmtree(folder, ignore_errors=True)
+            shutil.rmtree(folder if published else stage, ignore_errors=True)
             raise
 
     # Copies on another drive.
@@ -390,7 +564,7 @@ class Backups:
         return found
 
     def _drive_copies(self):
-        found, rows = drives(self.app.harbor.root), []
+        found, rows, unreadable = drives(self.app.harbor.root), [], 0
         for drive in found:
             parent = Path(drive["id"])/FOLDER
             if parent.is_symlink() or not parent.is_dir():
@@ -400,7 +574,9 @@ class Backups:
                 if record:
                     rows.append(dict(drive=drive["id"], folder=folder.name, game=record["Game"], world=record["World"],
                                      kind=record["Kind"], at=record["At"], bytes=record["Bytes"], usable=record["App"] == "linux"))
-        return dict(drives=found, copies=sorted(rows, key=lambda r: r["at"], reverse=True))
+                elif not folder.name.startswith(".") and folder.is_dir():
+                    unreadable += 1
+        return dict(drives=found, copies=sorted(rows, key=lambda r: r["at"], reverse=True), unreadable=unreadable)
 
     def _open(self, body):
         drive, name = self._drive(body.get("drive")), body.get("folder")
@@ -418,6 +594,8 @@ class Backups:
         """Settings needed to use the world again. Never a password, invite or player."""
         if game == "minecraft":
             return {k: row[k] for k in ("hours", "modpack", "mod_revision", "_options", "_profile", "_base_version", "_mode")}
+        if game == "prism":
+            return {"instance": row["instance"]}
         if game == "terraria":
             return terraria.profile(row)
         keys = ("network", "profile", "hours", "mods", "preset", "saveInterval", "autoBackups") if game == "valheim" else (
@@ -458,6 +636,9 @@ class Backups:
                         files[rel.as_posix()] = _checked(reader, data/rel, self._progress)
                 if not files or seen != copy["bytes"]:
                     raise ValueError(GONE)  # Clean-up removed it while it was being read.
+                if world["game"] == "prism":
+                    # Check the actual exported bytes against the original backup.
+                    prism_worlds.verify(path, None, staged=data)
                 record = dict(Format=1, App="linux", Game=world["game"], World=world["name"], Kind=copy["kind"], At=copy["at"],
                               Bytes=sum(f["Size"] for f in files.values()), Profile=self._profile(world["game"], row), Files=files)
                 with open(stage/RECORD, "x") as out:
@@ -466,63 +647,82 @@ class Backups:
                     os.fsync(out.fileno())
                 title = " ".join(re.sub("[^A-Za-z0-9 _-]+", " ", world["name"]).split())
                 stamp = time.strftime("%Y-%m-%d %H%M", time.localtime(copy["at"]/1000))
+                _flush(stage, files=False)  # Its files are already flushed.
                 stage.rename(parent/" ".join(f"{world['game']} {title} {stamp} {secrets.token_hex(3)}".split()))
+                _sync(parent)
             finally:
                 shutil.rmtree(stage, ignore_errors=True)
         except OSError:
             raise ValueError(f"Could not finish the copy on {drive['label']}. Check that it is connected and has free space.") from None
         return f"Saved {world['name']} to {drive['label']}."
 
+    def _ready(self, folder, record):
+        """Everything that can be ruled out quickly. Returns the step that adds the world."""
+        _preflight(folder, record)
+        place = getattr(self, "_import_"+record["Game"], None) if record["Game"] in (
+            "minecraft", "prism", "valheim", "terraria") else self._import_dedicated if record["Game"] in dedicated_games.GAMES else None
+        if not place:
+            raise ValueError(UNREADABLE)
+        if record["Game"] == "minecraft":
+            if "level.dat" not in record["Files"]:
+                raise ValueError(DAMAGED)
+            _minecraft_profile(record["Profile"])
+        return place
+
+    def _check(self, folder, record):
+        """Read a whole copy and compare it with its record. Nothing is written."""
+        self._ready(folder, record)
+        for key, want in record["Files"].items():
+            try:
+                got = _checked(_inside(folder, ("data", *_parts(key))), None, self._progress)
+            except OSError as error:
+                raise ValueError(DAMAGED if error.errno in MISSING else UNREAD) from None
+            if got != want:
+                raise ValueError(DAMAGED)
+        return ("Check passed. Every file matches its saved checksum" +
+                (" and the server settings can be read" if record["Game"] == "minecraft" else "") + ". No world was created.")
+
     def _import(self, folder, record, name):
         """Check every file against the record before any world is created."""
         root = self.app.harbor.root
-        _sweep(root, ".import-")
+        if record["Game"] == "minecraft":
+            _minecraft_name(name)
+        place = self._ready(folder, record)
+        # Minecraft worlds are copied once more here before the checked files are removed.
+        if shutil.disk_usage(root).free < record["Bytes"]*(2 if record["Game"] == "minecraft" else 1)+SPARE:
+            raise ValueError("There is not enough free space on this PC to bring this world back.")
         stage = Path(tempfile.mkdtemp(prefix=".import-", dir=root))
         try:
             world = stage/"1"  # Named like one of our own copies.
             world.mkdir()
             for key, want in record["Files"].items():
-                rel = PurePosixPath(key)
-                if rel.is_absolute() or not rel.parts or ".." in rel.parts or "\0" in key:
-                    raise ValueError("This copy lists an unsafe file, so it was not used.")
-                target = world/rel
+                parts = _parts(key)
+                target = world.joinpath(*parts)
                 try:
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    got = _checked(_inside(folder, ("data", *rel.parts)), target, self._progress)
+                    got = _checked(_inside(folder, ("data", *parts)), target, self._progress)
                 except OSError as error:
-                    if error.errno in (errno.ENOENT, errno.ELOOP, errno.ENOTDIR, errno.ENXIO):
+                    if error.errno in MISSING:
                         raise ValueError(DAMAGED) from None
                     raise ValueError("Could not copy the world to this PC. Check the drive and free disk space.") from None
                 if got != want:
                     raise ValueError(DAMAGED)
-            place = getattr(self, "_import_"+record["Game"], None) if record["Game"] in (
-                "minecraft", "valheim", "terraria") else self._import_dedicated if record["Game"] in dedicated_games.GAMES else None
-            if not place:
-                raise ValueError(UNREADABLE)
             place(record, world, name)
         finally:
             shutil.rmtree(stage, ignore_errors=True)
         return f"Brought back as {name}. The copy on your drive was not changed."
 
+    def _import_prism(self, record, world, name):
+        self._restore_prism(world, record["Profile"], name)
+
+    def _restore_prism(self, source, profile, name):
+        target = prism_worlds.restore(source, profile, name)
+        if target:
+            with self.lock:
+                self.job["restored"] = target
+
     def _import_minecraft(self, record, world, name):
-        raw = record["Profile"]
-        try:
-            if (raw["modpack"] not in ("vanilla", "fabric26", "catalog") or raw["hours"] not in server_options.choices()["hours"]
-                    or not all(isinstance(raw[k], str) for k in ("mod_revision", "_options", "_profile", "_base_version"))
-                    or not re.fullmatch("[0-9A-Za-z._-]{0,128}", raw["mod_revision"])
-                    or not re.fullmatch("[0-9A-Za-z._-]{1,32}", raw["_base_version"])):
-                raise ValueError
-            options = json.dumps(server_options.validate(json.loads(raw["_options"])))
-            meta = {}
-            if raw["modpack"] == "catalog":
-                meta = {k: v for k, v in json.loads(raw["_profile"]).items() if k in ("title", "version", "loader", "syncCode")}
-                if not {"title", "version", "loader"} <= meta.keys() or not all(isinstance(v, str) and len(v) <= 400 for v in meta.values()):
-                    raise ValueError
-        except (KeyError, TypeError, ValueError, AttributeError):
-            raise ValueError(UNREADABLE) from None
-        self._place_minecraft(dict(hours=raw["hours"], modpack=raw["modpack"], mod_revision=raw["mod_revision"], _options=options,
-                                   _profile=json.dumps(meta) if meta else "", _base_version=raw["_base_version"],
-                                   _mode=raw.get("_mode")), world, name, record["Kind"])
+        self._place_minecraft(_minecraft_profile(record["Profile"]), world, name, record["Kind"])
 
     def _import_terraria(self, record, world, name):
         t = self.app.terraria

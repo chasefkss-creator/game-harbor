@@ -23,10 +23,12 @@ import (
 )
 
 type Status struct {
-	Version string `json:"version"`
-	State   string `json:"state"`
-	Message string `json:"message"`
-	Address string `json:"address,omitempty"`
+	Health  *Health `json:"health,omitempty"`
+	Version string  `json:"version"`
+	State   string  `json:"state"`
+	Message string  `json:"message"`
+	Address string  `json:"address,omitempty"`
+	Program string  `json:"-"` // Local server executable for firewall review.
 }
 
 type Launch struct {
@@ -39,6 +41,8 @@ type Launch struct {
 }
 
 type session struct {
+	health               *Health
+	lag                  time.Time
 	done                 chan struct{}
 	cancel               context.CancelFunc
 	stdin                io.WriteCloser
@@ -46,6 +50,22 @@ type session struct {
 	note                 string // Replaces the usual message after a clean stop.
 	reply                string
 	emptySince, lastList time.Time
+	uncertain            bool
+	online               map[string]string // Joined players by lowercase name.
+}
+
+// counted records a player count or a join. Call it with Host.mu held.
+func (s *session) counted(zero bool) {
+	now := time.Now()
+	if !zero {
+		s.emptySince = time.Time{}
+	} else {
+		clear(s.online)
+		if s.emptySince.IsZero() || now.Sub(s.lastList) > 65*time.Second {
+			s.emptySince = now
+		}
+	}
+	s.lastList = now
 }
 
 type Host struct {
@@ -72,7 +92,11 @@ var playerName = regexp.MustCompile(`^[a-zA-Z0-9_]{3,16}$`)
 func (h *Host) Status() Status {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.status
+	s := h.status
+	if h.current != nil && !h.current.stopping {
+		s.Health = h.current.health
+	}
+	return s
 }
 
 func (h *Host) Start(options Launch) error {
@@ -207,7 +231,11 @@ func (h *Host) stopLocked(run *session) error {
 	if run.stdin == nil {
 		return nil
 	}
-	if _, err := io.WriteString(run.stdin, "stop\n"); err != nil {
+	commands := "stop\n"
+	if run.ready {
+		commands = "save-all flush\nstop\n"
+	}
+	if _, err := io.WriteString(run.stdin, commands); err != nil {
 		h.status.Message = "Waiting for Minecraft to exit. Keep this window open."
 	}
 	return nil
@@ -277,7 +305,7 @@ func (h *Host) runServer(ctx context.Context, run *session, opts Launch) error {
 		}
 	}
 	if opts.Java == "" {
-		rel, ok := FindRelease(opts.World.Pack.Game)
+		rel, ok := opts.World.Pack.Release()
 		if !ok {
 			return errors.New("This Minecraft version isn’t in this build.")
 		}
@@ -304,6 +332,10 @@ func (h *Host) runServer(ctx context.Context, run *session, opts Launch) error {
 			return e
 		}
 		phase(fmt.Sprintf("Checking %d server mods for %s…", len(opts.World.Pack.Mods), spec.title))
+	}
+	technic := opts.World.Pack.technic()
+	if technic != nil {
+		phase(fmt.Sprintf("Preparing %s. First setup downloads %d MB and can take several minutes. Keep this PC online…", technic.name, (technic.archive.size+999999)/1000000))
 	}
 	if err := h.prepare(ctx, dir, opts.World.Pack); err != nil {
 		if ctx.Err() != nil {
@@ -336,7 +368,10 @@ func (h *Host) runServer(ctx context.Context, run *session, opts Launch) error {
 	}
 	settings := opts.World.Settings(opts.DataDirectory)
 	args := []string{"-Xms512M", fmt.Sprintf("-Xmx%dG", settings.RAM-1)}
-	if spec != nil && spec.game == "1.16.5" {
+	if technic != nil {
+		// Java 8 has no argument files. Keep Log4j message lookups off as well.
+		args = append(args, "-Dlog4j2.formatMsgNoLookups=true", "-jar", technicLaunch, "nogui")
+	} else if spec != nil && spec.game == "1.16.5" {
 		args = append(args, "-jar", spec.argPath(), "nogui")
 	} else if spec != nil {
 		args = append(args, "@"+spec.argPath(), "nogui")
@@ -346,22 +381,17 @@ func (h *Host) runServer(ctx context.Context, run *session, opts Launch) error {
 	command := h.command(opts.Java, args...)
 	command.Dir = dir
 	isolateConsole(command)
-	lines := &serverOutput{answer: func(v string) { h.mu.Lock(); defer h.mu.Unlock(); run.reply = v }, count: func(zero bool) {
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		now := time.Now()
-		if !zero {
-			run.emptySince = time.Time{}
-		} else if run.emptySince.IsZero() || now.Sub(run.lastList) > 65*time.Second {
-			run.emptySince = now
-		}
-		run.lastList = now
-	}, ready: func() {
-		h.mu.Lock()
-		run.ready = true
-		h.mu.Unlock()
-		go h.verifyPlayers(ctx, run, dir, endpoint, opts.Players, settings, opts.World.Pack.Game)
-	}}
+	lines := &serverOutput{
+		lag:     func() { h.mu.Lock(); run.lag = time.Now(); h.mu.Unlock() },
+		answer:  func(v string) { h.mu.Lock(); defer h.mu.Unlock(); run.reply = v },
+		listing: func(count, names string) { h.mu.Lock(); defer h.mu.Unlock(); run.listed(count, names) },
+		player:  func(name string, joined bool) { h.mu.Lock(); defer h.mu.Unlock(); run.present(name, joined) },
+		ready: func() {
+			h.mu.Lock()
+			run.ready = true
+			h.mu.Unlock()
+			go h.verifyPlayers(ctx, run, dir, endpoint, command.Path, opts.Players, settings, opts.World.Pack.Game)
+		}}
 	command.Stdout = lines
 	command.Stderr = lines
 	stdin, err := command.StdinPipe()
@@ -382,6 +412,7 @@ func (h *Host) runServer(ctx context.Context, run *session, opts Launch) error {
 	}
 	if err == nil {
 		run.stdin = stdin
+		h.monitor(run, command.Process.Pid, dir, settings.RAM)
 		h.status = Status{Version: h.status.Version, State: "starting", Message: "Starting Minecraft. First launch can take a few minutes."}
 	}
 	h.mu.Unlock()
@@ -393,7 +424,10 @@ func (h *Host) runServer(ctx context.Context, run *session, opts Launch) error {
 		return errors.New("Minecraft couldn’t launch. Check your Java installation.")
 	}
 	if err := command.Wait(); err != nil {
-		return errors.New("Minecraft exited with an error. Check logs/latest.log in the world folder.")
+		return errors.New("Minecraft exited with an error. Check logs/latest.log in the world folder." + lines.hint)
+	}
+	if lines.shutdownError {
+		return errors.New("Java reported a shutdown error. Check the last save. Have players disconnect before the next stop.")
 	}
 	h.mu.Lock()
 	stopped, ready := run.stopping, run.ready
@@ -404,7 +438,7 @@ func (h *Host) runServer(ctx context.Context, run *session, opts Launch) error {
 	}
 	h.mu.Unlock()
 	if !stopped {
-		return errors.New("Minecraft exited unexpectedly. Check logs/latest.log in the world folder.")
+		return errors.New("Minecraft exited unexpectedly. Check logs/latest.log in the world folder." + lines.hint)
 	}
 	if crashed {
 		return errors.New("Minecraft crashed while stopping. Check crash-reports in the world folder.")
@@ -426,7 +460,7 @@ func (h *Host) runServer(ctx context.Context, run *session, opts Launch) error {
 	return nil
 }
 
-func (h *Host) verifyPlayers(ctx context.Context, run *session, dir, endpoint string, names []string, settings Options, version string) {
+func (h *Host) verifyPlayers(ctx context.Context, run *session, dir, endpoint, program string, names []string, settings Options, version string) {
 	h.mu.Lock()
 	if h.current != run || run.stopping {
 		h.mu.Unlock()
@@ -452,7 +486,7 @@ func (h *Host) verifyPlayers(ctx context.Context, run *session, dir, endpoint st
 		return
 	}
 	if len(names) == 0 {
-		h.status = runningStatus(h.status.Version, endpoint)
+		h.status = runningStatus(h.status.Version, endpoint, program)
 		h.mu.Unlock()
 		return
 	}
@@ -489,7 +523,7 @@ check:
 		return
 	}
 	if ok {
-		h.status = runningStatus(h.status.Version, endpoint)
+		h.status = runningStatus(h.status.Version, endpoint, program)
 	} else {
 		h.status = Status{Version: h.status.Version, State: "needs-attention", Message: "Minecraft started, but some player names couldn’t be approved. Save and stop, then check the Minecraft Java names and your connection."}
 	}
@@ -500,8 +534,8 @@ func crashReports(dir string) int {
 	return len(reports)
 }
 
-func runningStatus(version, endpoint string) Status {
-	return Status{Version: version, State: "running", Message: "Use Invite for friends away from home. This address works on your home network.", Address: endpoint}
+func runningStatus(version, endpoint, program string) Status {
+	return Status{Version: version, State: "running", Message: "Use Invite for friends away from home. This address works on your home network.", Address: endpoint, Program: program}
 }
 
 func whitelistContains(path string, names []string) bool {
@@ -549,7 +583,12 @@ func configure(dir string, options Launch) error {
 	}
 	properties := fmt.Sprintf("server-ip=%s\nserver-port=%d\nmotd=%s\nlevel-name=world\nonline-mode=true\nenforce-whitelist=%t\nwhite-list=%t\nenable-rcon=false\nenable-query=false\n", options.Address, options.Port, options.Name, !options.World.Anyone, !options.World.Anyone)
 	// Retain gameplay preferences. Append managed keys last so they take precedence.
-	properties += options.World.Settings(options.DataDirectory).properties()
+	settings := options.World.Settings(options.DataDirectory)
+	if options.World.Pack.technic() != nil {
+		properties += settings.legacyProperties()
+	} else {
+		properties += settings.properties()
+	}
 	path := filepath.Join(dir, "server.properties")
 	if info, err := os.Lstat(path); err == nil {
 		if !info.Mode().IsRegular() || info.Size() > 1<<20 {
@@ -574,7 +613,11 @@ func configure(dir string, options Launch) error {
 }
 
 // serverOutput extracts the ready signal without retaining console history.
-var countLine = regexp.MustCompile(`\[Server thread/INFO\](?: \[[^\]]+\])?: There are ([0-9]+) of a max of [0-9]+ players online`)
+var countLine = regexp.MustCompile(`^\[[^\]]+\] \[Server thread/INFO\](?: \[[^\]]+\])?: (?:System chat: )?There are ([0-9]+) of a max of [0-9]+ players online(?:: *([^\r\n]*))?\r?$`)
+
+// Minecraft 1.12 prints the count first and the names on the next line.
+var legacyCountLine = regexp.MustCompile(`^\[[^\]]+\] \[Server thread/INFO\](?: \[[^\]]+\])?: There are ([0-9]+)/[0-9]+ players online:\r?$`)
+var legacyNames = regexp.MustCompile(`^\[[^\]]+\] \[Server thread/INFO\](?: \[[^\]]+\])?: (.*?)\r?$`) // The session checks the names.
 
 func (h *Host) PollEmpty() bool {
 	h.mu.Lock()
@@ -590,12 +633,17 @@ func (h *Host) PollEmpty() bool {
 }
 
 type serverOutput struct {
-	answer  func(string)
-	count   func(bool)
-	partial []byte
-	ready   func()
-	seen    bool
-	discard bool
+	shutdownError bool
+	lag           func()
+	hint          string
+	answer        func(string)
+	listing       func(count, names string)
+	player        func(name string, joined bool)
+	legacyCount   string // A 1.12 player count waiting for its line of names.
+	partial       []byte
+	ready         func()
+	seen          bool
+	discard       bool
 }
 
 var readyLine = regexp.MustCompile(`\[Server thread/INFO\](?: \[[^\]]+\])?: Done \([0-9.,]+s\)!`)
@@ -606,21 +654,44 @@ func (o *serverOutput) Write(data []byte) (int, error) {
 		line, rest, found := bytes.Cut(data, []byte{'\n'})
 		if !o.discard && len(o.partial)+len(line) <= 4096 {
 			o.partial = append(o.partial, line...)
+			// The JVM may exit 0 immediately after this prefix, without a newline.
+			if bytes.HasPrefix(o.partial, []byte(`Exception in thread "Server Shutdown Thread"`)) {
+				o.shutdownError = true
+			}
 		} else {
 			o.partial = nil
 			o.discard = true
 		}
 		if found {
+			if !o.discard {
+				if o.lag != nil && lagLine.Match(o.partial) {
+					o.lag()
+				}
+				if hint := crashHint(o.partial); hint != "" {
+					o.hint = hint
+				}
+			}
 			if o.answer != nil && !o.discard {
 				if m := consoleReply.FindSubmatch(o.partial); m != nil {
 					o.answer(string(m[1]))
 				}
 			}
-			if o.count != nil && !o.discard {
-				if m := countLine.FindSubmatch(o.partial); m != nil {
-					o.count(string(m[1]) == "0")
-				} else if bytes.Contains(o.partial, []byte(" joined the game")) {
-					o.count(false)
+			if o.seen && !o.discard {
+				if m := legacyNames.FindSubmatch(o.partial); m != nil && o.legacyCount != "" && o.listing != nil {
+					o.listing(o.legacyCount, string(m[1]))
+					o.legacyCount = ""
+				} else if m := legacyCountLine.FindSubmatch(o.partial); m != nil && o.listing != nil {
+					if string(m[1]) == "0" {
+						o.listing("0", "")
+					} else {
+						o.legacyCount = string(m[1])
+					}
+				} else if m := countLine.FindSubmatch(o.partial); m != nil && o.listing != nil {
+					o.listing(string(m[1]), string(m[2]))
+				} else if m := accountLine.FindSubmatch(o.partial); m != nil && o.player != nil {
+					o.player(string(m[1]), len(m[2]) > 0)
+				} else if m := presenceLine.FindSubmatch(o.partial); m != nil && o.player != nil {
+					o.player(string(m[1]), string(m[2]) == "joined")
 				}
 			}
 			if !o.seen && readyLine.Match(o.partial) {

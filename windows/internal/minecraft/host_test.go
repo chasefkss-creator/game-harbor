@@ -79,11 +79,66 @@ func TestMinecraftFixture(t *testing.T) {
 			if os.Getenv("GH_MINECRAFT_CRASH") == "1" { // Java can crash here and still exit 0.
 				_ = os.MkdirAll("crash-reports", 0700)
 				_ = os.WriteFile("crash-reports/crash-now-server.txt", []byte("boom"), 0600)
+			} else if os.Getenv("GH_MINECRAFT_CRASH") == "thread" {
+				fmt.Fprint(os.Stderr, `Exception in thread "Server Shutdown Thread" `)
 			}
 			os.Exit(0)
 		}
 	}
 	os.Exit(1)
+}
+
+func TestShutdownExceptionWithoutNewline(t *testing.T) {
+	var output serverOutput
+	const marker = `Exception in thread "Server Shutdown Thread"`
+	output.Write([]byte("[12:01:01] [Server thread/INFO]: <Alex> " + marker + "\r\n"))
+	output.Write([]byte("[12:01:02] [Server Shutdown Thread/INFO] [minecraft/MinecraftServer]: Stopping server\r\n"))
+	if output.shutdownError {
+		t.Fatal("chat or normal shutdown treated as failure")
+	}
+	output.Write([]byte(marker[:20]))
+	output.Write([]byte(marker[20:]))
+	if !output.shutdownError {
+		t.Fatal("missed split exception without newline")
+	}
+}
+
+func TestShutdownExceptionPreventsGoodBackup(t *testing.T) {
+	root := t.TempDir()
+	h := New()
+	h.prepare = func(context.Context, string, Pack) error { return nil }
+	h.checkPort = func(netip.Addr, int) error { return nil }
+	h.command = func(string, ...string) *exec.Cmd {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestMinecraftFixture$")
+		cmd.Env = append(os.Environ(), "GH_MINECRAFT_FIXTURE=1", "GH_MINECRAFT_CRASH=thread")
+		return cmd
+	}
+	opts := launchOptions(root)
+	dir := opts.World.directory(root)
+	if err := h.Start(opts); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() bool { return h.Status().State == "running" })
+	if err := os.MkdirAll(filepath.Join(dir, "world"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "world", "level.dat"), []byte("unverified"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, func() bool { return h.Status().State == "failed" })
+	if !strings.Contains(h.Status().Message, "shutdown error") || !opts.World.Interrupted(root) {
+		t.Fatal(h.Status())
+	}
+	if backups, err := Backups(root); err != nil || len(backups) != 0 {
+		t.Fatal(backups, err)
+	}
+	commands, err := os.ReadFile(filepath.Join(dir, "commands"))
+	if err != nil || !strings.HasSuffix(string(commands), "save-all flush\nstop\n") {
+		t.Fatalf("missing final flush before stop: %s, %v", commands, err)
+	}
 }
 
 func launchOptions(dir string) Launch {

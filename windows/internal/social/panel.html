@@ -13,14 +13,50 @@
 #social .wide{flex:1;min-width:145px}#social summary{cursor:pointer;padding:10px 0}
 #social [hidden]{display:none!important}#social label{display:block;margin:10px 0}
 #socialSecret{overflow-wrap:anywhere;user-select:text}#socialAlert{color:#ffc598}
+#gameGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:16px}
+#social .gameTile{overflow:hidden;border:1px solid #373b60;border-radius:17px;background:#191c34;overflow-wrap:anywhere;display:flex;flex-direction:column;min-width:0}
+#social .gameTile canvas{display:block;width:100%;height:144px;object-fit:cover;background:linear-gradient(130deg,#553985,#266782)}
+#social .gameBody{display:flex;flex-direction:column;padding:18px;flex:1}
+#social .gameBody h3{font-size:21px;margin:9px 0 0}
+#social .gameBody p{font-size:14px;margin:4px 0 16px}
+#social .gameLine{display:flex;justify-content:space-between;gap:6px;color:#c4c7df;font-size:13px}
+#social .gameHint{margin:18px 0 6px;padding-top:15px;border-top:1px solid #373b60;color:#c4c7df;font-size:14px}
+#social .gameBody .bar{margin-top:auto;padding-top:10px}
+#social .gameBody .bar button:first-child{flex:1}
+#social #joinPage>.bar,#social #linkBox>.bar{justify-content:space-between}
+#social #linkBox{margin:24px 0;padding:12px 20px;background:#191c34}
+#social #linkBox input{min-width:0;max-width:100%}
+#social #linkResult button{margin:4px}
+#social #currentGames:empty{display:none}
+#social #joinPage{margin:12px 0}
 </style>
 <div id="social">
 <h2 id="communityTitle">Friends &amp; chat</h2>
 <div id="socialStatus" role="status"></div><div id="socialAlert" role="alert"></div>
 <div id="socialSecret"></div>
 <div id="connectionChoice" class="bar"></div>
+<details hidden id="directPlay" class="card">
+<summary>Minecraft Java · Play in Game Harbor (test)</summary>
+<p>Mojang access is pending. You can still play through Prism. Direct play opens Microsoft sign-in in your browser for each launch and checks ownership and multiplayer access. Downloads can take several minutes.</p>
+<p>Each vanilla version has separate worlds. To reopen your saves, choose the version you played before.</p>
+<div class="bar" id="directStart"><label hidden id="localVersions">On this PC <select id="directPrevious"></select></label><label>Vanilla version <input id="directVersion" maxlength="16" placeholder="Latest release" autocomplete="off"></label><button type="button" class="go" id="directSignIn">Sign in &amp; prepare</button></div>
+<div id="directNote" role="status"></div><div class="bar" id="directActions"></div>
+</details>
+<section id="joinPage" hidden>
+<div class="bar"><h2>Join game</h2><button id="refreshGames">↻ Refresh</button></div>
+<p id="gameIntro" role="status"></p>
+<h3 id="currentGames"></h3>
+<div id="gameGrid"></div>
+<div id="gameDetail" hidden><button id="backToGames">← All games</button><div id="selectedGame"></div></div>
+<div id="linkBox" class="card">
+<div class="bar"><strong>Got an invite on Discord?</strong><button id="showDiscord">Paste invite link</button></div>
+<p>Paste a boof.life link to check the game and required mods.</p>
+<div id="pasteForm" hidden><div class="bar">
+<input id="discordURL" class="wide" aria-label="Private Discord invite link" placeholder="https://boof.life/play/#…" autocomplete="off" spellcheck="false" type="password">
+<button id="checkDiscord" class="go">Review invite</button></div><div id="linkResult" role="status"></div></div>
+</div></section>
 <div id="welcome">
-<p>Play across homes with a free online account. Keep Game Harbor open while you play.</p>
+<p>Play across homes without changing your router. Sign in online to invite a friend. On communities with Guest access, only the host needs a Game Harbor account. Keep Game Harbor open while you play.</p>
 <div class="card"><strong>Create your account</strong>
 <p>Choose a username. If a friend sent you a one-use code, paste it here to add them automatically.</p>
 
@@ -53,6 +89,7 @@
 <div class="bar"><select id="avatar" aria-label="Avatar"></select><input id="mcName" placeholder="Minecraft Java name" maxlength="16" aria-label="Minecraft name"><button id="savePerson" class="go">Save profile</button></div>
 <label><input type="checkbox" id="visible"> Show friends when I’m online</label>
 <p>Friends can see your avatar and Minecraft name. Minecraft still checks your game login.</p></div>
+<div class="card" id="playerChoice" hidden></div>
 <div class="card"><strong>Devices &amp; recovery</strong><div id="deviceList"></div>
 <div class="bar"><button id="getDevice">Link a device</button><button id="getBackup">New recovery code</button><button id="signOut">Sign out</button></div>
 <p>Save your recovery code privately before signing out. Recovery signs out every other device.</p></div>

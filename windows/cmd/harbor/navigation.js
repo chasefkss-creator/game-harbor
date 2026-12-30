@@ -22,7 +22,7 @@ function visit(page,title=""){
       if(content)content.open=!panel.hidden;
     }
   }
-  for(const [id,current] of [["myServers",home()||page==="editor"],["communityNav",page==="paired"],["toolNav",el(page).classList.contains("workArea")]]){
+  for(const [id,current] of [["myServers",home()||page==="editor"],["communityNav",page==="paired"&&title!=="Join game"],["joinNav",page==="paired"&&title==="Join game"],["toolNav",el(page).classList.contains("workArea")]]){
     if(current)el(id).setAttribute("aria-current","page");
     else el(id).removeAttribute("aria-current");
   }
@@ -113,6 +113,12 @@ function setupNavigation(){
       el("toolNav").querySelector("summary").focus();
     }
   });
+  el("startGuide")?.addEventListener("click", event=>{
+    const choice=event.target.closest("button[data-start]")?.dataset.start;
+    if(choice==="friends")el("joinNav").click();
+    if(choice==="prism")el("openPrism").click();
+    if(choice==="backups")document.querySelector('[data-tool="backupsPanel"]').click();
+  });
   el("openPrism").onclick=()=>{
     el("toolNav").open=false;
     el("toolNav").querySelector("summary").focus();
@@ -124,3 +130,103 @@ function setupNavigation(){
   for(const button of document.querySelectorAll("[data-tab]"))button.onclick=()=>showMods(button.dataset.tab);
   setInterval(()=>{if(home()&&!document.hidden)refreshSaved()},10000);
 }
+
+// Release metadata only. Never follow links supplied by the release feed.
+function setupHarborReleases(panel, fetchTags, visit, preference) {
+  if (!panel) return;
+  const status = panel.querySelector('[role=status]');
+  const check = panel.querySelector('[data-release=check]');
+  const channel = panel.querySelector('select');
+  const open = panel.querySelector('[data-release=open]');
+  const rankFor = (major,minor,patch,preview)=>[major,minor,patch,preview ?? 100000]
+    .map(n=>String(Number(n)).padStart(6,'0')).join('');
+  const installed = rankFor(0,1,0,25);
+  let tags, saved = 'off', initialized = false;
+  const notify = panel.querySelector('[data-release=notify]');
+  const badge = document.getElementById('releaseBadge');
+  function show() {
+    badge.textContent = '';
+    open.hidden = true;
+    if (!tags) return;
+    let best;
+    for (const tag of tags) {
+      const m = /^(?:windows-host-)?v(\d{1,5})\.(\d{1,5})\.(\d{1,5})(?:-preview\.([1-9]\d{0,4}))?$/.exec(tag);
+      if (!m || Boolean(m[4]) !== (channel.value==='preview')) continue;
+      const rank = rankFor(...m.slice(1));
+      if (!best || rank > best.rank) best = {rank,tag,version:m.slice(1,4).join('.')+(m[4]?' Preview '+m[4]:'')};
+    }
+    if (!best) {
+      status.textContent = 'No matching public build with checksums found in recent releases.';
+      return;
+    }
+    if (best.rank <= installed) {
+      status.textContent = best.rank === installed ? 'You already have this version.' :
+        'No upgrade available. The latest public version on this channel ('+best.version+') is older than your build.';
+      return;
+    }
+    badge.textContent = ' · Update available';
+    status.textContent = 'Newer public build for this platform · '+best.version+'. Back up worlds and stop servers before installing.';
+    open.onclick = ()=>visit(best.tag);
+    open.hidden = false;
+  }
+  async function saveNotice() {
+    if (!preference || notify.disabled) return;
+    channel.disabled = notify.disabled = true;
+    try {
+      saved = (await preference(notify.checked ? channel.value : 'off')).channel;
+    } catch {
+      notify.checked = saved !== 'off';
+      if (notify.checked) channel.value = saved;
+      show();
+      status.textContent = 'Couldn’t save this preference. Your previous choice still applies.';
+    } finally {
+      channel.disabled = notify.disabled = false;
+    }
+  }
+  channel.onchange = ()=>{show(); if (notify.checked) return saveNotice();};
+  notify.onchange = saveNotice;
+  check.onclick = async ()=>{
+    check.disabled = true;
+    tags = null;
+    badge.textContent = '';
+    open.hidden = true;
+    status.textContent = 'Checking GitHub…';
+    try {
+      tags = (await fetchTags()).tags;
+      show();
+    } catch {
+      tags = null;
+      status.textContent = 'Couldn’t check GitHub. Check your connection and try again.';
+    } finally {
+      check.disabled = false;
+    }
+  };
+  return async ()=>{
+    if (initialized || !preference) return;
+    initialized = true;
+    channel.disabled = check.disabled = true;
+    try {
+      saved = (await preference()).channel;
+      if (saved === 'stable' || saved === 'preview') {
+        channel.value = saved;
+        notify.checked = true;
+        await check.onclick();
+      }
+    } catch {
+      status.textContent = 'Couldn’t read your update preference.';
+    } finally {
+      channel.disabled = check.disabled = notify.disabled = false;
+    }
+  };
+}
+// End release metadata
+
+const startNotices = setupHarborReleases(document.getElementById("releaseCheck"), async ()=>{
+  let result=await call("checkReleases");
+  while(result?.job){
+    await new Promise(done=>setTimeout(done,300));
+    result=await call("prismTools",{ID:"poll",Players:JSON.stringify({Job:result.job})});
+  }
+  return result;
+}, tag=>call("releaseNotes",{ID:tag}), value=>call("releaseNotices",{Value:value || ""}));
+startNotices?.();

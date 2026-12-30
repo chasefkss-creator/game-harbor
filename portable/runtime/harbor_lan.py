@@ -6,6 +6,7 @@ import secrets
 import time
 
 import share
+import server_health
 
 ACTIVE = ('starting', 'running', 'stopping')
 KINDS = ('minecraft','valheim','dedicated')
@@ -30,6 +31,8 @@ def card(kind, game, name, row, address, mods=None, version=None):
         result['gameVersion'] = version
     if kind == 'minecraft' and row.get('syncCode'):
         result['syncCode'] = row['syncCode']
+    if kind == 'minecraft' and row.get('pack_title'):
+        result['pack_title'] = row['pack_title']
     if type(row.get('playerCount')) is int:
         result['playerCount'] = row['playerCount']
     return result
@@ -50,7 +53,7 @@ def overview(app, actor, *, owner=True, identity='owner', device=None, lan_only=
         nonlocal requested
         if owner and not lan_only and item['status']=='running':
             if game=='minecraft' and item.get('address'):
-                item['share']=share.minecraft_text(item['address'],item.get('syncCode', ''))
+                item['share']=share.minecraft_text(item['address'],item.get('syncCode', ''),item.get('pack_title', ''))
             elif code:
                 item['share']=share.world_text(app.access,game,item['name'],code,network)
         if body and item['id']==body['id'] and item['kind']==body['kind'] and not requested:
@@ -64,9 +67,11 @@ def overview(app, actor, *, owner=True, identity='owner', device=None, lan_only=
     harbor = app.harbor
     for row in harbor.list_requests(actor,owner):
         if row['status'] in ACTIVE and (owner or row['actor']==actor):
-            include(card('minecraft','Minecraft Java',row.get('world_name') or 'Minecraft',
-                         row,row['address'],version=row.get('version')),
-                    lambda: harbor.stop(row['id'], actor, owner), 'minecraft')
+            item = card('minecraft','Minecraft Java',row.get('world_name') or 'Minecraft',
+                        row,row['address'],version=row.get('version'))
+            if owner and not lan_only and body is None and row['status'] != 'stopping':
+                item['health'] = server_health.current(harbor, row['id'], row['ram_gb'])
+            include(item, lambda: harbor.stop(row['id'], actor, owner), 'minecraft')
 
     rooms=app.valheim
     with rooms.lock:

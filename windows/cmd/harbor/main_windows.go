@@ -46,19 +46,21 @@ var savedJS string
 //go:embed navigation.js
 var navigationJS string
 
-var extras = savedJS + "\n;" + navigationJS + "\n;" + prismLibraryJS + "\n;" + prismJS + "\n;" + sourcesJS + "\n;" + exportJS + "\n;" + terrariaJS + "\n;" + nightsJS + "\n;" + modsJS + "\n;" + trialsJS + "\n;" + backupsJS + "\n;" + storyJS + "\n;"
+var extras = savedJS + "\n;" + navigationJS + "\n;" + prismLibraryJS + "\n;" + prismJS + "\n;" + prismRecoveryJS + "\n;" + sourcesJS + "\n;" + exportJS + "\n;" + terrariaJS + "\n;" + nightsJS + "\n;" + modsJS + "\n;" + trialsJS + "\n;" + backupsJS + "\n;" + storyJS + "\n;"
 
 type app struct {
-	gate      sync.Mutex
-	night     nightManager
-	home      string
-	window    *desktop.Window
-	host      *minecraft.Host
-	packs     []minecraft.Pack
-	community social.Client
-	live      social.Room
-	world     minecraft.World
-	alerts    int
+	gate          sync.Mutex
+	night         nightManager
+	home          string
+	window        *desktop.Window
+	host          *minecraft.Host
+	packs         []minecraft.Pack
+	community     social.Client
+	live          social.Room
+	world         minecraft.World
+	alerts        int
+	pairedClients sync.Map // release -> locally reviewed Pack Hub token
+	joiningServer bool     // guarded by gate
 	// Never take gate while holding this. Community calls wait for the network.
 	communityMu sync.Mutex
 }
@@ -104,10 +106,11 @@ func main() {
 	}
 	defer view.Destroy()
 	window.Handle = uintptr(view.Window())
-	a := &app{home: home, window: window, host: minecraft.New(), packs: append([]minecraft.Pack{minecraft.Vanilla("")}, minecraft.Presets()...)}
+	a := &app{home: home, window: window, host: minecraft.New(), packs: minecraft.Catalog()}
 	defer a.stopTerraria()
 	defer stopBackups()
 	a.community.Home = home
+	a.community.Technic = a.runPackHub
 	a.community.LANManaged = func(_, port int) bool {
 		conf, e := preflight.Load(a.home)
 		state := a.host.Status().State
@@ -134,13 +137,21 @@ func main() {
 		dedicatedMu.Lock()
 		defer dedicatedMu.Unlock()
 		live := dedicatedRuns[game]
-		return live != nil && live.cancel != nil && live.Session == r.Session && live.Endpoint == r.Address && strings.HasPrefix(live.Status, "Running ")
+		return live != nil && live.cancel != nil && live.password != "" && live.Session == r.Session && live.Endpoint == r.Address && strings.HasPrefix(live.Status, "Running ")
 	}
 	a.community.MinecraftRunning = func(r social.Room, anyone bool) bool {
 		a.gate.Lock()
 		defer a.gate.Unlock()
 		state := a.host.Status()
-		return state.State == "running" && state.Address == r.Address && a.live.Session == r.Session && !a.trialActive() && a.world.Anyone == anyone && a.world.CanShare(a.home)
+		return state.State == "running" && state.Address == r.Address && a.inviteRoom().Session == r.Session && !a.trialActive() && a.world.Anyone == anyone && a.world.CanShare(a.home)
+	}
+	a.community.MinecraftPlayers = func(r social.Room) ([]string, bool) {
+		a.gate.Lock()
+		defer a.gate.Unlock()
+		if a.inviteRoom().Session != r.Session || a.trialActive() || a.host.Status().Address != r.Address {
+			return nil, false
+		}
+		return a.host.OnlinePlayers()
 	}
 	defer a.community.Close()
 	// Only the embedded document knows this per-launch capability.
@@ -198,6 +209,8 @@ func (a *app) handle(r request) (any, error) {
 	s := a.host.Status()
 	idle := s.State == "stopped" || s.State == "failed"
 	switch r.Action {
+	case "reviewFirewall":
+		return nil, a.reviewFirewall()
 	case "terrariaRuntime":
 		if r.Value == "xna" {
 			return nil, a.open("https://www.microsoft.com/en-us/download/details.aspx?id=27598")
@@ -219,6 +232,15 @@ func (a *app) handle(r request) (any, error) {
 		return a.nights(r.ID, r.Players)
 	case "packHelper":
 		return nil, a.openHelper()
+	case "releaseNotices":
+		return releaseNotices(a.home, r.Value)
+	case "checkReleases":
+		return checkHarborReleases()
+	case "releaseNotes":
+		if !publicTag.MatchString(r.ID) {
+			return nil, errInvalid
+		}
+		return nil, a.open(releasesBase + r.ID)
 	case "prismTools":
 		return a.prismTools(r.ID, r.Players)
 	case "exportPack":
@@ -242,7 +264,16 @@ func (a *app) handle(r request) (any, error) {
 	case "friends":
 		return handleFriends(a.home, r.ID, r.Players)
 	case "status":
+		if target, ok := a.localJoinTarget(s); ok {
+			return struct {
+				minecraft.Status
+				JoinID   string `json:"joinID"`
+				JoinPack string `json:"joinPack"`
+			}{s, target.session, a.world.Pack.Name}, nil
+		}
 		return s, nil
+	case "joinMyServer":
+		return a.joinMyServer(r.ID, s)
 	case "save":
 		return nil, a.host.Save()
 	case "stop":
@@ -275,7 +306,8 @@ func (a *app) handle(r request) (any, error) {
 		}
 		result := map[string]any{"profiles": profiles, "defaults": minecraft.Defaults(), "generated": generated, "worlds": worlds, "network": conf.Network, "packs": a.packs, "versions": minecraft.Releases}
 		legacyRelease, _ := minecraft.FindRelease("1.16.5")
-		result["packVersions"] = []minecraft.Release{legacyRelease}
+		technicRelease, _ := minecraft.TechnicServers()[0].Release()
+		result["packVersions"] = []minecraft.Release{legacyRelease, technicRelease}
 		if warning != nil {
 			result["warning"] = warning.Error()
 		}
@@ -430,6 +462,10 @@ func modConsent(p minecraft.Pack, automatic bool) string {
 	action := "Run"
 	if automatic {
 		action = "Allow automatic starts for"
+	}
+	if p.BundledServer() {
+		release, _ := p.Release()
+		return fmt.Sprintf("%s the official Technic server for %s, with %s %s and its bundled mods? Only run trusted code. Game Harbor will download the verified server pack, and Java %d for this app if needed. Set server RAM to 6 GB or more. Friends need the same pack version from Technic.", action, p.Name, loaderLabel(p), p.Loader, release.Java)
 	}
 	text := fmt.Sprintf("%s %s with %s %s and %d mods? Only run trusted code.", action, p.Name, loaderLabel(p), p.Loader, len(p.Mods))
 	if bundledLoader(p) {

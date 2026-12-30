@@ -16,6 +16,12 @@ CF_URL = "https://edge.forgecdn.net/files/1234/56/My%20Mod%2B1.jar"
 
 
 class Sources(unittest.TestCase):
+    def test_unidentified_file_is_not_a_required_project(self):
+        dep = dict(dependency_type="incompatible", file_name="old.jar", project_id=None, version_id=None)
+        self.assertEqual(api._relations("modrinth", dict(dependencies=[dep])), ([], []))
+        with self.assertRaises(ValueError):
+            api._relations("modrinth", dict(dependencies=[dict(dep, dependency_type="required")]))
+
     def setUp(self):
         self.enterContext(patch("socket.socket", side_effect=AssertionError("offline only")))
         self.enterContext(patch.object(api, "_KEY", KEY))
@@ -207,6 +213,8 @@ class Sources(unittest.TestCase):
         self.assertEqual(item["sha512"], "")
         self.assertEqual(item["sha1"], "ab"*20)
         self.assertEqual(item["dependencies"], [dict(project="222222", release="")])
+        self.cf_file["dependencies"].append(dict(modId=999999, relationType=5))
+        self.assertEqual(self.cf_resolve()["conflicts"], [dict(project="999999", release="")])
         for change in [dict(classId=4471), dict(gameId=1), dict(id=112234), dict(slug="bad/path"),
                        dict(status=9), dict(isAvailable=False)]:
             with self.assertRaises(ValueError):

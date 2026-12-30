@@ -20,6 +20,13 @@ GRACE = 20 * 60
 CHECK_TIMEOUT = 25
 CLOSED = {"skipped", "cancelled", "failed", "ended"}
 HISTORY = 80
+# Minecraft 1.12.2 reports N/M and prints the names on a separate line.
+# A positive count alone always vetoes stopping the current world.
+PLAYER_LIST = re.compile(r"There are ([0-9]+)(?: of a max of |/)[1-9][0-9]* players online: ?([A-Za-z0-9_,. ]*)")
+
+
+def empty_list(count):
+    return bool(count and count[1] == "0" and not count[2].strip())
 
 
 def install(db):
@@ -84,8 +91,8 @@ def empty_check(harbor, request_id, plan_id, proc, stream, read_reply, *, retry=
         proc.stdin.write(b"list\n")
         proc.stdin.flush()
         reply = read_reply(stream, "players", guard_join=True)
-        count = re.fullmatch(r"There are (\d+) of a max of [1-9]\d* players online: ?([A-Za-z0-9_,. ]*)", reply or "")
-        if not count or count[1] != "0" or count[2].strip():
+        count = PLAYER_LIST.fullmatch(reply or "")
+        if not empty_list(count):
             break
     with harbor._db() as db:
         plan = current(db)
@@ -104,7 +111,7 @@ def empty_check(harbor, request_id, plan_id, proc, stream, read_reply, *, retry=
         if uncertain or not count:
             transition(db, "skipped", "Could not confirm an empty world. The current server was left alone.")
             return False
-        if count[1] != "0" or count[2].strip():
+        if not empty_list(count):
             transition(db, "skipped", "Someone is playing. The current server was left alone.")
             return False
         db.execute("UPDATE requests SET status='stopping',message='Saving before Game Night.' WHERE id=?",

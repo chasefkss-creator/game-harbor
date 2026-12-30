@@ -4,6 +4,7 @@ panel.innerHTML=`<details class="panel"><summary>Game Night &amp; Open Door</sum
 <p>Keep Game Harbor open on a trusted home network. Private links use unencrypted local HTTP. Only invite players you know. Links expire after one use or 24 hours. Access lasts 30 days.</p>
 <p>Friends can play as guests or save a profile and add more worlds with new invitations. Online status appears only if they share it. A new private link signs out their old browser, resets trust and disconnects Discord. Revoke removes their profile and access. Worlds and saves stay on this PC.</p>
 <div class="row"><button class="nightButton" id="lanSwitch"></button><button class="nightButton" id="lanReload">Refresh</button></div>
+<p id="lanHelp" hidden></p>
 <label>Saved Minecraft world<select id="planWorld"></select></label>
 <label>Game Night date &amp; time · leave blank for Open Door<input type="datetime-local" id="planWhen"></label>
 <p>Game Night starts up to 10 minutes early with a Going reply. Open Door lets trusted friends start this world. Automatic starts back up your world first and stop after 20 minutes plus 10 empty minutes.</p>
@@ -16,9 +17,16 @@ async function run(op,q={}){
  try{
  const d=await call("nights",{ID:op,Players:JSON.stringify(q)})
  note.textContent=d.notice||"";link.hidden=true;link.value=""
+ firewallButton(el("lanReload"),!!d.url)
+ const help=el("lanHelp");help.hidden=!d.url
+ help.textContent=d.url?"On a second device on your home network, open "+d.url+"/ to check access before sending a private link. If it times out, choose Review firewall, confirm the home address and check Wi-Fi guest isolation. For internet play, use Friends & chat.":""
  const toggle=el("lanSwitch");toggle.textContent=d.url?"Pause sharing":"Turn on home sharing";toggle.onclick=()=>run(d.url?"pause":"enable")
  const id=world.value;world.replaceChildren(...library.worlds.map(w=>new Option(w.Name,w.ID)));world.value=id||el("world").value||library.worlds[0]?.ID||""
- const list=el("planList");list.replaceChildren()
+ const list=el("planList"),drafts=new Map()
+ for(const input of list.querySelectorAll("input[data-chat]")){
+ if(op!=="chat"||input.dataset.chat!==q.ID||input.value!==q.Text)drafts.set(input.dataset.chat,input.value)
+ }
+ list.replaceChildren()
  for(const p of d.plans||[]){
  const box=node(list,"section");box.className="panel";node(box,"h3",p.Title+" · "+(p.When?new Date(p.When*1000).toLocaleString():"Open Door"))
  node(box,"p",p.Status)
@@ -39,7 +47,7 @@ async function run(op,q={}){
  for(const name of library.worlds.find(w=>w.ID===p.World)?.Players||[])player.add(new Option(name,name))
  button(line,"Make private link",()=>invite(player.value))
  for(const msg of p.Chat||[])node(box,"p",msg)
- const chat=row(),input=node(chat,"input");input.placeholder="Message your group"
+ const chat=row(),input=node(chat,"input");input.placeholder="Message your group";input.dataset.chat=p.ID;input.value=drafts.get(p.ID)||""
  button(chat,"Send",()=>run("chat",{ID:p.ID,Text:input.value}))
  button(chat,"End plan",()=>run("remove",{ID:p.ID}))
  }

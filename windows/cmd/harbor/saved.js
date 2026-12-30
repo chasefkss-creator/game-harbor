@@ -122,6 +122,7 @@ async function refreshSaved() {
     }
     for (const stale of existing.values()) stale.remove();
     list.hidden = !index;
+    filterSavedServers();
     empty.hidden = !!index || !!issues.length;
     savedText(warning,issues.join(" "));
     warning.hidden = !issues.length;
@@ -179,3 +180,18 @@ async function openSaved(game,id) {
     fail("Couldn’t check this server. Refresh and try again.");
   }
 }
+
+function filterSavedServers() {
+  const query = el("savedQuery");
+  if (!query) return;
+  const buttons = [...el("savedList").children];
+  const term = query.value.trim().toLowerCase();
+  el("savedFind").hidden = !query.value && buttons.length < 5;
+  let shown = 0;
+  for (const button of buttons) {
+    button.hidden = ![...button.querySelectorAll("strong,small,.savedStatus")].some(part=>part.textContent.toLowerCase().includes(term));
+    if (!button.hidden) shown++;
+  }
+  savedText(el("savedCount"),term ? shown+" of "+buttons.length+" servers" : "");
+}
+el("savedQuery")?.addEventListener("input",filterSavedServers);

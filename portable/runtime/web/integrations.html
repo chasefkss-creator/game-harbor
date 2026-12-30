@@ -42,7 +42,7 @@ async function settings(body){
  busy=el('save').disabled=el('remove').disabled=true;
  el('error').textContent=el('feedback').textContent='';
  try{
-  const response=await fetch('/api/integrations',{mode:'same-origin',redirect:'error',cache:'no-store',...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
+  const response=await fetch('/api/integrations',{mode:'same-origin',referrerPolicy:'same-origin',redirect:'error',cache:'no-store',...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
   const result=await response.json();
   if(!response.ok)throw Error(result.error||'Open the owner dashboard again.');
   const status=result.curseforge;

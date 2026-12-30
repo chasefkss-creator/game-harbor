@@ -246,12 +246,177 @@ func TestBackupsRoundTripEveryGame(t *testing.T) {
 	}
 }
 
+func TestCheckDriveCopy(t *testing.T) {
+	f := newBackupsFixture(t)
+	w, err := minecraft.Create(f.home, "Blocks", minecraft.Vanilla("26.3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.write(f.home, "world-"+w.ID, "world", "level.dat", "blocks")
+	f.write(f.home, "world-"+w.ID, "world", "region", "r.0.0.mca", "region")
+	if _, err = minecraft.BackupWorld(f.home, w); err != nil {
+		t.Fatal(err)
+	}
+	parent, stale := filepath.Join(f.drive, driveFolder), time.Now().Add(-48*time.Hour)
+	old := []string{filepath.Join(parent, ".partial-old"), filepath.Join(f.home, ".import-old"), filepath.Join(f.home, ".restore-old")}
+	fresh := filepath.Join(parent, ".partial-new")
+	f.write(fresh, "part", "x")
+	for _, dir := range old {
+		f.write(dir, "part", "x")
+		if err = os.Chtimes(dir, stale, stale); err != nil {
+			t.Fatal(err)
+		}
+	}
+	world := f.worlds("minecraft")[0]
+	q := backupsRequest{Game: "minecraft", World: world.ID, Copy: world.Copies[0].ID, Drive: "X:"}
+	if err = f.call("export", q); err != nil {
+		t.Fatal(err)
+	}
+	saved, _ := filepath.Glob(filepath.Join(parent, "minecraft *"))
+	if len(saved) != 1 {
+		t.Fatal(saved)
+	}
+	q = backupsRequest{Drive: "X:", Folder: filepath.Base(saved[0]), Name: "Bad"}
+	if err = f.call("check", q); err != nil || !strings.Contains(currentJob().Message, "server settings can be read") || currentJob().Done != currentJob().Total {
+		t.Fatal(currentJob(), err)
+	}
+	region, file := filepath.Join(saved[0], "data", "region", "r.0.0.mca"), filepath.Join(saved[0], driveRecord)
+	good, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := func(edit func(*driveCopy)) func() {
+		return func() {
+			var record driveCopy
+			if err := json.Unmarshal(good, &record); err != nil {
+				t.Fatal(err)
+			}
+			edit(&record)
+			f.write(file, trialText(t, record))
+		}
+	}
+	for _, test := range []struct {
+		name, want string
+		spoil      func()
+	}{
+		{"missing", "damaged", func() { os.Remove(region) }},
+		{"short", "damaged", func() { f.write(region, "reg") }},
+		{"changed", "damaged", func() { f.write(region, "REGION") }},
+		{"total", "damaged", change(func(r *driveCopy) { r.Bytes++ })},
+		{"unlisted", "damaged", change(func(r *driveCopy) { r.Bytes -= r.Files["level.dat"].Size; delete(r.Files, "level.dat") })},
+		{"settings", "settings", change(func(r *driveCopy) { r.Profile = json.RawMessage(`"x"`) })},
+		{"version", "Minecraft version", change(func(r *driveCopy) { r.Profile = json.RawMessage(`{}`) })},
+	} {
+		test.spoil()
+		for _, op := range []string{"check", "import"} {
+			if err = f.call(op, q); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatal(test.name, op, err)
+			}
+		}
+		f.write(region, "region")
+		f.write(file, string(good))
+	}
+	badName := q
+	badName.Name = "Bad&Name"
+	if err = f.call("import", badName); err == nil || !strings.Contains(err.Error(), "name") {
+		t.Fatal("invalid title", err)
+	}
+	oldSpace := importSpace
+	defer func() { importSpace = oldSpace }()
+	importSpace = func(string) (int64, error) { return 64 << 20, nil }
+	if err = f.call("import", q); err == nil || !strings.Contains(err.Error(), "free space") {
+		t.Fatal("imported without space", err)
+	}
+	importSpace = oldSpace
+	if n := len(f.worlds("minecraft")); n != 1 {
+		t.Fatal("a refused copy made a world", n)
+	}
+	if err = f.call("check", q); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range old {
+		if _, err = os.Lstat(filepath.Join(dir, "part")); err != nil {
+			t.Fatal("removed an unrelated directory", dir, err)
+		}
+	}
+	if _, err = os.Lstat(fresh); err != nil {
+		t.Fatal("removed a recent copy", err)
+	}
+	f.write(file, "{")
+	if n := driveCopies(f.home).(map[string]any)["unreadable"]; n != 1 {
+		t.Fatal("unreadable copies", n)
+	}
+}
+
 func trialText(t *testing.T, value any) string {
 	raw, err := json.Marshal(value)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return string(raw)
+}
+
+func TestDedicatedRetention(t *testing.T) {
+	f := newBackupsFixture(t)
+	room := f.palworld()
+	dir := filepath.Join(f.local, "GameHarborWorlds", "palworld", room.ID)
+	f.snapshot(room, "legacy")
+	if err := startKeeping(dir); err != nil {
+		t.Fatal(err)
+	}
+	f.snapshot(room, "pinned")
+	manual, err := backupDedicated(f.home, f.local, room)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.call("pin", backupsRequest{Game: "palworld", World: room.ID, Copy: "Auto-00000002", Pinned: true}); err != nil {
+		t.Fatal(err)
+	}
+	if keep := f.worlds("palworld")[0].Retention; keep == nil || *keep != 6 {
+		t.Fatal("default retention")
+	}
+	for _, bad := range []backupsRequest{
+		{Game: "palworld", World: room.ID, Retention: 1},
+		{Game: "palworld", World: "..", Retention: 12},
+		{Game: "valheim", World: room.ID, Retention: 12},
+	} {
+		if err := f.call("retention", bad); err == nil {
+			t.Fatal("invalid limit or world", bad)
+		}
+	}
+	set := func(n int) {
+		t.Helper()
+		if err := f.call("retention", backupsRequest{Game: "palworld", World: room.ID, Retention: n}); err != nil {
+			t.Fatal(err)
+		}
+		if keep := f.worlds("palworld")[0].Retention; keep == nil || *keep != n {
+			t.Fatal("retention not persisted", n)
+		}
+	}
+	set(12)
+	for i := range 13 {
+		f.snapshot(room, fmt.Sprint(i))
+		cleanSnapshots(dir)
+	}
+	count := func() int { return len(snapshotNumbers(filepath.Join(dir, "backups"))) }
+	if count() != 14 {
+		t.Fatal("expected 12 plus legacy and pinned", count())
+	}
+	f.write(dir, "retention.json", "broken")
+	f.snapshot(room, "new")
+	cleanSnapshots(dir)
+	if count() != 15 {
+		t.Fatal("unreadable limit should suspend cleanup")
+	}
+	set(6)
+	if count() != 15 {
+		t.Fatal("setting a limit must not clean up")
+	}
+	f.snapshot(room, "last")
+	cleanSnapshots(dir)
+	if got := snapshotNumbers(filepath.Join(dir, "backups")); fmt.Sprint(got) != "[1 2 12 13 14 15 16 17]" || !completeSave(manual, room.Game) {
+		t.Fatal("expected legacy, pinned, last six and manual", got)
+	}
 }
 
 func TestDedicatedCleanUp(t *testing.T) {
@@ -348,5 +513,15 @@ func TestPinnedCopiesSurviveClean(t *testing.T) {
 		if err != nil || !c.Pinned || len(w.Copies) != 7 {
 			t.Fatal(game, len(w.Copies), c, err)
 		}
+	}
+}
+
+func TestRetentionLink(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Symlink(filepath.Join(dir, "missing"), filepath.Join(dir, "retention.json")); err != nil {
+		t.Skip(err)
+	}
+	if dedicatedRetention(dir) != 0 {
+		t.Fatal("broken link must suspend rotation")
 	}
 }

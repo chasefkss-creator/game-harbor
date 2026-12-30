@@ -50,8 +50,17 @@ def pack_steps(sync):
             "Review it before importing.")
 
 
-def minecraft_text(address, sync=""):
+def minecraft_text(address, sync="", pack=""):
     steps = f"{pack_steps(sync)}\n{sync}\n" if sync else ""
+    if not sync and pack:
+        if __package__:
+            from . import technic_server
+        else:
+            import technic_server
+        for pin in technic_server.SERVERS.values():
+            if pack == pin.label:
+                steps = f"Install {pack} from Technic and launch that profile.\n{pin.page}\n"
+                break
     return f'Minecraft is up on the home network.\n{steps}In Minecraft Java, choose Multiplayer → Direct Connection.\nServer address: {address}'
 
 
@@ -63,7 +72,7 @@ def annotate(app, rows):
             continue
         if game == 'minecraft':
             if row.get('address'):
-                row['share'] = minecraft_text(row['address'], row.get('syncCode', ''))
+                row['share'] = minecraft_text(row['address'], row.get('syncCode', ''), row.get('pack_title', ''))
         elif game in GAMES and row.get('invite'):
             row['share'] = world_text(app.access, game, row.get('name'), row['invite'], row.get('network'))
 

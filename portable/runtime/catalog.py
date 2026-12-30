@@ -45,12 +45,21 @@ ICONS = ThreadPoolExecutor(6, thread_name_prefix="catalog-icon")
 DOWNLOAD = threading.Lock()
 
 
-def _read(host, path, limit, *, sink=None, timeout=8):
+def _read(host, path, limit, *, sink=None, timeout=8, hashes=None, filters=None):
     """Use HTTPS directly. A redirect cannot select a new download host."""
+    headers = {"User-Agent": AGENT, "Accept-Encoding": "identity"}
+    body = None
+    if hashes is not None:
+        endpoint = "/v2/version_files" + ("" if filters is None else "/update")
+        if (host != API or path != endpoint or sink is not None or not 1 <= len(hashes) <= 50
+                or not all(re.fullmatch("[0-9a-f]{128}", value) for value in hashes)):
+            raise ValueError("Invalid Modrinth checksum request.")
+        headers["Content-Type"] = "application/json"
+        body = json.dumps(dict(filters or {}, hashes=hashes, algorithm="sha512")).encode()
     conn = http.client.HTTPSConnection(host, timeout=timeout)
     deadline = time.monotonic() + (900 if sink else timeout)
     try:
-        conn.request("GET", path, headers={"User-Agent": AGENT, "Accept-Encoding": "identity"})
+        conn.request("POST" if body else "GET", path, body=body, headers=headers)
         response = conn.getresponse()
         if response.status == 429:
             raise ValueError("Modrinth is busy. Wait a minute and try again.")
