@@ -259,6 +259,9 @@ func (b *bridge) receive(remote net.Conn, arrived func()) bool {
 			return false
 		}
 		arrived()
+		if b.seen != nil {
+			b.seen(buf[:n])
+		}
 		p := b.ports[header[0]]
 		if b.guest {
 			p.mu.Lock()

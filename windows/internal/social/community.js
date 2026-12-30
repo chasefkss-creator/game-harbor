@@ -167,6 +167,39 @@ function startCommunity(rpc, phone=null, getPrism=null){
    row(box).append(button('Reserve a port',()=>run('claimPort',{},'Permanent port reserved.')));
   }
  }
+ // The app tests its own address after creating it. Update the result in place
+ // so that an open preview and the keyboard position survive.
+ const checkText={
+  checking:'Testing this address…',
+  ok:'Your game answered through the relay.',
+  reachable:'The test got through, but this game can’t confirm that it answered.',
+  unverified:'Game Harbor couldn’t confirm that this address works. Ask a friend to try it.',
+  dns:'The address doesn’t lead to the relay. Ask whoever runs this community to check its DNS record.',
+  relay:'The relay answered, but the connection didn’t reach your game. Stop sharing, create a new address and test again.',
+  server:'Your game isn’t answering on this PC. Check that it has finished starting in My servers, then test again.',
+  world:'A different server answered at this address. Stop sharing, create a new address and test again.',
+  full:'Guests are using every connection, so there was no room to test. Test again when someone leaves.',
+  failed:'The test failed. Test again, or stop sharing and create a new address.'
+ };
+ const blockedText=kind=>'This PC can’t reach the game port on the relay. Ask whoever runs this community to allow '+kind+' on that port in the relay’s firewall.';
+ let checkUI=null;
+ function guestCheck(box,invite,kind){
+  const text=node('p'),scope=node('p');text.setAttribute('role','status');
+  const send=copy('Copy guest invite',invite),again=button('Test again',()=>run('testGuest'));
+  box.append(text,scope);
+  checkUI=()=>{
+   const v=state.GuestCheck,put=(e,t)=>{if(e.textContent!==t)e.textContent=t};
+   text.hidden=scope.hidden=again.hidden=!v;
+   const wait=v?.State==='checking',weak=wait||v?.State==='failed';
+   put(send,weak?'Copy anyway':'Copy guest invite');send.className=v&&!weak?'go':'';
+   again.disabled=wait;
+   if(!v)return;
+   put(text,v.Reason==='blocked'?blockedText(kind):checkText[v.Reason]||checkText[v.State]||checkText.unverified);
+   put(scope,(wait?'This test runs from your PC.':'Tested from your PC at '+new Date(v.At*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})+'.')+' A friend’s network is still untested.');
+  };
+  checkUI();
+  return [send,again];
+ }
  function guestServers(list,s){
   for(const r of s.Rooms||[]){
    if(r.Game!=='Valheim')continue;
@@ -197,7 +230,8 @@ function startCommunity(rpc, phone=null, getPrism=null){
      s.GuestAddress===s.PermanentPort?'The host may use the same IP and port next time.':''
     ].filter(Boolean);
     for(const line of steps)box.append(node('p',line));
-    row(box).append(copy('Copy guest invite',steps.join('\n')),copy('Copy IP',ip),copy('Copy port',port),button('Stop sharing',()=>run('stopSharing')));
+    const [send,again]=guestCheck(box,steps.join('\n'),udp?'TCP and UDP':'TCP');
+    row(box).append(send,copy('Copy IP',ip),copy('Copy port',port),again,button('Stop sharing',()=>run('stopSharing')));
    }else if(s.GuestAddress||s.MinecraftAddress){
     box.append(node('p','Stop the current guest address to share this server.'));
    }else{
@@ -237,7 +271,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
    const b=button(label+(n?' · '+n:''),()=>navigate(id));b.setAttribute('aria-pressed',page===id);
    $(id+'Page').hidden=page!==id;return b;
   }));
-  const list=$('socialFriends');list.replaceChildren();
+  const list=$('socialFriends');list.replaceChildren();checkUI=null;
   if(!phone && s.LANEnabled){
    const box=card(list,'Minecraft Java · Open to LAN');
    const active=s.LANSession && s.Rooms?.find(r=>r.Session===s.LANSession);
@@ -276,7 +310,8 @@ function startCommunity(rpc, phone=null, getPrism=null){
      const preview=node('details');preview.append(node('summary','Preview guest invite'));
      for(const line of invite.split('\n'))preview.append(node('p',line));
      box.append(preview);
-     row(box).append(copy('Copy guest invite',invite),copy('Copy address',s.MinecraftAddress),button('Stop sharing',()=>run('stopSharing')));
+     const [send,again]=guestCheck(box,invite,'TCP');
+     row(box).append(send,copy('Copy address',s.MinecraftAddress),again,button('Stop sharing',()=>run('stopSharing')));
     }else if(s.GuestAddress){
      box.append(node('p','Stop the current guest address to share this world.'));
     }else if(s.ShareSession){
@@ -507,8 +542,9 @@ function startCommunity(rpc, phone=null, getPrism=null){
    if(!first&&s.Alerts>prior){note('New activity in Friends & chat.');document.title='('+s.Alerts+') Game Harbor'}
    if(!s.Alerts)document.title='Game Harbor';
    first=false;prior=s.Alerts;
-   const changed=lost||JSON.stringify(state)!==JSON.stringify(s);lost=false;
-   state=s;if(changed||Op!=='poll')render();
+   const rest=v=>JSON.stringify(v,(k,x)=>k==='GuestCheck'?undefined:x);
+   const changed=lost||rest(state)!==rest(s);lost=false;
+   state=s;if(changed||!['poll','testGuest'].includes(Op))render();else checkUI?.();
   }catch(e){$('socialAlert').textContent=String(e);if(Op==='poll'){wait=Date.now()+12000;lost=true;showLinks()}}
   finally{busy=false;if(queued){const next=queued;queued=null;next()}}
  }
@@ -535,6 +571,6 @@ function startCommunity(rpc, phone=null, getPrism=null){
  on('sendMessage',()=>run('say',{ID:thread,Text:value('chatText')}));
  $('chatText').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)$('sendMessage').click()};
  run('poll');setInterval(()=>{if(!phone||!document.hidden)run('poll')},4500);
- if(!phone)setInterval(()=>{if(['checking','installing','ready'].includes(state.PackJob?.State))run('poll')},1250);
+ if(!phone)setInterval(()=>{if(state.GuestCheck?.State==='checking'||['checking','installing','ready'].includes(state.PackJob?.State))run('poll')},1250);
  return {navigate, refresh:()=>run('poll')};
 }

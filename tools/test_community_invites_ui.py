@@ -42,7 +42,7 @@ CHECK = r"""
   {...received,ID:'fabric',Loader:'fabric'},{...received,ID:'wrong',LoaderVersion:'47.2.18'},
   {...received,ID:'old',Version:'1.19'},{ID:'plain',Version:room.Version,Loader:'vanilla'}];
  const actions=[];let last;
- startCommunity(async request=>{
+ const ui=startCommunity(async request=>{
   actions.push(request.Op);last=request;
   if(request.Op==='claimName')state.PermanentAddress=request.Name+'.play.example.org';
   if(request.Op==='releaseName')state.PermanentAddress='';
@@ -59,7 +59,8 @@ CHECK = r"""
    state.LANSession=state.Rooms[0].Session;
   }
   if(request.Op==='stopLAN')state.LANSession='';
-  if(request.Op==='stopSharing'){state.GuestAddress='';state.GuestSession='';state.MinecraftAddress='';state.GuestAnyone=true}
+  if(request.Op==='testGuest')state.GuestCheck={State:'checking'};
+  if(request.Op==='stopSharing'){delete state.GuestCheck;state.GuestAddress='';state.GuestSession='';state.MinecraftAddress='';state.GuestAnyone=true}
   if(request.Op==='checkSteam')return {SteamStatus:'Found 1 of 2 Workshop folders.'};
   if(request.Op==='matches')return {Profiles:profiles};
   if(request.Op==='join')state.Invites.find(i=>i.ID===request.ID).Accepted=true;
@@ -86,7 +87,32 @@ CHECK = r"""
  sharing('Copy guest invite').click();await flush();
  document.execCommand=priorCopy;
  assert(['Minecraft Java 1.16.5','Forge 36.2.39',state.GuestPackURL,'No Game Harbor account','sample.play.example.org','Expires'].every(v=>copied.includes(v))&&!copied.includes(room.Address),'guest instructions or privacy');
+ // The app's own test of the address. Refresh through the page's poll handle.
+ const guest=()=>document.querySelector('#socialFriends').textContent;
+ const checked=async v=>{state.GuestCheck=v;ui.refresh();await flush()};
+ assert(!sharing('Test again')||sharing('Test again').hidden,'no result from an older app');
+ const plain=sharing('Copy guest invite');
+ document.querySelector('#socialFriends details').open=true;
+ await checked({State:'checking'});
+ assert(sharing('Copy anyway')===plain&&!plain.disabled&&plain.className!=='go'&&sharing('Test again').disabled,'copy while checking');
+ assert(guest().includes('Testing this address')&&guest().includes('A friend’s network is still untested.'),'checking text');
+ const At=Date.now()/1000|0;
+ await checked({State:'ok',At});
+ assert(sharing('Copy guest invite')===plain&&plain.className==='go'&&!sharing('Copy anyway'),'copy after success');
+ assert(guest().includes('Your game answered through the relay.')&&guest().includes('Tested from your PC')&&guest().includes('A friend’s network is still untested.'),'success text');
+ assert(document.querySelector('#socialFriends details').open,'preview closed by a result');
+ for(const [Reason,words] of Object.entries({dns:'DNS record',blocked:'allow TCP on that port',relay:'create a new address',server:'My servers',world:'different server',later:'The test failed.'})){
+  await checked({State:'failed',Reason,At});
+  assert(sharing('Copy anyway')&&!sharing('Copy guest invite')&&!sharing('Copy anyway').disabled&&guest().includes(words)&&guest().includes('still untested'),'failure '+Reason);
+ }
+ for(const [v,words] of [[{State:'reachable'},'can’t confirm'],[{State:'unverified'},'Ask a friend to try it'],[{State:'unverified',Reason:'full'},'no room to test'],[{State:'new'},'couldn’t confirm']]){
+  await checked({...v,At});
+  assert(sharing('Copy guest invite')&&guest().includes(words)&&!guest().includes('Your game answered'),'honest '+v.State);
+ }
+ sharing('Test again').click();await flush();
+ assert(actions.at(-1)==='testGuest'&&sharing('Test again').disabled&&guest().includes('Testing this address'),'test again');
  sharing('Stop sharing').click();await flush();
+ assert(!guest().includes('Testing this address')&&!sharing('Test again'),'result outlived the address');
  assert(sharing('Create join address')&&!sharing('Stop sharing'),'revoked');
  assert(document.querySelector('#socialFriends').textContent.includes('Anyone with the address can join.'),'show open access');
  sharing('Create join address').click();await flush();
@@ -98,6 +124,8 @@ CHECK = r"""
   const msg=document.querySelector('#socialFriends').textContent;
   assert(sharing('Copy guest invite')&&msg.includes('192.0.2.1')&&!msg.includes('192.168.1.5')&&msg.includes('31000'),'guest route '+game);
   assert(msg.includes('http://192.0.2.1:31000/join')===(game!=='Terraria'),'network confirmation '+game);
+  await checked({State:'failed',Reason:'blocked',At});
+  assert(sharing('Copy anyway')&&guest().includes('TCP and UDP')===(game!=='Terraria'),'blocked '+game);
   sharing('Stop sharing').click();await flush();
  }
  // Permanent addresses stay hidden until the service offers them.

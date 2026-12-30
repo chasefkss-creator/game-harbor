@@ -20,7 +20,7 @@ func guestTest(t *testing.T, room Room) (*Client, string, *atomic.Bool) {
 	}
 	t.Cleanup(s.Close)
 	var live atomic.Bool
-	c := &Client{Home: t.TempDir(), GameRunning: func(r Room) bool { return r == room && live.Load() }}
+	c := &Client{checks: guestChecks{off: true}, Home: t.TempDir(), GameRunning: func(r Room) bool { return r == room && live.Load() }}
 	t.Cleanup(c.Close)
 	v := must(t, c, Request{Op: "register", Name: "host1", Key: s.Code}, room)
 	if !v.GuestPorts || len(v.GuestGames) != 0 {

@@ -52,7 +52,7 @@ func TestMinecraftAddress(t *testing.T) {
 			}()
 			r := Room{Game: "Minecraft", Session: "trusted", Address: game.Addr().String()}
 			var live atomic.Bool
-			c := &Client{Home: t.TempDir(), MinecraftRunning: func(actual Room, anyone bool) bool { return !anyone && live.Load() && actual == r }}
+			c := &Client{checks: guestChecks{off: true}, Home: t.TempDir(), MinecraftRunning: func(actual Room, anyone bool) bool { return !anyone && live.Load() && actual == r }}
 			defer c.Close()
 			v := must(t, c, Request{Op: "register", Key: s.Code, Name: "alex"}, r)
 			if !v.MinecraftSharing {
@@ -149,7 +149,7 @@ func TestMinecraftLiveStatus(t *testing.T) {
 	}
 	defer s.Close()
 	r := Room{Game: "Minecraft", Session: "test", Address: net.JoinHostPort("127.0.0.1", port)}
-	c := &Client{Home: t.TempDir(), MinecraftRunning: func(actual Room, anyone bool) bool { return !anyone && actual == r }}
+	c := &Client{checks: guestChecks{off: true}, Home: t.TempDir(), MinecraftRunning: func(actual Room, anyone bool) bool { return !anyone && actual == r }}
 	defer c.Close()
 	must(t, c, Request{Op: "register", Key: s.Code, Name: "alex"}, r)
 	v := must(t, c, Request{Op: "shareMinecraft", Room: r}, r)

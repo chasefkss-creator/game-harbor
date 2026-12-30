@@ -28,6 +28,7 @@ type Client struct {
 	MinecraftRunning func(room Room, anyone bool) bool
 	sharing          *mcShare
 	lookup           func(ctx context.Context, network, host string) ([]netip.Addr, error) // tests only
+	checks           guestChecks
 	outgoing         bool
 	pack             *localPack
 	// Companion disables all local hosting, game launch and relay listeners.
@@ -50,6 +51,7 @@ type Screen struct {
 	GuestName         string         `json:",omitempty"` // hostname form of GuestAddress
 	GuestAnyone       bool           `json:",omitempty"`
 	GuestUntil        int64          `json:",omitempty"`
+	GuestCheck        *GuestCheck    `json:",omitempty"`
 	GuestPackURL      string         `json:",omitempty"`
 	ShareSession      string         `json:",omitempty"`
 	Comparison        *ModComparison `json:",omitempty"`
@@ -287,7 +289,7 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 		c.stopSharing()
 		q = Request{Op: "poll"}
 	}
-	if q.Op == "shareGame" || q.Op == "shareMinecraft" || q.Op == "sharePublicMinecraft" {
+	if q.Op == "shareGame" || q.Op == "shareMinecraft" || q.Op == "sharePublicMinecraft" || q.Op == "testGuest" {
 		q = Request{Op: "poll"}
 	}
 	if local.Op == "compareInvite" || steamOp(local.Op) || local.Op == "play" || local.Op == "matches" || localPackOp(local.Op) {
@@ -414,6 +416,7 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 	if err := c.shareState(l, local, &result); err != nil {
 		return result, err
 	}
+	c.checkGuest(l, local.Op, &result)
 	if !c.Companion {
 		c.syncBridges(l, &result, asked)
 	}

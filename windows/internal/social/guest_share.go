@@ -87,6 +87,7 @@ func (m *mcShare) serveDatagrams(l login, id string) {
 	for i, p := range b.ports {
 		b.wg.Go(func() { b.pump(ctx, byte(i), p) })
 	}
+	defer m.probes.watch(&b, cancel)()
 	b.udpSession(ctx, l, id, &datagram{})
 }
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -18,6 +19,8 @@ type mcShare struct {
 	// permanent port, already checked against DNS.
 	permanent bool
 	name      string
+	open      atomic.Int32 // streams in use
+	probes    probeStreams
 }
 
 // Only describe the local session. Never include community credentials,
@@ -151,8 +154,9 @@ func (m *mcShare) listen(remote net.Conn, l login, check func(Room) bool) {
 		}
 		select {
 		case slots <- struct{}{}:
+			m.open.Add(1)
 			go func() {
-				defer func() { <-slots }()
+				defer func() { m.open.Add(-1); <-slots }()
 				if m.room.Game == "Terraria" {
 					m.serveTCP(l, id, check)
 					return
