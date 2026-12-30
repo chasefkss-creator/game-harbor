@@ -24,7 +24,7 @@ p,li{color:#cfdaef}
 strong{color:#fff}
 .address{padding:1rem;border-radius:.85rem;background:#08172b;border:1px solid #385271;margin-top:1.3rem}
 label{display:block;font-weight:650}
-textarea{display:block;resize:none;width:100%;height:3.4em;background:none;border:0;color:#e3eaff;font:1rem/1.45 ui-monospace,monospace;overflow-wrap:anywhere;margin:.45rem 0;padding:0}
+textarea{display:block;resize:none;width:100%;height:4.5em;background:none;border:0;color:#e3eaff;font:1rem/1.45 ui-monospace,monospace;overflow-wrap:anywhere;margin:.45rem 0;padding:0}
 button{font:inherit;font-weight:700;cursor:pointer;padding:.65rem 1rem;color:#072927;background:#85f0d6;border:0;border-radius:.65rem;width:100%}
 button:hover{background:#b8ffe8}
 :focus-visible{outline:3px solid #ffcb82;outline-offset:3px}
@@ -61,7 +61,7 @@ Game Harbor
 <section id="invite" hidden>
   <div class="eyebrow">Minecraft Java invitation</div>
   <h1 id="pack"></h1>
-  <p>Minecraft 1.12.2 · Forge 14.23.5.2860</p>
+  <p id="gameVersion"></p>
   <div class="address">
     <label for="hostname">Server address</label>
     <textarea id="hostname" rows="2" readonly spellcheck="false" autocapitalize="none"></textarea>
@@ -69,17 +69,20 @@ Game Harbor
     <p id="feedback" role="status"></p>
   </div>
   <h2>Join on your gaming PC</h2>
-  <p>Using Game Harbor Preview 25 or later? In Game Harbor, choose <strong>Join game → Paste invite link</strong> and paste the full private link from your friend to review the pack. Or follow these steps.</p>
+  <p id="directInstructions" hidden></p>
+  <div id="technicInstructions">
+  <p>Using Game Harbor <span id="requiredPreview">Preview 25</span> or later? In Game Harbor, choose <strong>Join game → Paste invite link</strong> and paste the full private link from your friend to review the pack. Or follow these steps.</p>
   <ol>
     <li>New to this PC? Install <a href="https://boof.life/downloads/" rel="noreferrer noopener">Game Harbor</a> and Prism Launcher. Open Prism once to finish its first-time setup.</li>
     <li>Already have this exact pack? Skip to step 4. Otherwise, close Minecraft and Prism Launcher. In Game Harbor, open <strong>World tools → Prism instances → Find &amp; install modpacks</strong>.</li>
     <li>Choose <strong>Technic</strong>, then <strong id="review"></strong>. If you trust the publisher, choose <strong>Install new instance</strong>. If your version of Game Harbor doesn’t have Technic yet, install the exact release shown above through Technic Launcher. Mods can run code on your PC.</li>
     <li>Sign in to Minecraft Java in Prism and launch the matching profile. Choose <strong>Multiplayer → Direct Connection</strong>, paste the server address and select <strong>Join Server</strong>.</li>
   </ol>
+  </div>
   <small>Keep this link private. The address lasts up to two hours and stops working when the host ends sharing. This page can’t check whether the server is online. If you can’t join, ask the host to check your Java name on the approved list or send a fresh link.</small>
 </section>
 </article>
-<footer>Technic support requires a compatible preview of Game Harbor.</footer>
+<footer id="technicFooter">Technic support requires a compatible preview of Game Harbor.</footer>
 </main>
 <script>
 'use strict';
@@ -87,13 +90,23 @@ const el = id => document.getElementById(id);
 function showInvite() {
   // v1 is only for temporary relay names (lowercase Go rand.Text) and these two fixed releases.
   const match = !location.search && /^#v1\/([a-z2-7]{26}\.play\.boof\.life)\/1\.12\.2\/(tekkit-2|hexxit-ii)$/.exec(location.hash);
-  const pack = match ? (match[2] === 'tekkit-2' ? 'Tekkit 2 1.2.6' : 'Hexxit II 1.6.1') : '';
-  el('hostname').value = match ? match[1] : '';
-  el('pack').textContent = pack;
+  const toronto = !location.search && /^#v2\/([a-z2-7]{26}\.play\.boof\.life)\/([0-9]{1,3}(?:\.[0-9]{1,3}){1,2})\/(vanilla|modded|tekkit-2|hexxit-ii)$/.exec(location.hash);
+  const valid = !!(match || toronto && (toronto[3] === 'vanilla' || toronto[3] === 'modded' || toronto[2] === '1.12.2'));
+  const slug = match?.[2] || toronto?.[3];
+  const technic = valid && (slug === 'tekkit-2' || slug === 'hexxit-ii');
+  const pack = technic ? (slug === 'tekkit-2' ? 'Tekkit 2 1.2.6' : 'Hexxit II 1.6.1') : '';
+  el('hostname').value = valid ? (toronto ? toronto[1] + ':25566' : match[1]) : '';
+  el('requiredPreview').textContent = toronto ? 'Preview 27' : 'Preview 25';
+  el('gameVersion').textContent = technic ? 'Minecraft 1.12.2 · Forge 14.23.5.2860' : 'Minecraft Java ' + (toronto?.[2] || '');
+  el('technicInstructions').hidden = el('technicFooter').hidden = !technic;
+  el('directInstructions').hidden = technic;
+  el('directInstructions').textContent = (slug === 'modded' ? 'Ask the host for the exact modpack and launch it. ' : 'Launch the Minecraft version shown above. ') +
+    'Choose Multiplayer → Direct Connection, paste the server address and select Join Server.';
+  el('pack').textContent = pack || 'Join a Minecraft server';
   el('review').textContent = pack ? 'Review ' + pack : '';
   el('feedback').textContent = '';
-  el('invalid').hidden = !!match;
-  el('invite').hidden = !match;
+  el('invalid').hidden = valid;
+  el('invite').hidden = !valid;
 }
 el('copy').addEventListener('click', async () => {
   const field = el('hostname'), host = field.value;

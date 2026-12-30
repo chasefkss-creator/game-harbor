@@ -14,4 +14,7 @@ var ProfileCheckJS string
 //go:embed gale.js
 var GaleJS string
 
-var Script = ProfileCheckJS + "\n;" + communityUI
+//go:embed network-setup.js
+var networkSetup string
+
+var Script = networkSetup + "\n;" + ProfileCheckJS + "\n;" + communityUI

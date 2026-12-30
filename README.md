@@ -2,9 +2,9 @@
 
 Host and join game servers with friends. Game Harbor is a standalone tool for hosting on your own PC. Downloads are public and require no GitHub account.
 
-## Preview 26 · In testing
+## Preview 27 · In testing
 
-Preview 26 fixes reuse of played Adrenaline profiles. Windows also checks Java compatibility before installing Crazy Craft and can repair missing Terraria runtime files.
+Preview 27 adds Toronto guest links, a redesigned Friends & chat page, automatic network checks with LAN fallback, and open access in Windows Quick Start.
 
 **Join game** shows invitations from friends. Open an invite to accept it and review the game or pack. For accepted Minecraft relays, **Check players** requests a live count. For a private Tekkit 2 or Hexxit II link, choose **Paste invite link**. Review the pack, then use the server address in Minecraft. Keep the link private.
 
@@ -12,13 +12,13 @@ Preview 26 fixes reuse of played Adrenaline profiles. Windows also checks Java c
 
 This combined test build adds Minecraft server health, setup and recovery tools, invitation troubleshooting, mod dependency checks, server timers, Prism comparison and a getting-started guide. See the [1.0 rollout checklist](docs/rollout.md) for coverage and limitations. Preview 25 added health history, optional release checks on opening the dashboard, Linux recovery, invitation player status, optional pack copying, backup limits, guided mod isolation and saved-server search. See the [Prism comparison](docs/prism-comparison.md) and [integration progress](docs/prism-integration-progress.md).
 
-## Download Game Harbor · Preview 26 · In testing
+## Download Game Harbor · Preview 27 · In testing
 
-Use the same preview on both gaming PCs. This is a test release. A full game between two separate households still needs confirmation. [Release notes and checksums](https://github.com/chasefkss-creator/game-harbor/releases/tag/windows-host-v0.1.0-preview.26) · [Previous Preview 25](https://github.com/chasefkss-creator/game-harbor/releases/tag/windows-host-v0.1.0-preview.25)
+Use the same preview on both gaming PCs. This is a test release. A full game between two separate households still needs confirmation. [Release notes and checksums](https://github.com/chasefkss-creator/game-harbor/releases/tag/windows-host-v0.1.0-preview.27) · [Previous Preview 26](https://github.com/chasefkss-creator/game-harbor/releases/tag/windows-host-v0.1.0-preview.26)
 
 Choose a game under the lighthouse or open a saved server. For Minecraft, use **Find a modpack** and search by name. Game Harbor sets the Minecraft version from the pack. Search covers all versions and loaders by default. Some results are available only as files for a separate launcher.
 
-### [Download Game Harbor for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.26/Game-Harbor-Lighthouse-Setup-x64.exe)
+### [Download Game Harbor for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.27/Game-Harbor-Lighthouse-Setup-x64.exe)
 
 Run **Game-Harbor-Lighthouse-Setup-x64.exe** on Windows 10 or 11. Choose your trusted home network or **Skip for now**, then click **Install Game Harbor**. The installer opens the lighthouse dashboard and adds Game Harbor to Start. Setup installs Microsoft WebView2 if needed. The installer uses a self-signed boof.dev test certificate. Windows may show an unknown publisher warning. If Windows displays a SmartScreen warning, check the download source and compare the SHA-256 checksum with the release before deciding whether to install.
 
@@ -32,17 +32,17 @@ Run **Game-Harbor-Lighthouse-Setup-x64.exe** on Windows 10 or 11. Choose your tr
 
 Start your server and use **Invite** next to your friend. On Linux, approve their Minecraft name in advance for a restricted world. Keep both apps open. The relay connects your PCs without router changes. Each accepted invitation shows whether it is connected. A copied home address works only on the host’s network. Valheim uses Crossplay. If a friend can’t join, choose **Connection help → Test my connection** in **Friends & chat**.
 
-The limited public preview uses the Toronto service, separate from any private community. The operator can read messages and relayed game traffic. Signup is limited to 5 accounts per source address and 40 total per rolling day, with 250 accounts overall. The service supports 8 active relay pairs overall and up to 4 per account. Each account can receive 20 GiB of game traffic per UTC month. Of the shared 200 GiB monthly outbound allowance, the last 10 GiB is reserved for non-game traffic. The service may refuse new connections when full. Use a private community code instead if you already have one.
+The limited public preview uses the Toronto service, separate from any private community. The operator can read messages and relayed game traffic. Signup is limited to 5 accounts per source address and 100 total per rolling day, with 250 accounts overall. The service supports 8 active relay pairs overall and up to 4 per account. Each account can receive 20 GiB of game traffic per UTC month. Of the shared 200 GiB monthly outbound allowance, the last 10 GiB is reserved for non-game traffic. The service may refuse new connections when full. Use a private community code instead if you already have one.
 
 Windows joined Iron’s Magic hosted on Linux, and Linux joined Magic and rituals hosted on Windows, using the Toronto relay. Both PCs shared a home internet connection. An additional process on the Toronto relay VPS read the Windows server’s Minecraft status. Full gameplay from two households remains untested. This Windows preview includes Pack Helper. The host can prepare Java automatically. The guest must sign in to Prism Launcher with a Minecraft account.
 
 [Windows setup and supported packs](windows/README.md) · [Connection help](docs/windows-host.md)
 
-### [Download Game Harbor for Linux (.zip)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.26/Game-Harbor-Lighthouse-Preview-26-linux-x64.zip)
+### [Download Game Harbor for Linux (.zip)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.27/Game-Harbor-Lighthouse-Preview-27-linux-x64.zip)
 
-Extract the ZIP and run `Install Game Harbor.sh`. [Pack Helper for Linux](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.26/Game-Harbor-Pack-Helper-linux-amd64) is optional. Windows includes Pack Helper.
+Extract the ZIP and run `Install Game Harbor.sh`. [Pack Helper for Linux](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.27/Game-Harbor-Pack-Helper-linux-amd64) is optional. Windows includes Pack Helper.
 
-**Optional Linux diagnostics** · [Game Harbor Troubleshooter](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.26/Game-Harbor-Troubleshooter-linux.tar.gz) compares Steam and Faugus launches with a time you confirmed the game worked. Extract it and run `install.sh`. [Setup and privacy](troubleshooter/README.md).
+**Optional Linux diagnostics** · [Game Harbor Troubleshooter](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.27/Game-Harbor-Troubleshooter-linux.tar.gz) compares Steam and Faugus launches with a time you confirmed the game worked. Extract it and run `install.sh`. [Setup and privacy](troubleshooter/README.md).
 
 ### Earlier improvements in Preview 18
 
@@ -71,7 +71,7 @@ Supported packs include published Fabric releases in the catalog and Fabulously 
 
 For first-time Forge setup on Linux x64, close Prism, including its tray icon, before selecting **Install & join**. On systems with zlib-ng, Game Harbor uses a verified compression library for the installer. If Prism was open, quit it and retry **Play in Prism**.
 
-Other Forge and NeoForge releases remain file downloads. The server uses default settings and omits client-only files. The player profile includes verified supported client settings. Both players should use Preview 26. Custom packs, old saves that lack a release reference, local file imports, manually added mods and packs requiring unsupported files still need manual setup. You can use **Play in Prism** to choose an existing matching profile. A Minecraft version alone cannot guarantee that mods match.
+Other Forge and NeoForge releases remain file downloads. The server uses default settings and omits client-only files. The player profile includes verified supported client settings. Both players should use Preview 27. Custom packs, old saves that lack a release reference, local file imports, manually added mods and packs requiring unsupported files still need manual setup. You can use **Play in Prism** to choose an existing matching profile. A Minecraft version alone cannot guarantee that mods match.
 
 Older Fabric versions can generate files that Game Harbor cannot verify for reuse. In that case another installation may create a full second profile. Settings, screenshots and saves remain in the original.
 

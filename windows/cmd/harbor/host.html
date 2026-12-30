@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<title>Game Harbor · Preview 26</title><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Game Harbor · Preview 27</title><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{color-scheme:dark;--accent:#bca4ff;--stroke:#343858;--muted:#b2b8d5;--layer:#191c34}
@@ -255,7 +255,7 @@ main .game:focus-visible{outline:3px solid #c7aeff;outline-offset:3px}
 </svg>
 <header class="harborBar"><div class="brand">
 <svg viewBox="0 0 40 40"><path d="M3 25 21 3v23H3Z" fill="#b692ff"/><path d="M24 10 37 26H24Z" fill="#8059ff"/><path d="M3 29h34l-5 6H9Z" fill="#9b73ff"/><path d="M21 3v23H11Z" fill="#9064fa"/></svg>
-Game Harbor <small style="font-size:11px;color:#c8bee4">Preview 26</small></div>
+Game Harbor <small style="font-size:11px;color:#c8bee4">Preview 27</small></div>
 <nav aria-label="Main" class="harborNav">
 <button id="myServers" aria-current="page"><svg class="servers" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.2M7 17h.2"/></svg>Servers</button>
 <button id="joinNav">Join game</button>
@@ -271,6 +271,7 @@ Game Harbor <small style="font-size:11px;color:#c8bee4">Preview 26</small></div>
 </nav>
 <button class="net" id="network" title="Network settings" aria-label="Network settings"><i></i><span id="connection">Network settings</span><svg class="settings" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h6m4 0h8M3 17h10m4 0h4"/><circle cx="11" cy="7" r="2.4"/><circle cx="15" cy="17" r="2.4"/></svg></button></header>
 <main>
+<div id="startupNetwork" hidden></div>
 <div id="notice" role="alert"></div>
 <section id="liveBar" hidden>
  <div><h2 id="nightHeading"></h2><p id="activity"></p>
@@ -342,7 +343,7 @@ Game Harbor <small style="font-size:11px;color:#c8bee4">Preview 26</small></div>
   <section id="releaseCheck" aria-label="Game Harbor updates">
     <label>Release channel <select><option value="preview">Preview</option><option value="stable">Stable</option></select></label>
     <button type="button" data-release="check">Check for updates on GitHub</button>
-    <small>You’re running Preview 26 (in testing). Checking does not install anything.</small>
+    <small>You’re running Preview 27 (in testing). Checking does not install anything.</small>
     <label class="autoNotice"><input type="checkbox" disabled data-release="notify">Check this channel on GitHub when the dashboard opens</label>
     <small role="status"></small>
     <button type="button" data-release="open" hidden>View release on GitHub ↗</button>
@@ -380,8 +381,14 @@ Game Harbor <small style="font-size:11px;color:#c8bee4">Preview 26</small></div>
 <section class="panel" id="mcQuick" hidden>
  <h2>New survival world on this PC</h2>
  <p id="mcQuickNote"></p>
- <p>Only the players listed here can join. No public invite. Missing Java and server files may download.</p>
- <label>Minecraft Java names, including yours<input id="mcQuickNames" maxlength="214" placeholder="Separate names with commas"></label>
+ <label>Who can join?
+  <select id="mcQuickJoinMode">
+   <option value="list">Only players I list</option>
+   <option value="anyone">Anyone with the server address</option>
+  </select>
+ </label>
+ <p id="mcQuickAccessNote"></p>
+ <label id="mcQuickPlayerList">Minecraft Java names, including yours<input id="mcQuickNames" maxlength="214" placeholder="Separate names with commas"></label>
  <label class="consent"><input type="checkbox" id="mcQuickAccept" autocomplete="off"> I accept the Minecraft EULA for this new server.</label>
  <div class="row"><button class="nightButton primary" id="mcRecommended" disabled>Start survival without mods</button><button class="link" id="mcQuickEula">Read Minecraft EULA</button></div>
  <p>For mods, choose Find a modpack below. For custom settings, use the controls below.</p>
@@ -442,9 +449,10 @@ Game Harbor <small style="font-size:11px;color:#c8bee4">Preview 26</small></div>
   <label>Who can join?
    <select id="joinMode">
     <option value="list">Only players I list</option>
-    <option value="anyone">Anyone on my network or with a shared address</option>
+    <option value="anyone">Anyone with the server address</option>
    </select>
   </label>
+  <p id="joinAccessNote" hidden>Players need a Minecraft Java account and an address that can reach this server. Use Invite online to share across homes.</p>
   <label id="playerList">Minecraft Java names, including yours<input id="players" maxlength="214" placeholder="Separate names with commas"></label>
   <label class="consent"><input type="checkbox" id="accepted"> I accept the Minecraft EULA for this server.</label>
   <button class="link" id="eula">Read Minecraft EULA</button>

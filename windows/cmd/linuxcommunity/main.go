@@ -282,6 +282,24 @@ func (c *companion) handler(authority, key string) http.Handler {
 	})
 }
 
+// startupNetwork answers once and exits. It opens no listener and saves nothing.
+func startupNetwork(args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("startup-network", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	data := flags.String("data", "", "Private storage directory")
+	if flags.Parse(args) != nil || *data == "" || flags.NArg() != 0 {
+		return errors.New("Use --startup-network -data DIR.")
+	}
+	s, err := social.StartupNetwork(*data)
+	if err != nil {
+		return json.NewEncoder(out).Encode(map[string]string{"error": err.Error()})
+	}
+	return json.NewEncoder(out).Encode(struct {
+		Connection string
+		Public     bool
+	}{s.Connection, s.Public})
+}
+
 func run() error {
 	if len(os.Args) == 2 && os.Args[1] == "--pack-hub" {
 		return packHub(os.Stdin, os.Stdout)
@@ -296,6 +314,9 @@ func run() error {
 			return json.NewEncoder(os.Stdout).Encode(map[string]string{"error": err.Error()})
 		}
 		return json.NewEncoder(os.Stdout).Encode(result)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "--startup-network" {
+		return startupNetwork(os.Args[2:], os.Stdout)
 	}
 	data := flag.String("data", "", "Private storage directory")
 	guard := flag.Int("prism-guard", -1, "Inherited workshop lock channel")
@@ -446,7 +467,7 @@ main{border:1px solid #414569;border-radius:22px;background:#161a30;overflow:hid
 <path fill="#ffecb3" d="M318 39h9v11h-9zm11 0h9v11h-9z"/>
 </svg>
 <h1>Friends &amp; chat</h1><p>Message friends and invite them to your running worlds.</p></div>
-<div class="content"><p id="worlds" role="status">Checking for running worlds…</p>
+<div class="content"><div id="startupNetwork" hidden></div><p id="worlds" role="status">Checking for running worlds…</p>
 <button hidden id="people"></button>
 `
 

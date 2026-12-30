@@ -92,7 +92,35 @@ CHECK = r"""
  const el=id=>document.getElementById(id);
  const originals=state.Invites;
  state.Invites=[invite('test',{Relay:true,World:'<img src=x>'}),{...invite('sent',{}),From:'guest',To:'host'},{...invite('expired',{}),Until:5}];
- ui.refresh();await flush();ui.navigate('join');
+ state.Friends=[{Name:'Ash',Avatar:'x'},{Name:'Theo',Avatar:'x',Online:true}];
+ state.Incoming=['Mira'];state.Outgoing=['River'];
+ state.Threads=[
+  {ID:'dm',Members:['guest','Theo'],Unread:{guest:2},Messages:[{From:'Theo',Text:'<img>',At:2}]},
+  {ID:'crew',Title:'Weekend crew',Members:['guest','Theo','Ash'],Unread:{},Messages:[{From:'Ash',Text:'hello',At:1}]}];
+ ui.refresh();await flush();
+ const board=el('friendBoard'),roster=el('roster');
+ assert(board.offsetWidth&&board.scrollWidth<=board.clientWidth,'friends fit panel');
+ assert(el('onlineCount').textContent==='1 online'&&roster.firstChild.textContent.includes('Chat · 2'),'online first and unread');
+ assert(!board.querySelector('img')&&el('recentChats').firstChild.textContent.includes('Theo'),'plain text, newest first');
+ assert(!roster.textContent.includes('Mute'),'friend actions collapsed');
+ roster.lastChild.querySelector('.moreFriend').click();
+ assert(['Mute','Block','Remove','Invite'].every(label=>roster.lastChild.textContent.includes(label)),'offline invite and management');
+ const search=q=>{el('friendSearch').value=q;el('friendSearch').dispatchEvent(new Event('input'))};
+ search('THE');assert(roster.childElementCount===1&&roster.textContent.includes('Theo'),'search friends');
+ search('crew');assert(roster.childElementCount===1&&roster.textContent.includes('Weekend crew'),'search groups');
+ search('');
+ el('requestsToggle').click();
+ assert(!el('requests').hidden&&el('requestCount').textContent==='1'&&el('requests').textContent.includes('Waiting for River'),'incoming and outgoing requests');
+ el('addFriend').click();assert(document.activeElement===el('lookup'),'add by username');
+ el('newGroup').click();assert(el('groupForm').open&&document.activeElement===el('groupName'),'new group form');
+ ui.navigate('friends');el('recentChats').firstChild.click();await flush();
+ assert(last.Op==='read'&&last.ID==='dm'&&!el('messagesPage').hidden,'recent chat read');
+ ui.navigate('friends');
+ assert(el('friendGames').childElementCount===1,'current incoming only');
+ el('friendGames').querySelector('button').click();
+ assert(!el('gameDetail').hidden&&el('selectedGame').textContent.includes('host')&&last.Op==='read','review without accepting');
+ el('backToGames').click();
+ state.Friends=[];state.Incoming=[];state.Outgoing=[];state.Threads=[];
  const tiles=()=>el('gameGrid').children;
  assert(!el('joinPage').hidden&&tiles().length===1&&!el('gameGrid').querySelector('img'),'joinable games only');
  const check=[...el('gameGrid').querySelectorAll('button')].find(b=>b.textContent==='Check players');
@@ -159,6 +187,14 @@ CHECK = r"""
  document.execCommand=op=>{copied=document.body.lastElementChild.value;return op==='copy'};
  sharing('Copy Discord link').click();document.execCommand=priorCopy;
  assert(copied==='https://boof.life/play/#v1/'+state.MinecraftAddress+'/1.12.2/tekkit-2','one-time Discord URL');
+ const privateAddress=state.MinecraftAddress;
+ state.Public=true;state.MinecraftAddress=privateAddress+':25566';ui.refresh();await flush();
+ assert(!sharing('Copy guest link')?.disabled,'verified Toronto guest link');
+ document.execCommand=()=>{copied=document.body.lastElementChild.value;return true};
+ sharing('Copy guest link').click();document.execCommand=priorCopy;
+ assert(copied==='https://boof.life/play/#v2/'+privateAddress+'/1.12.2/tekkit-2','Toronto guest URL '+copied);
+ delete state.Public;state.MinecraftAddress=privateAddress;ui.refresh();await flush();
+
  state.PermanentAddress=state.MinecraftAddress;ui.refresh();await flush();
  assert(!sharing('Copy Discord link'),'permanent address leaked');
  delete state.PermanentAddress;state.GuestSession='other';ui.refresh();await flush();
@@ -253,7 +289,8 @@ CHECK = r"""
  nameField().value='Chase';const typed=nameField();
  state.Rooms.push({Game:'Project Zomboid',Session:'home',Address:'192.168.1.5:16261'});
  state.HomeSessions=['home'];
- state.Friends=[{Name:'pal',Avatar:'x'}];await press('Create join address');await press('Stop sharing');
+ state.Friends=[{Name:'pal',Online:true,Avatar:'x'}];await press('Create join address');await press('Stop sharing');
+ await press('Invite');
  assert(!has('Invite to Project Zomboid') && has('Invite to Project Zomboid at home'),'home game cannot use relay');
  await press('Invite to Project Zomboid at home');
  assert(last.Op==='invite' && last.Room.Session==='home' && last.Room.Relay===false,'home address only');

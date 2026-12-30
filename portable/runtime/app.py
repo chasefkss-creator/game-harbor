@@ -34,13 +34,13 @@ HOME = Path.home()/".local/share/game-harbor/data"
 PAGES = {route: ROOT/name for route, name in {
     "/harbor":"web/host.html", "/art.js":"preview/art.js", "/approvals":"web/approvals.html",
     "/gale.js":"web/gale.js", "/profile-check.js":"web/profile-check.js", "/troubleshoot.js":"web/troubleshoot.js",
-    "/harbor.js":"web/harbor.js", "/valheim.js":"web/valheim.js", "/dedicated.js":"web/dedicated.js",
+    "/network-setup.js":"web/network-setup.js", "/harbor.js":"web/harbor.js", "/valheim.js":"web/valheim.js", "/dedicated.js":"web/dedicated.js",
     "/game-night.js":"web/game-night.js", "/share.js":"web/share.js", "/play":"web/play.html",
     "/safe-copy":"web/safe-copy.html", "/backups":"web/backups.html", "/backups.js":"web/backups.js", "/story":"web/story.html", "/friends":"web/people.html", "/invite":"access.html", "/help":"connection.html", "/minecraft":"minecraft.html",
     "/terraria":"terraria.html", "/games":"games.html", "/packs":"web/packs.html", "/workshop":"web/workshop.html",
     "/prism-library.js":"web/prism-library.js",
     "/integrations":"web/integrations.html", "/bedrock":"bedrock.html"}.items()}
-GUEST_PAGES = {"/story", "/friends", "/harbor", "/art.js", "/harbor.js", "/gale.js", "/valheim.js", "/dedicated.js", "/game-night.js", "/share.js", "/play"}
+GUEST_PAGES = {"/story", "/friends", "/harbor", "/art.js", "/network-setup.js", "/harbor.js", "/gale.js", "/valheim.js", "/dedicated.js", "/game-night.js", "/share.js", "/play"}
 
 
 class UnknownRoute(ValueError):
@@ -173,6 +173,36 @@ class Community:
             raise ValueError(report["error"])
         return report
 
+    _startups = threading.BoundedSemaphore(2)
+    CONNECTIONS = frozenset({"ok", "backup", "signedout", "busy", "month", "unreachable",
+                             "identity", "unknown", "home", "private"})
+
+    def startup_network(self):
+        """Ask the bundled helper once which route works. It never opens Friends & chat."""
+        if not self.available():
+            raise ValueError(self.MISSING)
+        if not self._startups.acquire(blocking=False):
+            raise ValueError("Game Harbor is already checking your connection. Try again shortly.")
+        try:
+            result = subprocess.run([str(self.BINARY), "--startup-network", "-data", str(self.data)],
+                                    stdin=subprocess.DEVNULL, cwd=ROOT, env={}, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, timeout=15, check=True)
+            report = json.loads(result.stdout)
+            if not isinstance(report, dict):
+                raise ValueError
+            error, code, public = (report.get(k) for k in ("error", "Connection", "Public"))
+            if not (isinstance(error, str) and error):
+                error = ""
+                if not isinstance(code, str) or code not in self.CONNECTIONS or not isinstance(public, bool):
+                    raise ValueError
+        except (OSError, ValueError, subprocess.SubprocessError):
+            raise ValueError("Couldn’t check your connection. Try again.") from None
+        finally:
+            self._startups.release()
+        if error:
+            raise ValueError(error)
+        return dict(Connection=code, Public=public)
+
     def available(self):
         return self.BINARY.is_file() and not self.BINARY.is_symlink() and os.access(self.BINARY, os.X_OK)
 
@@ -217,6 +247,8 @@ class Community:
         if body == {"action":"stop"}:
             self.stop()
             return dict(available=self.available(), running=False)
+        if body == {"action":"startup"}:
+            return self.startup_network()
         raise ValueError("Choose open or stop.")
 
     def open(self):

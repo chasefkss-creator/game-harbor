@@ -128,6 +128,18 @@ window.harborRequest=async (_,q)=>{
    calls[1].Accepted && !calls[1].Anyone && calls[1].Players==='MyPlayer','new allowlisted world');
  assert(el('notice').textContent.includes('Test launch failed') && !el('mcQuickAccept').checked,'failed start');
  calls.length=0;
+ await load('');
+ el('mcQuickNames').value='';
+ el('mcQuickJoinMode').value='anyone';
+ el('mcQuickJoinMode').onchange();
+ assert(el('mcQuickPlayerList').hidden,'hide list for open access');
+ el('mcQuickAccept').click();
+ await click('mcRecommended');
+ assert(calls.length===2 && calls[1].Anyone && calls[1].Players==='','open access without Java names');
+ el('mcQuickJoinMode').value='list';
+ el('mcQuickJoinMode').onchange();
+
+ calls.length=0;
  await window.hostReviewedPack('hexxit-ii');
  assert(el('submit').disabled && el('mcQuick').hidden && el('pack').selectedIndex===-1,'missing server cannot become vanilla');
  await window.hostReviewedPack('tekkit-2');

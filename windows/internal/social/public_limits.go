@@ -47,6 +47,9 @@ func (h *Hub) admitSignup(source string, now int64) error {
 	if source == "" {
 		return denied
 	}
+	if source == h.uncappedSource {
+		return nil
+	}
 	if h.signupAttempts == nil {
 		h.signupAttempts = map[string][]int64{}
 	}
@@ -68,6 +71,7 @@ func (h *Hub) recordSignup(source string, now int64) error {
 	if source == "" {
 		return denied
 	}
+	uncapped := source == h.uncappedSource
 	source = hash(h.registration + "/" + source)
 	recent := h.db.Signups[:0]
 	count := 0
@@ -80,8 +84,11 @@ func (h *Hub) recordSignup(source string, now int64) error {
 		}
 		recent = append(recent, entry)
 	}
-	if len(recent) >= 40 || count >= 5 {
-		return publicLimit
+	if count >= 5 && !uncapped {
+		return errors.New("This network has created 5 accounts in the last 24 hours. Link an existing account or try again later.")
+	}
+	if len(recent) >= 100 {
+		return errors.New("Game Harbor has reached 100 new accounts in 24 hours. Link an existing account or try again later.")
 	}
 	h.db.Signups = append(recent, publicSignup{source, now})
 	return nil
@@ -278,6 +285,7 @@ func (m *publicMeter) spent(now time.Time, owners ...string) bool {
 }
 
 type trafficWindow struct {
+	uncapped          bool
 	epoch             int64
 	count, open, held int
 	next              time.Time
@@ -292,11 +300,12 @@ func (w *trafficWindow) roll(epoch int64) {
 
 type publicListener struct {
 	net.Listener
-	ctx     context.Context
-	meter   *publicMeter
-	mu      sync.Mutex
-	global  trafficWindow
-	sources map[string]*trafficWindow
+	ctx            context.Context
+	meter          *publicMeter
+	mu             sync.Mutex
+	global         trafficWindow
+	sources        map[string]*trafficWindow
+	uncappedSource string
 }
 
 func (l *publicListener) admit(ip string, now time.Time) *trafficWindow {
@@ -316,11 +325,11 @@ func (l *publicListener) admit(ip string, now time.Time) *trafficWindow {
 	}
 	s := l.sources[ip]
 	if s == nil {
-		s = &trafficWindow{}
+		s = &trafficWindow{uncapped: ip != "" && ip == l.uncappedSource}
 		l.sources[ip] = s
 	}
 	s.roll(epoch)
-	if s.open >= 12 || s.count >= 40 {
+	if !s.uncapped && (s.open >= 12 || s.count >= 40) {
 		return nil
 	}
 	s.count++
@@ -375,7 +384,7 @@ func (c *publicConn) hold() bool {
 	l := c.parent
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if c.held || l.global.held >= publicHeld || c.source.held >= publicHeldBySource {
+	if c.held || l.global.held >= publicHeld || (!c.source.uncapped && c.source.held >= publicHeldBySource) {
 		return false
 	}
 	c.held = true
@@ -409,13 +418,15 @@ func (c *publicConn) Write(b []byte) (int, error) {
 	if l.global.next.After(start) {
 		start = l.global.next
 	}
-	if c.source.next.After(start) {
+	if !c.source.uncapped && c.source.next.After(start) {
 		start = c.source.next
 	}
 	// Each TCP source can send up to 1 MiB/s, shared budget 4 MiB/s.
 	cost := time.Duration(len(b)) * time.Second
 	l.global.next = start.Add(cost / (4 << 20))
-	c.source.next = start.Add(cost / (1 << 20))
+	if !c.source.uncapped {
+		c.source.next = start.Add(cost / (1 << 20))
+	}
 	l.mu.Unlock()
 	if wait := time.Until(start); wait > 0 {
 		select {

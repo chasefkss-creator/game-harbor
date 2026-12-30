@@ -140,7 +140,7 @@ function setupHarborReleases(panel, fetchTags, visit, preference) {
   const open = panel.querySelector('[data-release=open]');
   const rankFor = (major,minor,patch,preview)=>[major,minor,patch,preview ?? 100000]
     .map(n=>String(Number(n)).padStart(6,'0')).join('');
-  const installed = rankFor(0,1,0,26);
+  const installed = rankFor(0,1,0,27);
   let tags, saved = 'off', initialized = false;
   const notify = panel.querySelector('[data-release=notify]');
   const badge = document.getElementById('releaseBadge');

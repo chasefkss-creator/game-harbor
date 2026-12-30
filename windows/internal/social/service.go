@@ -86,6 +86,7 @@ type database struct {
 	Invites map[string]*Invite
 }
 type Hub struct {
+	uncappedSource     string
 	minecraftLinks     *minecraftLinks
 	public             bool
 	mu                 sync.Mutex

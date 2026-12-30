@@ -58,7 +58,7 @@ func TestPublicSignup(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	if _, e = enroll("six", publicRegister); e == nil {
+	if _, e = enroll("six", publicRegister); e == nil || !strings.Contains(e.Error(), "5 accounts") {
 		t.Fatal("source IP limit")
 	}
 	svc.Close()
@@ -72,7 +72,7 @@ func TestPublicSignup(t *testing.T) {
 	if v, e := signed.call(Request{Op: "poll"}); e != nil || !v.Public || len(v.Friends) != 1 {
 		t.Fatal("restart", e)
 	}
-	if _, e = enroll("six", publicRegister); e == nil {
+	if _, e = enroll("six", publicRegister); e == nil || !strings.Contains(e.Error(), "5 accounts") {
 		t.Fatal("restart reset registration limits")
 	}
 	raw, e := os.ReadFile(filepath.Join(root, "community.json"))
@@ -164,12 +164,12 @@ func TestPublicMeter(t *testing.T) {
 func TestPublicCapacity(t *testing.T) {
 	now := time.Now()
 	h := &Hub{}
-	for i := range 40 {
+	for i := range 100 {
 		if e := h.recordSignup(fmt.Sprint(i), now.Unix()); e != nil {
 			t.Fatal(e)
 		}
 	}
-	if h.recordSignup("new", now.Unix()) == nil || h.recordSignup("new", now.Unix()+86401) != nil {
+	if err := h.recordSignup("new", now.Unix()); err == nil || !strings.Contains(err.Error(), "100 new accounts") || h.recordSignup("new", now.Unix()+86401) != nil {
 		t.Fatal("rolling daily capacity")
 	}
 	l := &publicListener{sources: map[string]*trafficWindow{}}
@@ -495,5 +495,50 @@ func TestIdlePairedBridgesDoNotUseGameSlots(t *testing.T) {
 	r.mu.Unlock()
 	if !idle[publicPairs].admitPacket() || idle[0].admitPacket() {
 		t.Fatal("idle slot was not reclaimed or readmission bypassed the cap")
+	}
+}
+
+func TestPublicNetworkExemption(t *testing.T) {
+	const trusted = "192.0.2.1"
+	const other = "192.0.2.2"
+	now := time.Now()
+	h := &Hub{uncappedSource: trusted}
+	for range 12 {
+		if err := h.admitSignup(trusted, now.Unix()); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.recordSignup(trusted, now.Unix()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 5 {
+		if err := h.recordSignup(other, now.Unix()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if h.recordSignup(other, now.Unix()) == nil {
+		t.Fatal("other network bypassed signup limit")
+	}
+	for len(h.db.Signups) < 100 {
+		if err := h.recordSignup(trusted, now.Unix()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if h.recordSignup(trusted, now.Unix()) == nil {
+		t.Fatal("shared signup limit was bypassed")
+	}
+	l := &publicListener{uncappedSource: trusted, sources: map[string]*trafficWindow{}}
+	for range 41 {
+		if l.admit(trusted, now) == nil {
+			t.Fatal("trusted network hit a per-source connection limit")
+		}
+	}
+	for range 12 {
+		if l.admit(other, now) == nil {
+			t.Fatal("other network was rejected early")
+		}
+	}
+	if l.admit(other, now) != nil {
+		t.Fatal("other network bypassed connection limit")
 	}
 }

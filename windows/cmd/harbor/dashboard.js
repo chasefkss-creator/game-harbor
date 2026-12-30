@@ -154,7 +154,12 @@ function updateButtons() {
   el("mcQuickNote").textContent=!library?.network?.Address ? "Choose your home network in Network settings." :
     !version ? "Minecraft version unavailable. Reopen Game Harbor." :
     "Vanilla "+version+" · Easy · 6 players · 4 GB · Until stopped.";
-  el("mcRecommended").disabled=el("mcQuick").hidden || pending || !version || !library?.network?.Address || !el("mcQuickAccept").checked || !el("mcQuickNames").value.trim();
+  const quickAnyone=el("mcQuickJoinMode").value==="anyone";
+  el("mcQuickPlayerList").hidden=quickAnyone;
+  el("mcQuickAccessNote").textContent=quickAnyone ?
+    "Players need a Minecraft Java account and the server address. Use Invite online to share across homes." :
+    "Only the Minecraft Java accounts you list can join.";
+  el("mcRecommended").disabled=el("mcQuick").hidden || pending || !version || !library?.network?.Address || !el("mcQuickAccept").checked || (!quickAnyone && !el("mcQuickNames").value.trim());
   const setup=chosenTechnic();
   el("submit").disabled = pending || active || !library || pendingDownload() ||
     ((!!el("world").value || setup) && !el("accepted").checked) ||
@@ -343,6 +348,7 @@ async function load(id) {
 }
 function updateJoinMode() {
   el("playerList").hidden = el("joinMode").value === "anyone";
+  el("joinAccessNote").hidden = !el("playerList").hidden;
   if(el("friendProfiles"))el("friendProfiles").hidden=el("playerList").hidden;
 }
 el("joinMode").onchange = updateJoinMode;
@@ -360,13 +366,14 @@ on("import",async () => {
   const result = await call("import");
   if(result)finishPack(result);
 });
-el("mcQuickAccept").onchange=el("mcQuickNames").oninput=updateButtons;
+el("mcQuickJoinMode").onchange=el("mcQuickAccept").onchange=el("mcQuickNames").oninput=updateButtons;
 on("mcQuickEula",()=>call("eula"));
 on("mcRecommended",async () => {
   const accepted=el("mcQuickAccept").checked, names=el("mcQuickNames").value.trim();
   if (!accepted || !quickMinecraftAvailable() || !library.network.Address) return;
   const players=new Set(names.split(",").map(s=>s.trim().toLowerCase()).filter(Boolean));
-  if(!players.size || players.size>12 || [...players].some(p=>!/^\w{3,16}$/.test(p)))
+  const anyone=el("mcQuickJoinMode").value==="anyone";
+  if(!anyone && (!players.size || players.size>12 || [...players].some(p=>!/^\w{3,16}$/.test(p))))
     throw Error("Enter 1 to 12 Java names of 3–16 letters, numbers or underscores.");
   const options=library.defaults;
   const created=await call("create",{Options:options,Name:newServerName("Survival",library.worlds),Pack:0,Version:library.versions[0].Version});
@@ -374,7 +381,7 @@ on("mcRecommended",async () => {
   await load(created.ID);
   if(!created.ID || selectedWorld()?.ID!==created.ID)throw Error("Reopen your new world to start it.");
   el("players").value=names;
-  await startMinecraft(selectedWorld(),options,names,accepted,false);
+  await startMinecraft(selectedWorld(),options,anyone?"":names,accepted,anyone);
 });
 on("submit",async () => {
   const world = selectedWorld();

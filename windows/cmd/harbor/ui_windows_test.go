@@ -159,6 +159,10 @@ func TestSocialUI(t *testing.T) {
  if(selectedWorld()||el("pack").selectedIndex!==fo||el("version").value!=="26.3"||!visible("chosenVersion")||visible("version")||!visible("packResult"))throw Error("Start new world from the saved pack");`
 	}
 	v.SetHtml(html + "<script>window.onerror=m=>qaResult(String(m));</script><script>" + artwork + "\n" + script + "\n" + settingsJS + "\n" + valheimJS + "\n" + dedicatedJS + "\n" + friendsJS + "\n" + social.Script + extras + `
+// Keep this local WebView fixture off the public service.
+const testStartup=startCommunity;
+startCommunity=(rpc,...rest)=>testStartup(q=>q.Op==='testConnection'&&q.ID==='startup'
+ ?Promise.resolve({Connection:'signedout',Public:true}):rpc(q),...rest);
 initializeDashboard();
 (async()=>{
  const wait=async test=>{for(let n=0;n<200;n++){if(test())return;await new Promise(r=>setTimeout(r,60))}throw Error("UI wait "+el("socialAlert").textContent)};

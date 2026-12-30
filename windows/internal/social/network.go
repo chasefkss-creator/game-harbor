@@ -165,6 +165,9 @@ func startWithGate(root, bind, also, advertise string, public bool, gate *minecr
 	if public {
 		registration = publicRegister
 		hub.public = true
+		if ip, err := netip.ParseAddr(os.Getenv("GAME_HARBOR_UNCAPPED_SOURCE")); err == nil && ip.Is4() && ip.IsGlobalUnicast() && !ip.IsPrivate() {
+			hub.uncappedSource = ip.String()
+		}
 		hub.relay.limit = publicPairs
 		hub.relay.stats = openStats(root, time.Now())
 		hub.meter = meter
@@ -178,7 +181,7 @@ func startWithGate(root, bind, also, advertise string, public bool, gate *minecr
 	s := &Service{gate: gate, Code: code, hub: hub, stats: hub.relay.stats, cancel: cancel, done: make(chan struct{}), lock: lock}
 	var listener net.Listener = raw
 	if public {
-		limits := &publicListener{Listener: raw, ctx: ctx, meter: meter, sources: map[string]*trafficWindow{}}
+		limits := &publicListener{Listener: raw, ctx: ctx, meter: meter, uncappedSource: hub.uncappedSource, sources: map[string]*trafficWindow{}}
 		listener = limits
 		if gate != nil {
 			gate.Listener = publicDoor{gate.Listener, limits}

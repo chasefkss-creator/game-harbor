@@ -22,7 +22,7 @@ class ReleaseTests(unittest.TestCase):
         self.dist = root / "dist"
 
     def test_shared_mod_readers_are_identical(self):
-        for name in ("profile-check.js", "gale.js"):
+        for name in ("profile-check.js", "gale.js", "network-setup.js"):
             self.assertEqual((release.ROOT / "windows/internal/social" / name).read_bytes(),
                              (self.source / "runtime/web" / name).read_bytes())
         self.assertEqual((release.ROOT / "windows/cmd/harbor/prism-library.js").read_bytes(),

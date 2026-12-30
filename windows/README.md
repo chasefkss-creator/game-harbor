@@ -1,10 +1,10 @@
-# Game Harbor for Windows · Lighthouse Preview 26 · In testing
+# Game Harbor for Windows · Lighthouse Preview 27 · In testing
 
 **Join game** shows invitations from friends. Open an invite to accept it and review the game or pack. For accepted Minecraft relays, **Check players** requests a live count. For a private Tekkit 2 or Hexxit II link, choose **Paste invite link**. Review the pack, then use the server address in Minecraft. Keep the link private.
 
 **Bring a saved world** · In World tools → Backups, back up a Prism world and choose **Copy to server**. Match the Minecraft version and any required mods before starting the new server. Keep your original backup.
 
-**Preview 26 test build** · On the Servers page, expand the getting-started guide for shortcuts to invitations, Prism and backups. Check public builds on GitHub by channel. The check runs on request or, if enabled, when the dashboard opens. It looks for a platform download and checksum list. Verify your download before running it. A public build can be older than this development build.
+**Preview 27 test build** · On the Servers page, expand the getting-started guide for shortcuts to invitations, Prism and backups. Check public builds on GitHub by channel. The check runs on request or, if enabled, when the dashboard opens. It looks for a platform download and checksum list. Verify your download before running it. A public build can be older than this development build.
 
 **Minecraft Java** · The host can see uptime, processor use, memory and free disk space where supported. A full CPU core is 100%. Low disk space and recent tick delays can trigger warnings. If startup fails, look for a suggested fix before retrying.
 
@@ -34,7 +34,7 @@ To host a singleplayer save, close the game and Prism, open **World tools → Ba
 
 The home firewall review now reports each server separately. Check blocked rules manually and test connectivity from another device.
 
-## [Download the public Preview 26 for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.26/Game-Harbor-Lighthouse-Setup-x64.exe)
+## [Download the public Preview 27 for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.27/Game-Harbor-Lighthouse-Setup-x64.exe)
 
 Run **Game-Harbor-Lighthouse-Setup-x64.exe** on Windows 10 or 11. Choose your trusted home network or **Skip for now**, then click **Install Game Harbor**. The installer opens the lighthouse dashboard and adds Game Harbor to Start. Setup installs Microsoft WebView2 if needed.
 
@@ -50,7 +50,7 @@ For **Project Zomboid** or **Palworld** running on this PC, open **Save and stop
 
 Start your server and use **Invite** next to your friend. On Linux, approve their Minecraft name in advance for a restricted world. Keep both apps open. The relay connects your PCs without router changes. Each accepted invitation shows whether it is connected. A copied home address works only on the host’s network. Valheim uses Crossplay. If a friend can’t join, choose **Connection help → Test my connection** in **Friends & chat**.
 
-The limited public preview uses the Toronto service, separate from any private community. The operator can read messages and relayed game traffic. Signup is limited to 5 accounts per source address and 40 total per rolling day, with 250 accounts overall. The service allows eight active relay pairs with up to four per account. Each account can receive up to 20 GiB of relay game data monthly, subject to a shared 200 GiB UTC monthly outbound allowance. The last 10 GiB is reserved for non-game traffic. The service may refuse new connections when full. Use a private community code instead if you already have one.
+The limited public preview uses the Toronto service, separate from any private community. The operator can read messages and relayed game traffic. Signup is limited to 5 accounts per source address and 100 total per rolling day, with 250 accounts overall. The service allows eight active relay pairs with up to four per account. Each account can receive up to 20 GiB of relay game data monthly, subject to a shared 200 GiB UTC monthly outbound allowance. The last 10 GiB is reserved for non-game traffic. The service may refuse new connections when full. Use a private community code instead if you already have one.
 
 Windows joined Iron’s Magic hosted on Linux, and Linux joined Magic and rituals hosted on Windows, using the Toronto relay. Both PCs shared a home internet connection. An additional process on the Toronto relay VPS read the Windows server’s Minecraft status. Full gameplay from two households remains untested. This Windows preview includes Pack Helper. Minecraft requires Java.
 
@@ -96,7 +96,7 @@ Supported packs include published Fabric releases in the catalog and Fabulously 
 
 For first-time Forge setup on Linux x64, close Prism, including its tray icon, before selecting **Install & join**. On systems with zlib-ng, Game Harbor uses a verified compression library for the installer. If Prism was open, quit it and retry **Play in Prism**.
 
-Other Forge and NeoForge releases remain file downloads. The server uses default settings and omits client-only files. The player profile includes verified supported client settings. Both players should use Preview 26. Custom packs, old saves that lack a release reference, local file imports, manually added mods and packs requiring unsupported files still need manual setup. You can use **Play in Prism** to choose an existing matching profile. A Minecraft version alone cannot guarantee that mods match.
+Other Forge and NeoForge releases remain file downloads. The server uses default settings and omits client-only files. The player profile includes verified supported client settings. Both players should use Preview 27. Custom packs, old saves that lack a release reference, local file imports, manually added mods and packs requiring unsupported files still need manual setup. You can use **Play in Prism** to choose an existing matching profile. A Minecraft version alone cannot guarantee that mods match.
 
 ## Accounts and invitations
 
@@ -120,7 +120,7 @@ When joining a Minecraft invitation, optionally enter a Java player name already
 
 The installer puts the application under `%LOCALAPPDATA%\Game Harbor Host\program` and creates a per-user **Game Harbor** Start menu shortcut. Your network preferences are in `settings.json`. Each new server gets a `world-…` directory. The existing Host Preview 1 world stays in `minecraft-1.21.4` and appears as **My preview world**. Back up these folders while the app is closed.
 
-To uninstall a recognized installation, save and stop all servers, close Game Harbor and run the Preview 26 setup file again. Choose **Uninstall** and review the confirmation. Verified program versions and their shortcut are removed. Worlds, settings, backups, downloads and sign-ins stay on this PC. Check any remaining files, firewall rules and router rules separately. To reinstall the bundled version, choose **Update or repair**.
+To uninstall a recognized installation, save and stop all servers, close Game Harbor and run the Preview 27 setup file again. Choose **Uninstall** and review the confirmation. Verified program versions and their shortcut are removed. Worlds, settings, backups, downloads and sign-ins stay on this PC. Check any remaining files, firewall rules and router rules separately. To reinstall the bundled version, choose **Update or repair**.
 
 ## Build and test
 

@@ -29,6 +29,54 @@
 #social #linkResult button{margin:4px}
 #social #currentGames:empty{display:none}
 #social #joinPage{margin:12px 0}
+#friendsPage{container-type:inline-size}
+#paired:has(#social.friendsHome){border:0;background:none;padding:0}
+#friendsActions[hidden],#subhead:has(+ #paired[hidden]) #friendsActions{display:none}
+#friendsActions{display:flex;flex-wrap:wrap;align-items:center;gap:14px;margin-left:auto}
+#friendsActions button,#social #friendsActions button,#social #friendBoard button{padding:9px 16px;border-radius:10px;background:#31395e;border:1px solid #4b557d;color:#f6f6ff;font:600 15px/1.4 "Segoe UI",sans-serif;cursor:pointer}
+#friendsActions button.go,#social #friendsActions .go,#social #friendBoard button.go{background:#bfabff;color:#151630;border-color:transparent}
+#friendsActions button:hover,#social #friendBoard button:hover{border-color:#c9baff}
+#social #friendsHeading{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:0 0 20px}
+#worlds~#social #friendsHeading h2{display:none}
+#social #friendsHeading h2{font-size:29px;margin:0}
+#social.friendsHome #socialTabs{margin:16px 0;gap:16px}
+#social.friendsHome #socialTabs button,#social #friendBoard .textAction{background:none;color:#cfbcff;border:0;font-weight:500;padding:4px 0}
+#social.friendsHome #socialTabs button:hover,#social #friendBoard .textAction:hover{text-decoration:underline}
+#social #friendBoard{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:16px;align-items:start}
+#social .friendSide{display:grid;gap:16px;min-width:0}
+#social .friendPanel{background:#171d35;border:1px solid #384263;border-radius:18px;padding:20px;min-width:0;overflow-wrap:anywhere}
+#social .friendPanel h3{font-size:20px;line-height:1.3;margin:0}
+#social .friendPanel small{display:block;font:400 14px/1.45 "Segoe UI",sans-serif;color:#bac2dd}
+#social .friendPanel .online{color:#81e6cb}
+#social #friendSearch{width:100%;padding:10px 15px;font-size:16px;background:#10152a;border-color:#394263;margin-top:17px}
+#social .personLine,#social #friendBoard .chatPreview,#social #friendBoard #requestsToggle{display:flex;align-items:center;gap:12px;min-height:69px;width:100%;padding:8px 10px;font-size:16px}
+#social .personLine{flex-wrap:wrap}
+#social .personText{flex:1;min-width:0;text-align:left}
+#social .personLine .personText{min-width:74px}
+#social .personIcon{display:grid;place-items:center;border-radius:50%;width:41px;height:41px;flex:none;color:#161a35;font-size:20px;font-weight:800;background:#85d9d1}
+#social .personIcon.peach{background:#ffbe92}
+#social .personIcon.lilac{background:#b4a6ff}
+#social #friendBoard .moreFriend,#social #friendBoard .chatPreview,#social #friendBoard #requestsToggle{background:none;border-color:transparent;color:#f4f4ff}
+#social #friendBoard .moreFriend{padding:9px;width:40px;letter-spacing:1px;white-space:nowrap;display:inline-flex;justify-content:center}
+#social #friendBoard :is(.moreFriend,.chatPreview,#requestsToggle):hover{background:#252e4c}
+#social #friendBoard .chatPreview small{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;margin-top:3px;font-size:15px}
+#social .friendActions{display:flex;align-items:center;gap:12px;margin-left:auto}
+#social .friendNumber{background:#beabff;color:#181732;border-radius:16px;min-width:22px;padding:1px 6px;font-size:14px;font-weight:bold}
+#social #friendBoard #requestsToggle{border-radius:0;border-top-color:#384263;margin-top:6px;padding-top:17px;min-height:60px}
+#social .friendHeading{display:flex;align-items:center;justify-content:space-between;gap:6px}
+#social .invitePreview{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:linear-gradient(110deg,#2b2853,#1e3851);border:1px solid #525c90;padding:17px;border-radius:13px;margin:12px 0 5px}
+#social .invitePreview>div{flex:1;min-width:min(135px,100%)}
+#social .invitePreview strong{display:block;font-size:20px;margin-top:4px}
+#social .invitePreview p{margin:3px 0}
+@container(max-width:765px){#social #friendBoard{grid-template-columns:minmax(0,1fr)}}
+@container(max-width:440px){
+ #social .friendPanel{padding:14px}
+ #social .personLine,#social #friendBoard .chatPreview{gap:7px;padding-inline:0}
+ #social .friendActions{gap:4px}
+ #social #friendBoard .friendActions button{padding-inline:8px}
+ #social #friendBoard .moreFriend{width:34px}
+ #social .personIcon{width:34px;height:34px;font-size:17px}
+}
 </style>
 <div id="social">
 <h2 id="communityTitle">Friends &amp; chat</h2>
@@ -68,6 +116,9 @@
 <div id="signedIn" hidden>
 <nav id="socialTabs"></nav>
 <section id="friendsPage">
+<div id="friendsHeading" hidden><h2>Friends &amp; chat</h2>
+<div id="friendsActions" hidden><button id="newGroup">New group</button><button id="addFriend" class="go" aria-expanded="false" aria-controls="addFriendForm">＋ Add friend</button></div></div>
+<div id="addFriendForm">
 <div class="bar"><input id="lookup" placeholder="Exact username" aria-label="Exact username" maxlength="24"><button id="sendRequest" class="go">Add friend</button></div>
 <div id="shareFriend" hidden>
 <button id="friendCode" class="go">Create a one-use friend code</button>
@@ -76,9 +127,23 @@
 <p>Enter it here to create a separate one-use code for a new friend.</p>
 <div class="bar"><input type="password" id="issuerCode" class="wide" aria-label="Original community code" placeholder="Original community code"><button id="enableShare">Create friend code</button></div></details>
 </div>
+</div>
+<div id="friendBoard" hidden>
+<div class="friendPanel">
+<div class="friendHeading"><h3>Friends</h3><small id="onlineCount" class="online"></small></div>
+<input id="friendSearch" type="search" placeholder="Search friends and groups" aria-label="Search friends and groups">
+<div id="roster"></div>
+<button id="requestsToggle" aria-expanded="false" aria-controls="requests"><span class="personText">Friend requests</span><span id="requestCount" class="friendNumber"></span><span id="requestArrow">→</span></button>
+<div id="requests" hidden></div>
+</div>
+<div class="friendSide">
+<div class="friendPanel"><h3>Game invitations</h3><div id="friendGames"></div><button id="openJoin" class="textAction">Open Join game　→</button></div>
+<div class="friendPanel"><h3>Recent chats</h3><div id="recentChats"></div></div>
+</div>
+</div>
 <div id="socialFriends"></div></section>
 <section id="messagesPage" hidden>
-<details><summary>New group chat</summary><div class="bar"><input id="groupName" placeholder="Group name" maxlength="40"><input class="wide" id="groupMembers" placeholder="Friends, separated by commas"><button id="makeGroup">Create group</button></div><p>Everyone in the group must be friends with each other.</p></details>
+<details id="groupForm"><summary>New group chat</summary><div class="bar"><input id="groupName" placeholder="Group name" maxlength="40"><input class="wide" id="groupMembers" placeholder="Friends, separated by commas"><button id="makeGroup">Create group</button></div><p>Everyone in the group must be friends with each other.</p></details>
 <div id="threads" class="bar"></div>
 <div class="card"><strong id="chatTitle"></strong><div id="timeline" class="chatlog"></div>
 <div id="composer" class="bar"><input class="wide" id="chatText" maxlength="500" placeholder="Write a message" aria-label="Message"><button id="sendMessage" class="go">Send</button></div>

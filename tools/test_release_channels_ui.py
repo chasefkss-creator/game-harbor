@@ -28,7 +28,7 @@ const report=result=>{const r=new XMLHttpRequest();r.open('POST','/result',false
  if(opened!=='v1.0.0'||calls!==1)throw Error('incorrect stable');
  let saved='off',automatic=0;
  const pref=async channel=>{if(channel)saved=channel;return {channel:saved}};
- let preview='v0.1.0-preview.26';
+ let preview='v0.1.0-preview.27';
  const init=()=>setupHarborReleases(panel,async()=>{automatic++;return {tags:[preview]}},()=>{},pref);
  const first=init(); await first();
  if(automatic)throw Error('checked before opt-in');
@@ -37,7 +37,7 @@ const report=result=>{const r=new XMLHttpRequest();r.open('POST','/result',false
  if(saved!=='preview')throw Error('channel not saved');
  const again=init(); await again();await again();
  if(automatic!==1||document.getElementById('releaseBadge').textContent||!panel.textContent.includes('already have'))throw Error('current release offered');
- preview='v0.1.0-preview.27';await init()();
+ preview='v0.1.0-preview.28';await init()();
  if(automatic!==2||!document.getElementById('releaseBadge').textContent)throw Error('notification missing');
  notify.checked=false;await notify.onchange();await init()();
  if(automatic!==2||saved!=='off')throw Error('failed to disable checks');

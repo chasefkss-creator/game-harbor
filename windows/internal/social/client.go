@@ -135,6 +135,9 @@ func (c *Client) Handle(q Request, rooms []Room) (Screen, error) {
 	if q.Op == "gameStatus" {
 		return c.gameStatus(q.ID)
 	}
+	if q.Op == "testConnection" && q.ID == "startup" && !c.Companion {
+		return StartupNetwork(c.Home)
+	}
 	if q.Op == "testConnection" && !c.Companion {
 		// Reads the saved login only, so a slow test holds nothing else up.
 		code, e := c.testConnection()

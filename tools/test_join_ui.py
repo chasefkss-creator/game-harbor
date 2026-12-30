@@ -43,7 +43,7 @@ async function verify() {
   el('copy').click();
   for (let i=0; i<5; i++) await Promise.resolve();
   assert(copied === host && el('feedback').textContent.includes('copied'), 'clipboard');
-  for (const bad of ['', '#', '?key=test'+valid, valid.replace('v1','v2'), valid+'/', valid+'?next=elsewhere',
+  for (const bad of ['', '#', '?key=test'+valid, valid.replace('v1','v3'), valid+'/', valid+'?next=elsewhere',
     valid.replace('tekkit-2','vanilla'), valid.replace('1.12.2','1.20.1'), valid.replace('abc','ab'),
     valid.replace('abc','abcd'), valid.replace('abc','ab8'), valid.replace('abc','ab0'), valid.replace('abc','ABC'),
     valid.replace(host,'permanent.play.boof.life'), valid.replace(host,'localhost'), valid.replace(host,'192.168.0.2'),
@@ -52,6 +52,12 @@ async function verify() {
     next(bad);
     assert(el('invite').hidden && !el('invalid').hidden && !el('hostname').value && !el('feedback').textContent, 'accepted '+bad);
   }
+  next('#v2/'+host+'/1.21.1/vanilla');
+  assert(!el('invite').hidden && el('hostname').value===host+':25566' && !el('directInstructions').hidden,'Toronto vanilla');
+  next('#v2/'+host+'/1.12.2/tekkit-2');
+  check(host+':25566', 'Tekkit 2 1.2.6');
+  next('#v2/'+host+'/1.21.1/tekkit-2');
+  assert(el('invite').hidden,'wrong Technic version');
   const other = '234567'.repeat(4)+'23.play.boof.life';
   next('#v1/'+other+'/1.12.2/hexxit-ii');
   check(other, 'Hexxit II 1.6.1');

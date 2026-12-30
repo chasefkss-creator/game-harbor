@@ -22,7 +22,7 @@ let asked='',agree=true;window.confirm=text=>{asked=text;return agree};
  const relay={...room,Relay:true};
  const invite=(ID,more={})=>({ID,Room:relay,From:'pal',To:'guest',Accepted:false,Recipient:'',Until:1,...more});
  const sent=(more={})=>invite('sent',{From:'guest',To:'pal',Source:'pc',...more});
- const state={Me:{Name:'guest',Avatar:'x'},Friends:[{Name:'pal',Avatar:'y',Minecraft:'Pal_1'}],Rooms:[room],Invites:[]};
+ const state={Me:{Name:'guest',Avatar:'x'},Friends:[{Name:'pal',Online:true,Avatar:'y',Minecraft:'Pal_1'}],Rooms:[room],Invites:[]};
  const requests=[];let fail='',down='',effect=()=>{};
  startCommunity(async q=>{
   requests.push(q);
@@ -38,44 +38,55 @@ let asked='',agree=true;window.confirm=text=>{asked=text;return agree};
  const last=Op=>requests.filter(q=>q.Op===Op).at(-1);
  const count=Op=>requests.filter(q=>q.Op===Op).length;
 
+ assert($('friendsActions').offsetWidth,'actions on desktop');
+ $('paired').hidden=true;
+ assert(!$('friendsActions').offsetWidth,'friend actions hidden on other tools');
+ $('paired').hidden=false;
+ state.Incoming=['first'];await poll();$('requestsToggle').click();
+ assert(!$('requests').hidden&&text('requests').includes('first'),'first account requests');
+ state.Alternate=true;state.Incoming=['second'];await poll();
+ assert($('requests').hidden&&!text('requests').includes('first')&&text('requests').includes('second'),'switch resets request list');
+ state.Alternate=false;state.Incoming=[];await poll();
+
  // Sending fails. The reason and the retry outlive the next update.
  fail='Can’t reach Game Harbor. Check your internet connection and try again.';
- await press('socialFriends','Invite to Minecraft');
- assert(text('socialFriends').includes(fail)&&text('socialFriends').includes('Nothing was sent'),'reason beside the friend');
+ await press('roster','Invite');
+ await press('roster','Invite to Minecraft');
+ assert(text('roster').includes(fail)&&text('roster').includes('Nothing was sent'),'reason beside the friend');
  await poll();
- assert(!text('socialAlert')&&text('socialFriends').includes(fail)&&find('socialFriends','Try again'),'reason vanished');
+ assert(!text('socialAlert')&&text('roster').includes(fail)&&find('roster','Try again'),'reason vanished');
  assert(count('invite')===1,'retried without being asked');
  // A retry asks again, shows the current name and keeps the chosen route.
  state.Friends[0].Minecraft='Pal_2';await poll();
- agree=false;await press('socialFriends','Try again');
+ agree=false;await press('roster','Try again');
  assert(count('invite')===1&&asked.includes('Pal_2'),'retry skipped the confirmation');
  agree=true;fail='';effect=()=>state.Invites=[sent()];
- await press('socialFriends','Try again');
+ await press('roster','Try again');
  assert(last('invite').Room.Relay===true&&last('invite').Room.Session==='s'&&last('invite').Minecraft==='Pal_2','retry request');
- assert(!text('socialFriends').includes('Invitation problem')&&text('socialStatus')==='Invitation sent.','sent');
+ assert(!text('roster').includes('Invitation problem')&&text('socialStatus')==='Invitation sent.','sent');
 
  // The answer is lost, but the invitation arrived.
  state.Invites=[];await poll();
  fail='Community connection interrupted.';
- await press('socialFriends','Same Wi-Fi or Ethernet');
- assert(text('socialFriends').includes('may already have worked')&&!text('socialStatus'),'claimed an outcome');
+ await press('roster','Same Wi-Fi or Ethernet');
+ assert(text('roster').includes('may already have worked')&&!text('socialStatus'),'claimed an outcome');
  await poll();
- assert(!text('socialFriends').includes('Invitation problem')&&text('socialStatus')==='Invitation sent.','not settled');
+ assert(!text('roster').includes('Invitation problem')&&text('socialStatus')==='Invitation sent.','not settled');
 
  // An older invitation is in the way. Trying again can't help.
  state.Invites=[sent({Room:{...relay,Session:'old'}})];await poll();
  effect=()=>{};fail='Close your existing invite first.';
- await press('socialFriends','Invite to Minecraft');
- assert(!find('socialFriends','Try again')&&text('socialFriends').includes('already have an open Minecraft invitation'),'existing');
- await press('socialFriends','Show invitation');
+ await press('roster','Invite to Minecraft');
+ assert(!find('roster','Try again')&&text('roster').includes('already have an open Minecraft invitation'),'existing');
+ await press('roster','Show invitation');
  assert(!$('invitesPage').hidden&&$('friendsPage').hidden,'show invitation');
  $('socialTabs').children[0].click();
- await press('socialFriends','Dismiss');
- assert(!text('socialFriends').includes('Invitation problem'),'dismiss');
+ await press('roster','Dismiss');
+ assert(!text('roster').includes('Invitation problem'),'dismiss');
  fail='Start this game before inviting a friend.';state.Invites=[];await poll();
- await press('socialFriends','Invite to Minecraft');
+ await press('roster','Invite to Minecraft');
  state.Rooms=[];await poll();
- assert(text('socialFriends').includes('no longer running')&&!find('socialFriends','Try again'),'server stopped');
+ assert(text('roster').includes('no longer running')&&!find('roster','Try again'),'server stopped');
 
  // Accepting fails, then works.
  $('socialTabs').children[2].click();
@@ -179,7 +190,8 @@ class ConnectionAssistant(unittest.TestCase):
                 if self.path != '/friends':
                     return self.send_error(404)
                 html = ('<!doctype html><button id="people"></button>'
-                        + (SOCIAL / 'panel.html').read_text(encoding='utf8')
+                        '<div id="subhead"></div><section id="paired">'
+                        + (SOCIAL / 'panel.html').read_text(encoding='utf8') + '</section>'
                         + '<script>' + (SOCIAL / 'community.js').read_text(encoding='utf8')
                         + '</script><script>' + CHECK + '</script>')
                 self.send_response(200)

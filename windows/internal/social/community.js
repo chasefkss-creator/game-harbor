@@ -592,14 +592,26 @@ function startCommunity(rpc, phone=null, getPrism=null){
   const field=$('discordURL'),out=$('linkResult');
   out.replaceChildren();
   const match=/^https:\/\/boof\.life\/play\/#v1\/([a-z2-7]{26}\.play\.boof\.life)\/1\.12\.2\/(tekkit-2|hexxit-ii)$/.exec(field.value.trim());
-  if(!match){out.append(node('p','Paste the complete boof.life/play/ link for Tekkit 2 or Hexxit II, including the part after #.'));return}
-  const pack=match[2]==='tekkit-2'?{title:'Tekkit 2 1.2.6',release:'tekkit-2@1.2.6'}:{title:'Hexxit II 1.6.1',release:'hexxit-ii@1.6.1'};
+  const toronto=/^https:\/\/boof\.life\/play\/#v2\/([a-z2-7]{26}\.play\.boof\.life)\/([0-9]{1,3}(?:\.[0-9]{1,3}){1,2})\/(vanilla|modded|tekkit-2|hexxit-ii)$/.exec(field.value.trim());
+  if(!match&&!toronto){out.append(node('p','Paste the complete boof.life/play/ link, including the part after #.'));return}
+  const address=toronto?toronto[1]+':25566':match[1];
+  if(toronto&&['vanilla','modded'].includes(toronto[3])){
+   field.value='';
+   out.append(node('h3','Minecraft Java '+toronto[2]),
+    node('p',toronto[3]==='modded'?'Ask the host for the exact modpack before joining.':'Use a vanilla profile with this Minecraft version.'),
+    node('p','In Minecraft, choose Multiplayer → Direct Connection.'),node('p',address),
+    copy('Copy server address',address),button('Clear link',()=>out.replaceChildren()));
+   return;
+  }
+  if(toronto&&toronto[2]!=='1.12.2'){out.append(node('p','The invite has the wrong Minecraft version for this pack.'));return}
+  const slug=toronto?toronto[3]:match[2];
+  const pack=slug==='tekkit-2'?{title:'Tekkit 2 1.2.6',release:'tekkit-2@1.2.6'}:{title:'Hexxit II 1.6.1',release:'hexxit-ii@1.6.1'};
   field.value='';
   out.append(node('h3',pack.title),node('p','Minecraft Java 1.12.2 · Forge 14.23.5.2860 · Technic'),
    node('p','Only join hosts you trust. This link can expire and does not prove the server is online.'));
   missingTechnic(out,pack,state.WorkshopPort,true);
-  out.append(node('p','Already installed? Launch this profile and use Multiplayer → Direct Connection with the address below.'),node('p',match[1]),
-   copy('Copy server address',match[1]),button('Clear link',()=>out.replaceChildren()));
+  out.append(node('p','Already installed? Launch this profile and use Multiplayer → Direct Connection with the address below.'),node('p',address),
+   copy('Copy server address',address),button('Clear link',()=>out.replaceChildren()));
  }
  on('checkDiscord',readDiscord);
  on('refreshGames',()=>{samples.clear();gameKey='';refreshNow()});
@@ -607,12 +619,180 @@ function startCommunity(rpc, phone=null, getPrism=null){
  on('showDiscord',()=>{$('pasteForm').hidden=false;$('discordURL').focus()});
  $('discordURL').oninput=()=>$('linkResult').replaceChildren();
  $('discordURL').onkeydown=e=>{if(e.key==='Enter')readDiscord()};
+ const chatTitle=t=>t.Title||t.Members.filter(n=>n!==state.Me.Name).join(', ')||'Archived chat';
+ function readChat(t){
+  if(thread!==t.ID)$('chatText').value='';
+  thread=t.ID;
+  if(page!=='messages')navigate('messages');
+  run('read',{ID:thread});
+ }
+ function personIcon(label,group=false){
+  const color=group?'lilac':['peach','lilac',''][label.charCodeAt(0)%3];
+  const icon=node('span',group?'#':label.charAt(0).toUpperCase(),'personIcon '+color);
+  icon.setAttribute('aria-hidden','true');return icon;
+ }
+ function chatPreview(t){
+  const title=chatTitle(t),last=t.Messages?.at(-1),count=t.Unread?.[state.Me.Name];
+  const b=button('',()=>readChat(t)),info=node('span','','personText');
+  b.className='chatPreview';
+  const prefix=last?.From===state.Me.Name?'You · ':t.Title&&last?last.From+' · ':'';
+  info.append(node('strong',title),node('small',last?prefix+last.Text:'Start a conversation'));
+  b.append(personIcon(title,!!t.Title),info);
+  if(count)b.append(node('span',count,'friendNumber'));
+  return b;
+ }
+ function goToGames(){
+  if($('joinNav'))$('joinNav').click();
+  else navigate('join');
+ }
+ let previewExpiry=Infinity;
+ function gamePreviews(){
+  previewExpiry=Infinity;
+  const box=$('friendGames');box.replaceChildren();
+  const games=activeGames().sort((a,b)=>Number(!!a.Accepted)-Number(!!b.Accepted));
+  if(lost||!games.length){box.append(node('p',lost?'Reconnect to check invitations.':'No current invitations.'));return}
+  for(const i of games.slice(0,2)){
+   if(i.Until)previewExpiry=Math.min(previewExpiry,i.Until*1000);
+   const r=i.Room,preview=node('div','','invitePreview'),info=node('div');
+   const link=state.Links?.[i.ID],down=state.JoinProblems?.[i.ID]||['failed','offline','month','denied','busy','unreachable'].includes(link);
+   const status=down?'Unavailable':link==='ready'?'Connected':i.Accepted?'Accepted':'Invited';
+   info.append(node('small','●　'+status,down?'':'online'),node('strong',r.World||r.Pack||i.From+'’s server'),
+     node('p',[i.From+' invited you',r.Game,r.World&&r.Pack].filter(Boolean).join(' · ')));
+   preview.append(info,button('View invite →',()=>{goToGames();openGame(i)},true));
+   box.append(preview);
+  }
+ }
+ let expandedFriend='',friendMode='',friendsAccount='';
+ function showRoster(){
+  const s=state,box=$('roster'),query=value('friendSearch').toLowerCase();
+  box.replaceChildren();
+  const friends=[...(s.Friends||[])].sort((a,b)=>Number(!!b.Online)-Number(!!a.Online));
+  $('onlineCount').textContent=friends.filter(f=>f.Online).length+' online';
+  const unread=new Map();
+  for(const t of s.Threads||[])if(!t.Title&&t.Members.length===2)unread.set(chatTitle(t),t.Unread?.[s.Me.Name]);
+  for(const f of friends){
+   const n=f.Name;
+   if(!n.toLowerCase().includes(query)&&!f.Minecraft?.toLowerCase().includes(query))continue;
+   const item=node('div'),line=node('div','','personLine'),info=node('span','','personText'),actions=node('div','','friendActions');
+   info.append(node('strong',n),node('small',f.Online?'● Online':'Offline',f.Online?'online':''));
+   const count=unread.get(n);
+   actions.append(button('Chat'+(count?' · '+count:''),()=>run('chat',{Target:n})));
+   const open=expandedFriend===n?friendMode:'';
+   function toggle(label,mode){
+    const b=button(label,()=>{
+     expandedFriend=n;friendMode=open===mode?'':mode;showRoster();
+     const replacement=[...box.querySelectorAll('button')].find(btn=>btn.getAttribute('aria-label')===b.getAttribute('aria-label'));
+     replacement?.focus({preventScroll:true});
+    });
+    b.setAttribute('aria-expanded',open===mode);
+    b.setAttribute('aria-label',mode+' for '+n);
+    return b;
+   }
+   if(s.Rooms?.length&&(f.Online||open==='Invite'))actions.append(toggle('Invite','Invite'));
+   const more=toggle('•••','More actions');more.className='moreFriend';actions.append(more);
+   line.append(personIcon(n),info,actions);item.append(line);box.append(item);
+   if(open==='More actions'){
+    const details=card(item,name(f));
+    friendOptions(details,f,s);
+    if(!f.Online&&s.Rooms?.length)row(details).append(toggle('Invite','Invite'));
+   }
+   if(open==='Invite'&&s.Rooms?.length)friendInvites(card(item,'Invite '+n),f,s);
+   else if(problem?.Op==='invite'&&problem.args.Target===n)friendInvites(item,f,s,false);
+  }
+  if(query)for(const t of s.Threads||[])if(t.Title?.toLowerCase().includes(query))box.append(chatPreview(t));
+  if(!box.childElementCount)box.append(node('p',query?'No matching friends or groups.':'Choose Add friend to connect with someone in your community.'));
+ }
+ function friendsHome(s){
+  const count=s.Incoming?.length||0;
+  $('requestCount').hidden=!count;$('requestCount').textContent=count;
+  const requests=$('requests');requests.replaceChildren();
+  friendRequests(requests,s);
+  if(!requests.childElementCount)requests.append(node('p','No pending requests.'));
+  showRoster();gamePreviews();
+  const recent=$('recentChats');
+  const latest=t=>t.Messages?.at(-1)?.At||0;
+  const chats=[...(s.Threads||[])].sort((a,b)=>latest(b)-latest(a));
+  recent.replaceChildren(...chats.slice(0,3).map(chatPreview));
+  if(!chats.length)recent.append(node('p','Choose Chat beside a friend to start a conversation.'));
+ }
+ if(!phone){
+  if($('subhead'))$('subhead').append($('friendsActions'));
+  $('friendsHeading').hidden=!!$('subhead');
+  $('friendBoard').hidden=false;
+  $('addFriendForm').hidden=true;
+  $('friendSearch').oninput=showRoster;
+  on('openJoin',goToGames);
+  on('requestsToggle',()=>{
+   const open=$('requests').hidden;
+   $('requests').hidden=!open;$('requestsToggle').setAttribute('aria-expanded',open);
+   $('requestArrow').textContent=open?'↓':'→';
+  });
+  on('addFriend',()=>{
+   const form=$('addFriendForm');form.hidden=!form.hidden;
+   $('addFriend').setAttribute('aria-expanded',!form.hidden);
+   if(!form.hidden)$('lookup').focus();
+  });
+  on('newGroup',()=>{navigate('messages');$('groupForm').open=true;$('groupName').focus()});
+ }
+ function friendRequests(list,s){
+  for(const n of s.Incoming||[])row(card(list,n+' wants to be friends')).append(action('Accept','accept',n),action('Decline','remove',n),action('Block','block',n));
+  for(const n of s.Outgoing||[])row(card(list,'Waiting for '+n)).append(action('Cancel request','remove',n));
+ }
+ function friendOptions(c,friend,s){
+    const n=friend.Name;
+    if(friend.Minecraft)c.append(node('p','Minecraft · '+friend.Minecraft));
+    const actions=row(c);
+    if(phone)actions.append(button('Chat',()=>run('chat',{Target:n}),true));
+    actions.append(action(s.Muted?.includes(n)?'Unmute':'Mute','mute',n),
+     button('Remove',()=>confirm('Remove '+n+'? You will leave shared group chats.')&&run('remove',{Target:n})),
+     button('Block',()=>confirm('Block '+n+' and leave shared chats?')&&run('block',{Target:n})));
+ }
+ function friendInvites(c,friend,s,showRooms=true){
+   const n=friend.Name;
+   const send=(room,Relay)=>{
+     const msg=s.LANSession && s.LANSession===room.Session?'Invite '+n+' to your open Minecraft world? Anyone with the address can join.':room.Game==='Minecraft'?'Invite '+n+' to Minecraft '+room.Version+'? On a restricted world check access for '+(friend.Minecraft||'their Java name')+'. Windows adds this player to the approved list. Verify the name before continuing.':'Send '+n+' the join details for '+room.Game+'?';
+     if(confirm(msg))run('invite',{Target:n,Room:{Session:room.Session,Relay},Minecraft:friend.Minecraft},'Invitation sent.');
+   };
+    if(showRooms)for(const room of s.Rooms||[]){
+     if(room.Game==='Minecraft'&&room.Pack){
+      c.append(node('p',room.Pack+(pinnedPack(room)||matchingTechnic(room)?' · Friends can check the matching pack from this invite.':room.Pack==='Vanilla'?'':' · No automatic pack. Share your client pack separately.')));
+     }
+     if(room.Game!=='Minecraft')c.append(node('p',[room.World,room.Pack,room.Version].filter(Boolean).join(' · ')));
+     if(!room.Address){c.append(node('p','Getting join details…'));continue}
+     if(s.HomeSessions?.includes(room.Session)){
+      c.append(node('p','Home network only. Choose Online in the server profile and restart to invite friends across homes.'));
+      row(c).append(button('Invite to '+room.Game+' at home',()=>send(room,false)));
+      continue;
+     }
+     const lanValheim=room.Game==='Valheim'&&!/^(?:Join code )?\d{6}$/.test(room.Address);
+     if(lanValheim)c.append(node('p','This world is on your home network. Start it with Crossplay for friends elsewhere.'));
+     const bar=row(c);
+     bar.append(button(lanValheim?'Invite to Valheim at home':'Invite to '+room.Game,()=>send(room,room.Game!=='Valheim'&&!s.LocalOnly),true));
+     if(room.Game!=='Valheim'&&!s.LocalOnly)bar.append(button('Same Wi-Fi or Ethernet',()=>send(room,false)));
+    }
+    sendProblem(c,friend,s,send);
+  }
  function render(){
   const s=state,me=s.Me?.Name,alerts=s.Alerts||0;
   showGames();
   directUI(s.Direct);playerChoice(s);
   $('welcome').hidden=!!me;$('signedIn').hidden=!me;
-  $('communityTitle').hidden=!me && !!$('communityNav');
+  const home=!phone&&!!me&&page==='friends';
+  $('friendsActions').hidden=!home;
+  $('social').classList.toggle('friendsHome',home);
+  $('communityTitle').hidden=home||(!me && !!$('communityNav'));
+  const account=me?JSON.stringify([me,!!s.Alternate,!!s.LocalOnly,!!s.Public]):'';
+  if(!phone&&friendsAccount!==account){
+   friendsAccount=account;previewExpiry=Infinity;
+   for(const id of ['requests','roster','friendGames','recentChats'])$(id).replaceChildren();
+   $('groupForm').open=false;
+   expandedFriend=friendMode=$('friendSearch').value=$('lookup').value=$('groupName').value=$('groupMembers').value='';
+   $('addFriendForm').hidden=true;
+   $('addFriend').setAttribute('aria-expanded','false');
+   $('requests').hidden=true;
+   $('requestsToggle').setAttribute('aria-expanded','false');
+   $('requestArrow').textContent='→';
+  }
   $('communityTitle').textContent=me?name(s.Me):'Friends & chat';
   $('people').textContent='Friends & chat'+(alerts?' ('+alerts+')':'');
   if(phone)phone.state(s,page);
@@ -622,11 +802,12 @@ function startCommunity(rpc, phone=null, getPrism=null){
   if(s.Alternate){
    choices.append(node('strong',me?'Online community':'Join an online community'),button('Back to home account',()=>run('selectHome')));
   }else if(me){
-   choices.append(node('strong',s.LocalOnly?'Home network only':'Online community'));
+   if(phone||s.LocalOnly||!$('startupNetwork'))choices.append(node('strong',s.LocalOnly?'Home network only':'Online community'));
    if(s.LocalOnly&&!phone)choices.append(button(s.HasAlternative?'Switch to online account':'Play across homes',()=>run('selectOnline'),true));
   }
-  if(s.Public)choices.append(node('span','Toronto · public'));
-  if(s.LocalOnly&&me&&!phone)choices.append(node('p','Play across homes keeps your home account saved and opens online signup.'));
+  if(s.Public&&(!home||!$('startupNetwork')))choices.append(node('span','Toronto · public'));
+  choices.hidden=!choices.childElementCount;
+  if(s.LocalOnly&&me&&!phone)choices.append(node('p','Your home profile stays saved when you switch.'));
   $('shareFriend').hidden=!me||!s.FriendCodes;
   $('friendCode').hidden=!s.CanShare;
   $('revokeFriendCode').hidden=!s.PendingCode;
@@ -634,8 +815,15 @@ function startCommunity(rpc, phone=null, getPrism=null){
   permanentAddress(s);
   if(!me){priorInbox=undefined;linkRows=[];joinRows=[];$('liveInvites').replaceChildren();$('selectedGame').replaceChildren();return;}
   const invites=(s.Invites||[]).filter(i=>i.To===me&&!i.Accepted).length;
+  if(!phone&&home!==($('socialTabs').parentNode===$('friendsPage'))){
+   if(home)$('friendBoard').after($('socialTabs'));
+   else $('friendsPage').before($('socialTabs'));
+  }
   $('socialTabs').replaceChildren(...[['friends','Friends',s.Incoming?.length],['messages','Chat',s.Unread],['invites','Invitations',invites],['profile','Profile'],...(!phone?[['join','Join game',activeGames().length]]:[])].map(([id,label,n])=>{
    const b=button(label+(n?' · '+n:''),()=>navigate(id));b.setAttribute('aria-pressed',page===id);
+   b.hidden=home&&(id==='friends'||id==='join');
+   if(home&&id==='messages')b.textContent='All chats'+(n?' · '+n:'');
+   if(home&&id==='profile')b.textContent=name(s.Me)+' · Profile';
    $(id+'Page').hidden=page!==id;return b;
   }));
   const typing=customCard?.contains(document.activeElement)&&document.activeElement;
@@ -644,7 +832,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
    const box=card(list,'Minecraft Java · Open to LAN');
    const active=s.LANSession && s.Rooms?.find(r=>r.Session===s.LANSession);
    if(active){
-    box.append(node('p',active.Version+' · '+active.Address+' · Anyone with the address can join. Invite a friend below. Keep your world open.'));
+    box.append(node('p',active.Version+' · '+active.Address+' · Anyone with the address can join. Choose Invite beside a friend. Keep your world open.'));
     row(box).append(button('Stop sharing this world',()=>run('stopLAN')));
     box.append(node('p','Stops Harbor invites and the guest address. Close the world in Minecraft to end direct LAN access.'));
    }else if(s.MinecraftAddress || s.GuestAddress || s.Custom){
@@ -660,7 +848,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
   if(!phone)guestServers(list,s);
   if(!phone && !s.MinecraftSharing && s.Rooms?.some(r=>r.Game==='Minecraft')){
    const help=card(list,'Invite Minecraft friends');
-   help.append(node('p',s.LocalOnly?'Use Play across homes or switch to your online account to invite friends outside your home.':'Guest addresses are unavailable here. Add your friend in the same online community and choose Invite to Minecraft next to their name.'));
+   help.append(node('p',s.LocalOnly?'Use Play across homes or switch to your online account to invite friends outside your home.':'Guest addresses are unavailable here. Add your friend in the same online community and choose Invite beside their name, then Invite to Minecraft.'));
   }
   if(!phone && s.MinecraftSharing){
    const world=s.Rooms?.find(r=>r.Game==='Minecraft'&&(!s.ShareSession||r.Session===s.ShareSession));
@@ -675,9 +863,14 @@ function startCommunity(rpc, phone=null, getPrism=null){
     }
     if(s.MinecraftAddress){
      const until=new Date(s.GuestUntil*1000);
-     const discord=paired && !s.GuestPackURL && s.MinecraftAddress!==s.PermanentAddress &&
+     const publicHost=s.Public&&/^([a-z2-7]{26}\.play\.boof\.life):25566$/.exec(s.MinecraftAddress);
+     const version=/^[0-9]{1,3}(?:\.[0-9]{1,3}){1,2}$/.test(world.Version)?world.Version:'';
+     const kind=paired?.slug||(world.Loader==='vanilla'||world.Pack==='Vanilla'?'vanilla':'modded');
+     const publicLink=publicHost&&version&&s.GuestSession===world.Session&&s.GuestUntil*1000>Date.now()?
+       'https://boof.life/play/#v2/'+publicHost[1]+'/'+version+'/'+kind:'';
+     const discord=publicLink||(paired && !s.GuestPackURL && s.MinecraftAddress!==s.PermanentAddress &&
        /^[a-z2-7]{26}\.play\.boof\.life$/.test(s.MinecraftAddress) && s.GuestSession===world.Session &&
-       s.GuestUntil*1000>Date.now() ? 'https://boof.life/play/#v1/'+s.MinecraftAddress+'/1.12.2/'+paired.slug : '';
+       s.GuestUntil*1000>Date.now() ? 'https://boof.life/play/#v1/'+s.MinecraftAddress+'/1.12.2/'+paired.slug : '');
      const pack=paired ? 'Technic · '+paired.title+' · Use this exact release.' : s.GuestPackURL ? 'Use this exact modpack release: '+s.GuestPackURL :
        world.Loader==='vanilla'||world.Pack==='Vanilla' ? '' : 'Ask the host for the matching mods before joining.';
      const invite=[
@@ -694,7 +887,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
      const [send,again]=guestCheck(box,invite,'TCP');
      const actions=row(box);
      if(discord){
-      const link=copy('Copy Discord link',discord);
+      const link=copy(s.Public?'Copy guest link':'Copy Discord link',discord);
       link.onclick=((copyNow)=>()=>{if(Date.now()>=s.GuestUntil*1000){note('This invite has expired. Create a new address.');return}copyNow()})(link.onclick);
       actions.append(link);
       const update=checkUI;
@@ -719,49 +912,22 @@ function startCommunity(rpc, phone=null, getPrism=null){
   if(!phone)shareAnother(list,s);
   if(typing?.isConnected)typing.focus();
   if(s.Hosted){const admin=node('details');admin.append(node('summary','Manage home community'));list.append(admin);admin.append(button('Share community code',()=>run('code')),button('Replace code',()=>confirm('Invalidate the old registration code? Signed-in users keep access.')&&run('rotate')));}
-  for(const n of s.Incoming||[])row(card(list,n+' wants to be friends')).append(action('Accept','accept',n),action('Decline','remove',n),action('Block','block',n));
-  for(const n of s.Outgoing||[])row(card(list,'Waiting for '+n)).append(action('Cancel request','remove',n));
+  if(phone){
+   friendRequests(list,s);
   if(!s.Friends?.length)list.append(node('p',s.CanShare?'Send a friend code privately to someone new, or add an existing member by username.':'Ask a friend in the same community for their username.'));
   for(const friend of s.Friends||[]){
     const n=friend.Name,c=card(list,name(friend)+(friend.Online?' · Online':''));
-   const send=(room,Relay)=>{
-     const msg=s.LANSession && s.LANSession===room.Session?'Invite '+n+' to your open Minecraft world? Anyone with the address can join.':room.Game==='Minecraft'?'Invite '+n+' to Minecraft '+room.Version+'? On a restricted world check access for '+(friend.Minecraft||'their Java name')+'. Windows adds this player to the approved list. Verify the name before continuing.':'Send '+n+' the join details for '+room.Game+'?';
-     if(confirm(msg))run('invite',{Target:n,Room:{Session:room.Session,Relay},Minecraft:friend.Minecraft},'Invitation sent.');
-   };
-    if(friend.Minecraft)c.append(node('p','Minecraft · '+friend.Minecraft));
-    row(c).append(button('Chat',()=>run('chat',{Target:n}),true),action(s.Muted?.includes(n)?'Unmute':'Mute','mute',n),
-     button('Remove',()=>confirm('Remove '+n+'? You will leave shared group chats.')&&run('remove',{Target:n})),
-     button('Block',()=>confirm('Block '+n+' and leave shared chats?')&&run('block',{Target:n})));
-    for(const room of s.Rooms||[]){
-     if(room.Game==='Minecraft'&&room.Pack){
-      c.append(node('p',room.Pack+(pinnedPack(room)||matchingTechnic(room)?' · Friends can check the matching pack from this invite.':room.Pack==='Vanilla'?'':' · No automatic pack. Share your client pack separately.')));
-     }
-     if(room.Game!=='Minecraft')c.append(node('p',[room.World,room.Pack,room.Version].filter(Boolean).join(' · ')));
-     if(!room.Address){c.append(node('p','Getting join details…'));continue}
-     if(s.HomeSessions?.includes(room.Session)){
-      c.append(node('p','Home network only. Choose Online in the server profile and restart to invite friends across homes.'));
-      row(c).append(button('Invite to '+room.Game+' at home',()=>send(room,false)));
-      continue;
-     }
-     const lanValheim=room.Game==='Valheim'&&!/^(?:Join code )?\d{6}$/.test(room.Address);
-     if(lanValheim)c.append(node('p','This world is on your home network. Start it with Crossplay for friends elsewhere.'));
-     const bar=row(c);
-     bar.append(button(lanValheim?'Invite to Valheim at home':'Invite to '+room.Game,()=>send(room,room.Game!=='Valheim'&&!s.LocalOnly),true));
-     if(room.Game!=='Valheim'&&!s.LocalOnly)bar.append(button('Same Wi-Fi or Ethernet',()=>send(room,false)));
-    }
-    sendProblem(c,friend,s,send);
-  }
+    friendOptions(c,friend,s);
+    friendInvites(c,friend,s);
+   }
+  }else if(home)friendsHome(s);
   if(phone)list.append(node('p','Send a saved server address from Servers, or invite a friend from your hosting PC.'));
   else if(!s.Rooms?.length)list.append(node('p','Start a server to invite friends here.'));
   else if(!s.LocalOnly)list.append(node('p','Invite works across homes when both players use the same online community. Keep Game Harbor open. Valheim needs Crossplay for friends away from home.'));
   const chats=s.Threads||[];
-  const title=t=>t.Title||t.Members.filter(n=>n!==me).join(', ')||'Archived chat';
   const current=chats.find(t=>t.ID===thread);
-  $('threads').replaceChildren(...chats.map(t=>button(title(t)+(t.Unread[me]?' ('+t.Unread[me]+')':''),()=>{
-   if(thread!==t.ID)$('chatText').value='';
-   thread=t.ID;run('read',{ID:thread});
-  },thread===t.ID)));
-  $('chatTitle').textContent=current?title(current)+' · '+current.Members.join(', '):'Select a conversation or choose Chat beside a friend.';
+  $('threads').replaceChildren(...chats.map(t=>button(chatTitle(t)+(t.Unread[me]?' ('+t.Unread[me]+')':''),()=>readChat(t),thread===t.ID)));
+  $('chatTitle').textContent=current?chatTitle(current)+' · '+current.Members.join(', '):'Select a conversation or choose Chat beside a friend.';
   $('composer').hidden=!current;
   const log=$('timeline');
   if(log.dataset.last!==JSON.stringify(current||{})){
@@ -985,6 +1151,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
  }
  let queued,wait=0,sending=false;
  async function run(Op,args={},message=''){
+  if(offline && !state.LocalOnly && (Op==='poll'||Op==='registerOnline'))return;
   if(Op==='say'&&sending)return;
   if(busy){if(Op!=='poll')queued=()=>run(Op,args,message);return}
   if(Op==='poll'&&Date.now()<wait)return;
@@ -1006,7 +1173,8 @@ function startCommunity(rpc, phone=null, getPrism=null){
    if(!phone&&Op==='join'&&s.Invites?.some(i=>i.ID===args.ID&&i.Accepted&&i.Recipient&&(pinnedPack(i.Room)||matchingTechnic(i.Room)?.scanned))){
      s=await rpc({Op:'reviewPack',ID:args.ID});
    }
-   $('socialAlert').textContent='';wait=0;
+   if(Op!=='poll'||s.Me?.Name||!signupError)signupError='';
+   $('socialAlert').textContent=signupError;wait=0;
    if(s.Code){
     if(Op==='host'&&page==='friends'&&!state.Me?.Name){$('registration').value=s.Code;updateSignup();note('Community started. Choose a username below.')}
     else showSecret('Share only with people you trust',s.Code);
@@ -1026,6 +1194,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
    }
    if(['register','registerOnline','link','recover','logout','forget','selectHome','selectOnline'].includes(Op)){
     $('newMC').value=$('issuerCode').value=$('registration').value=$('signCode').value=$('chatText').value='';dirty=false;thread='';page='friends';
+    retryRoute?.();
     updateSignup();if(!s.Me?.Name){$('timeline').replaceChildren();$('timeline').removeAttribute('data-last')}
    }
    if(Op==='say'&&thread===args.ID&&value('chatText')===args.Text)$('chatText').value='';
@@ -1036,7 +1205,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
    const rest=v=>JSON.stringify(v,(k,x)=>k==='GuestCheck'?undefined:x);
    settle(s);
    const changed=lost||had!==problem||rest(state)!==rest(s);lost=false;
-   state=s;if(changed||!['poll','testGuest'].includes(Op))render();else {checkUI?.();if(page==='join')showGames()}
+   state=s;if(changed||!['poll','testGuest'].includes(Op))render();else {checkUI?.();if(page==='join')showGames();else if(page==='friends'&&Date.now()>=previewExpiry)gamePreviews()}
    // A visible conversation can receive messages between clicks. Use only
    // an idle poll so a read receipt never replaces a queued user action.
    if(Op==='poll' && !queued && page==='messages' && !document.hidden && document.hasFocus() &&
@@ -1044,8 +1213,10 @@ function startCommunity(rpc, phone=null, getPrism=null){
      const id=thread;
      queued=()=>{if(page==='messages' && thread===id)run('read',{ID:id})};
    }
-  }catch(e){$('socialAlert').textContent=String(e);if(tracked){problem={Op,args,me:state.Me?.Name,error:String(e)};render()}if(Op==='poll'){
-    wait=Date.now()+12000;lost=true;showLinks();showGames();
+  }catch(e){
+   if(Op==='register'||Op==='registerOnline')signupError=String(e);
+   $('socialAlert').textContent=String(e);if(tracked){problem={Op,args,me:state.Me?.Name,error:String(e)};render()}if(Op==='poll'){
+    wait=Date.now()+12000;lost=true;showLinks();showGames();if(!phone&&page==='friends')gamePreviews();
     if(!phone&&(first||state.Direct)&&!state.Direct?.InviteID){
      try{const local=await rpc({Op:'statusDirect'});if(local.Direct&&(local.Direct.State||!state.Direct?.State)){state.Direct=local.Direct;directUI(local.Direct)}}catch{}
     }
@@ -1061,7 +1232,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
  on('revokeFriendCode',()=>run('revokeFriendCode',{},'Unused friend code cancelled.'));
  on('hostCommunity',()=>run('host'));
  on('rejoin',()=>run('move',{Key:value('newEndpoint')}));on('restartHost',()=>run('host'));
- function updateSignup(){$('register').textContent=value('registration')?'Join with code':'Create online account'}
+ function updateSignup(){$('register').disabled=offline&&!value('registration');$('register').textContent=value('registration')?'Join with code':'Create online account'}
  $('registration').oninput=updateSignup;
  on('register',()=>run(value('registration')?'register':'registerOnline',{Name:value('handle'),Key:value('registration'),Minecraft:value('newMC')},'Account created. Save the recovery code above.'));
  on('linkDevice',()=>run('link',{Key:value('signCode'),Text:value('newEndpoint')}));
@@ -1074,6 +1245,23 @@ function startCommunity(rpc, phone=null, getPrism=null){
  on('makeGroup',()=>run('chat',{Target:value('groupMembers'),Text:value('groupName')}));
  on('sendMessage',()=>run('say',{ID:thread,Text:value('chatText')}));
  $('chatText').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)$('sendMessage').click()};
+ // Only desktop shells supply a startup check. Keep a temporary LAN
+ // fallback independent of explicit home and private-community logins.
+ let offline=false, retryRoute, signupError='';
+ if(!phone && $('startupNetwork') && typeof harborNetworkSetup==='function'){
+   retryRoute=harborNetworkSetup($('startupNetwork'),()=>rpc({Op:'testConnection',ID:'startup'}),(code,fallback)=>{
+     const retry=offline&&!fallback;
+     offline=fallback;
+     harborHostMode(code,fallback);
+     $('register').disabled=fallback&&!value('registration');
+     if(fallback){
+       $('socialAlert').textContent='Online play is paused. Use the server’s home address on the same network, or check the connection again.';
+     }else if(retry){
+       $('socialAlert').textContent='';
+       refreshNow();
+     }
+   });
+ }
  run('poll');setInterval(()=>{if(!phone||!document.hidden)run('poll')},4500);
  if(!phone)setInterval(()=>{if(state.PlayerReview?.Checking||['preparing','starting','stopping'].includes(state.Direct?.State)||state.GuestCheck?.State==='checking'||['checking','installing','ready'].includes(state.PackJob?.State))run('poll')},1250);
  return {navigate, refresh:()=>run('poll')};
