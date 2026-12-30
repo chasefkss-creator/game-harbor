@@ -63,6 +63,7 @@ type bridge struct {
 	ports    []*gamePort
 	queue    chan datagram
 	held     atomic.Int64 // bytes in queue
+	seen     func([]byte) // each packet from the relay, if set
 
 	mu    sync.Mutex
 	state string

@@ -6,6 +6,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -15,6 +16,8 @@ type mcShare struct {
 	address string
 	room    Room
 	anyone  bool
+	open    atomic.Int32 // streams in use
+	probes  probeStreams
 }
 
 // Only describe the local session. Never include community credentials,
@@ -113,7 +116,7 @@ func (c *Client) shareState(l login, q Request, s *Screen) error {
 		cancel()
 		return errors.New("Unable to share this world. Check the server and try again.")
 	}
-	m := &mcShare{ctx, cancel, v.MinecraftAddress, r, anyone}
+	m := &mcShare{ctx: ctx, cancel: cancel, address: v.MinecraftAddress, room: r, anyone: anyone}
 	c.sharing = m
 	m.describe(s)
 	go m.watch(check)
@@ -146,8 +149,9 @@ func (m *mcShare) listen(remote net.Conn, l login, check func(Room) bool) {
 		}
 		select {
 		case slots <- struct{}{}:
+			m.open.Add(1)
 			go func() {
-				defer func() { <-slots }()
+				defer func() { m.open.Add(-1); <-slots }()
 				if m.room.Game == "Terraria" {
 					m.serveTCP(l, id, check)
 					return

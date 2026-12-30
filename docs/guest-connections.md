@@ -14,6 +14,22 @@ For Palworld and Project Zomboid, open the invitation's HTTP link on the gaming 
 
 Keep the host app and game running. **Stop sharing** disconnects relayed guests. Sharing also ends when the control connection drops, the server stops or two hours pass. The relay can see game traffic. Relayed players appear to the game as connections from the host app, so use game identities for moderation.
 
+## Automatic address test
+
+After creating an address, the host's app connects to it over the internet as a guest would and shows the result on the **Guest access** card. It takes up to about 10 seconds. **Copy anyway** works while it runs or after it fails. **Test again** repeats it. The result disappears when sharing stops.
+
+| Game | What the test does | Best result |
+|---|---|---|
+| Minecraft Java | Looks up the name, asks for the server status and compares it with the local server | Your game answered |
+| Terraria | Connects and waits for the game's greeting. Without one it offers an invalid version, which the game turns away before any login | Your game answered |
+| Project Zomboid | Confirms the network on the `/join` page, then sends a Steam server query to the first UDP port | Your game answered |
+| Palworld | Confirms the network, then checks that one of those queries reaches the host app through the relay | The test got through. The game cannot confirm it. |
+| Valheim | Not tested. It uses its own join code. | None |
+
+A failure names one cause: DNS, the relay's port or firewall, the relay losing the connection, the local game not answering, or a different server answering. The test is skipped when guests hold all four connections. Two worlds with the same version, description and player limit look alike to the Minecraft comparison. Terraria replies do not identify a world. Project Zomboid's second UDP port is not tested.
+
+The test runs from the host's PC. It cannot check a friend's network, game version, mods or login. A blocked port can also be a rule on the host's own network. For Palworld and Project Zomboid it allows the host's internet address until sharing stops, like any guest approval.
+
 ## Private relay setup
 
 Use a separate data directory and a private community. This example uses a documentation IP. Substitute an IPv4 address assigned to the relay and a wildcard DNS suffix configured as in the Minecraft guide.
