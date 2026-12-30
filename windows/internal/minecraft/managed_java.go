@@ -34,7 +34,12 @@ var javaArchives = map[int]struct {
 // Run this on the host worker so a slow probe or download can be cancelled.
 func serverJava(ctx context.Context, home string, release Release, phase func(string)) (string, error) {
 	probe, cancel := context.WithTimeout(ctx, 5*time.Second)
-	path, major := preflight.JavaVersion(probe, release.Java)
+	var required []string
+	if release.Version == "1.16.5" {
+		// Prism's Java 8u51 reports the right major but rejects this installer flag.
+		required = []string{legacyForgeProcessorLimit}
+	}
+	path, major := preflight.JavaVersion(probe, release.Java, required...)
 	cancel()
 	if ctx.Err() != nil {
 		return "", ctx.Err()

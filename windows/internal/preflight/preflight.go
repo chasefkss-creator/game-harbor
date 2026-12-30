@@ -34,8 +34,9 @@ func javaMajor(output []byte) int {
 }
 
 // JavaVersion tries the configured runtime first. A standalone Java install
-// under Program Files also works when it hasn't been added to PATH.
-func JavaVersion(ctx context.Context, needed int) (string, int) {
+// under Program Files also works when it hasn't been added to PATH. Probe
+// with the caller's required JVM flags so an incompatible VM is skipped.
+func JavaVersion(ctx context.Context, needed int, required ...string) (string, int) {
 	var candidates []string
 	if path, err := exec.LookPath("java.exe"); err == nil {
 		candidates = append(candidates, path)
@@ -59,6 +60,7 @@ func JavaVersion(ctx context.Context, needed int) (string, int) {
 	}
 	var fallback string
 	var version int
+	args := append(required, "-XshowSettings:properties", "-version")
 	for _, path := range candidates {
 		if ctx.Err() != nil {
 			break
@@ -66,7 +68,7 @@ func JavaVersion(ctx context.Context, needed int) (string, int) {
 		if !filepath.IsAbs(path) {
 			continue
 		}
-		if exe, major := probe(ctx, path); major == needed {
+		if exe, major := probe(ctx, path, args); major == needed {
 			return exe, major
 		} else if major > needed && fallback == "" {
 			fallback, version = exe, major
@@ -75,10 +77,10 @@ func JavaVersion(ctx context.Context, needed int) (string, int) {
 	return fallback, version
 }
 
-func probe(ctx context.Context, executable string) (string, int) {
+func probe(ctx context.Context, executable string, args []string) (string, int) {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, executable, "-XshowSettings:properties", "-version")
+	command := exec.CommandContext(ctx, executable, args...)
 	hideProcess(command)
 	reader, err := command.StderrPipe()
 	if err != nil || command.Start() != nil {

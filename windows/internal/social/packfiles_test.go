@@ -420,6 +420,128 @@ func TestPlayedProfileChecks(t *testing.T) {
 	}
 }
 
+const playedJavaFacts = "JavaArchitecture=64\nJavaRealArchitecture=amd64\nJavaVersion=25.0.5.1\nJavaSignature=451d1c739b8cc4bdfb324f6d4f849609492d4175\nJavaVendor=Microsoft\n"
+
+func TestPlayedJavaFacts(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	t.Setenv("APPDATA", data)
+	exe := "java"
+	if runtime.GOOS == "windows" {
+		exe = "javaw.exe"
+	}
+	managed := filepath.Join(managedPrismHome(), "java", "java-runtime-epsilon", "bin", exe)
+	custom := filepath.Join(data, "custom", "bin", exe)
+	for _, file := range []string{managed, custom} {
+		if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte("test data"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plan, err := planClientPack("26.3", installFixture(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := plan["instance.cfg"].data
+	accepts := func(extra string) bool {
+		return samePackMetadata("instance.cfg", []byte(string(want)+extra), want)
+	}
+	java := func(path string) string {
+		return "AutomaticJava=true\nOverrideJavaLocation=true\nJavaPath=" + filepath.ToSlash(path) + "\n"
+	}
+	for _, good := range []string{playedJavaFacts, java(managed) + playedJavaFacts, strings.ReplaceAll(java(managed)+playedJavaFacts, "\n", "\r\n"), "JavaVersion=1.8.0_202\nJavaVendor=Oracle Corporation\n", "JavaVersion=21.0.6+7-LTS\n"} {
+		if !accepts(good) {
+			t.Fatal("rejected Java facts", good)
+		}
+	}
+	// Facts never vouch for a custom runtime or an incomplete override.
+	for _, bad := range []string{java(custom), "JavaPath=" + filepath.ToSlash(custom) + "\n", "OverrideJavaLocation=true\n", strings.Replace(java(managed), "AutomaticJava=true\n", "", 1), strings.Replace(java(managed), "AutomaticJava=true", "AutomaticJava=false", 1)} {
+		if accepts(bad + playedJavaFacts) {
+			t.Fatal("facts bypassed runtime check", bad)
+		}
+	}
+	for _, bad := range []string{
+		"JavaArchitecture=", "JavaArchitecture=128", "JavaRealArchitecture=../amd64", "JavaRealArchitecture=other",
+		"JavaVersion=", "JavaVersion=latest", "JavaVersion=25/../bin", "JavaVersion=25 -javaagent:x.jar", "JavaVersion=25.", "JavaVersion=" + strings.Repeat("1", 40),
+		"JavaSignature=", "JavaSignature=abcdef", "JavaSignature=" + strings.Repeat("g", 40), "JavaSignature=" + strings.Repeat("a", 41),
+		"JavaVendor=", "JavaVendor=../Microsoft", "JavaVendor=$INST_JAVA", "JavaVendor=" + strings.Repeat("a", 97),
+		"JavaArchitecture=64\nJavaArchitecture=64", "javaversion=25", "JavaVersion =25", "JavaHome=C:/java", "JavaUnknown=1", "[Other]\nJavaVersion=25",
+	} {
+		if accepts(bad + "\n") {
+			t.Fatal("accepted", bad)
+		}
+	}
+	if err := os.Remove(managed); err != nil {
+		t.Fatal(err)
+	}
+	if accepts(java(managed) + playedJavaFacts) {
+		t.Fatal("facts replaced a missing runtime")
+	}
+	t.Run("linked", func(t *testing.T) {
+		if err := os.Symlink(custom, managed); err != nil {
+			t.Skip("symlink unavailable", err)
+		}
+		if accepts(java(managed) + playedJavaFacts) {
+			t.Fatal("facts accepted a linked runtime")
+		}
+	})
+}
+
+func TestPlayedRealmsState(t *testing.T) {
+	info := installFixture(t, "")
+	plan, err := planClientPack("26.3", info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const state = "minecraft/realms_persistence.json"
+	for _, name := range []string{state, "realms_persistence.json", "minecraft/other.json", "minecraft/mods/realms_persistence.json", state + ".jar", "minecraft/mods/realms_persistence.jar", "linked"} {
+		t.Run(strings.ReplaceAll(name, "/", "_"), func(t *testing.T) {
+			packs := t.TempDir()
+			var calls atomic.Int32
+			client := &http.Client{Transport: packTestSource(func(*http.Request) *http.Response {
+				calls.Add(1)
+				return &http.Response{StatusCode: 200, ContentLength: 4, Body: io.NopCloser(strings.NewReader("demo"))}
+			})}
+			id, err := installClientPack(t.Context(), client, packs, "26.3", info, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			root, err := os.OpenRoot(filepath.Join(packs, id))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			if err := root.WriteFile("instance.cfg", append(bytes.Clone(plan["instance.cfg"].data), playedJavaFacts...), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if !reusablePack(t.Context(), root, plan) {
+				t.Fatal("baseline played profile")
+			}
+			if name == "linked" {
+				if err := root.Symlink("options.txt", state); err != nil {
+					t.Skip("symlink unavailable", err)
+				}
+			} else if err := root.WriteFile(name, []byte(`{"newsLink":"https://example.invalid","hasUnreadNews":false}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			for _, direct := range []bool{false, true} {
+				if checkPack(t.Context(), root, plan, direct) != (name == state) {
+					t.Fatal("wrong reuse decision", name, direct)
+				}
+			}
+			next, err := installClientPack(t.Context(), client, packs, "26.3", info, nil)
+			if err != nil || (next == id) != (name == state) || calls.Load() != 2 {
+				t.Fatal("wrong profile selected", next, err, calls.Load())
+			}
+		})
+	}
+	if packSettingsPath("realms_persistence.json") {
+		t.Fatal("publisher can supply Realms state")
+	}
+}
+
 func TestGeneratedNestedDependencies(t *testing.T) {
 	jar := func(name string, contents []byte) []byte {
 		var buf bytes.Buffer

@@ -18,7 +18,7 @@ from zipfile import ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 FOLDER = "Game-Harbor-Setup"
-ARCHIVE = "Game-Harbor-Lighthouse-Preview-25-linux-x64.zip"
+ARCHIVE = "Game-Harbor-Lighthouse-Preview-26-linux-x64.zip"
 LAUNCHER = "Install Game Harbor.sh"
 # Explicit approvals, independent of the generated integrity manifest.
 RUNTIME = """

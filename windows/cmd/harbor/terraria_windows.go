@@ -156,10 +156,14 @@ func terraProfile(dir string) (terrariaProfile, bool) {
 }
 
 func (a *app) terraExecutable() string {
-	if exe := terrariaInstall(steamApps()); exe != "" {
+	exe := terrariaInstall(steamApps())
+	if exe != "" && terrariaPrerequisites(exe) == nil {
 		return exe
 	}
-	return installedTerraria(a.home)
+	if managed := installedTerraria(a.home); managed != "" {
+		return managed
+	}
+	return exe
 }
 
 func (a *app) terraria(action, payload string) (any, error) {
@@ -181,7 +185,14 @@ func (a *app) terraria(action, payload string) (any, error) {
 				}
 			}
 		}
-		return map[string]any{"profiles": items, "installed": a.terraExecutable() != "", "state": s.terrariaState}, nil
+		exe := a.terraExecutable()
+		var missing string
+		if exe != "" {
+			if err := terrariaPrerequisites(exe); err != nil {
+				missing = err.Error()
+			}
+		}
+		return map[string]any{"profiles": items, "installed": exe != "", "missingRuntime": missing, "state": s.terrariaState}, nil
 	case "modpage":
 		var item struct{ ID string }
 		if json.Unmarshal([]byte(payload), &item) != nil || !terraWorkshop.MatchString(item.ID) {

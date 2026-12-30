@@ -2,13 +2,13 @@
 
 Host a game on your Linux PC. Use the dashboard in a browser on a trusted home network. For friends elsewhere, use Friends & chat in Game Harbor and a compatible copy of the game.
 
-## Lighthouse Preview 25 · In testing · Linux x64
+## Lighthouse Preview 26 · In testing · Linux x64
 
 **Join game** shows invitations from friends. Open an invite to accept it and review the game or pack. For accepted Minecraft relays, **Check players** requests a live count. For a private Tekkit 2 or Hexxit II link, choose **Paste invite link**. Review the pack, then use the server address in Minecraft. Keep the link private.
 
 **Bring a saved world** · In World tools → Backups, back up a Prism world and choose **Copy to server**. Match the Minecraft version and any required mods before starting the new server. Keep your original backup.
 
-**Preview 25 test build** · On the Servers page, expand the getting-started guide for shortcuts to invitations, Prism and backups. Check public builds on GitHub by channel. The check runs on request or, if enabled, when the dashboard opens. It looks for a platform download and checksum list. Verify your download before running it. A public build can be older than this development build.
+**Preview 26 test build** · On the Servers page, expand the getting-started guide for shortcuts to invitations, Prism and backups. Check public builds on GitHub by channel. The check runs on request or, if enabled, when the dashboard opens. It looks for a platform download and checksum list. Verify your download before running it. A public build can be older than this development build.
 
 **Minecraft Java** · The host can see uptime, processor use, memory and free disk space where supported. A full CPU core is 100%. Low disk space and recent tick delays can trigger warnings. If startup fails, look for a suggested fix before retrying.
 
@@ -53,7 +53,7 @@ Supported packs include published Fabric releases in the catalog and Fabulously 
 
 For first-time Forge setup on Linux x64, close Prism, including its tray icon, before selecting **Install & join**. On systems with zlib-ng, Game Harbor uses a verified compression library for the installer. If Prism was open, quit it and retry **Play in Prism**.
 
-Other Forge and NeoForge releases remain file downloads. The server uses default settings and omits client-only files. The player profile includes verified supported client settings. Both players should use Preview 25. Custom packs, old saves that lack a release reference, local file imports, manually added mods and packs requiring unsupported files still need manual setup. You can use **Play in Prism** to choose an existing matching profile. A Minecraft version alone cannot guarantee that mods match.
+Other Forge and NeoForge releases remain file downloads. The server uses default settings and omits client-only files. The player profile includes verified supported client settings. Both players should use Preview 26. Custom packs, old saves that lack a release reference, local file imports, manually added mods and packs requiring unsupported files still need manual setup. You can use **Play in Prism** to choose an existing matching profile. A Minecraft version alone cannot guarantee that mods match.
 
 This preview includes Terraria dedicated hosting, Minecraft server controls, and alternate game ports when the usual ones are busy. An explicitly configured external forward still needs its original port. Home invitations, Game Night, Open Door and shared photos remain separate from the online community. No router changes are made. Keep compatible game versions and mods on both devices.
 

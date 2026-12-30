@@ -61,7 +61,7 @@ class Windows(browser.SteamBrowser):
         return html+'<script>'+COMMON+MOCK_CLIENTS+r"""
 function landscape(){}
 function visit(){document.getElementById('editor').hidden=false}
-let installed=false, created, saved, nightURL="";
+let pendingRuntime="", installed=false, created, saved, nightURL="";
 const firewallReviews=[];
 const pack={Name:'Vanilla',Game:'1.21'};
 const modded={Name:'Adventure',Game:'1.20.1',Loader:'0.16.0'};
@@ -82,12 +82,13 @@ window.harborRequest=async (_,q)=>{
  case 'start':calls.push(q);throw Error('Test launch failed');
  case 'reviewFirewall':firewallReviews.push(q);return;
  case 'nights':return {url:nightURL,plans:[]};
+ case 'installTerraria': pendingRuntime='';return {Done:true};
  case 'terraria':
    if(q.ID==='start'){
     calls.push({new:!arg.Profile.ID,modded:arg.Profile.Modded,name:arg.Profile.Name,players:arg.Profile.Players,password:arg.Password});
     return {ID:'new',Active:true};
    }
-   return {installed,profiles:[{Name:'Coral Cove',ID:'old'}],state:calls.length?
+   return {installed,missingRuntime:pendingRuntime,profiles:[{Name:'Coral Cove',ID:'old'}],state:calls.length?
      {ID:'new',Name:'Coral Cove 2',Active:true,Ready:true,Address:'192.168.1.23:7777'}:{}};
  case 'valheim':
    if(q.ID==='list')return {installed,profiles:[{ID:'old',Name:'Viking Retreat',Network:'crossplay',ModPack:'builder'},...(saved?[saved]:[])]};
@@ -145,6 +146,14 @@ window.harborRequest=async (_,q)=>{
  calls.length=0;
  initTerraria();
  selectGame('terraria');
+ await flush();
+ installed=true;pendingRuntime='Missing XNA';
+ await click('terraRefresh');
+ assert(!el('terraGet').hidden&&el('terraGet').textContent.includes('Repair')&&el('terraStart').disabled,'missing XNA repair');
+ await click('terraGet');
+ assert(el('terraGet').hidden&&!el('terraStart').disabled,'server repaired');
+ installed=false;
+ await click('terraRefresh');
 """+TERRA+r"""
  const review=el('terraCopy').nextElementSibling;
  assert(review.textContent==='Review firewall'&&!review.hidden&&!firewallReviews.length,'review offered without prompting');

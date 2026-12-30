@@ -1,10 +1,10 @@
-# Game Harbor for Windows · Lighthouse Preview 25 · In testing
+# Game Harbor for Windows · Lighthouse Preview 26 · In testing
 
 **Join game** shows invitations from friends. Open an invite to accept it and review the game or pack. For accepted Minecraft relays, **Check players** requests a live count. For a private Tekkit 2 or Hexxit II link, choose **Paste invite link**. Review the pack, then use the server address in Minecraft. Keep the link private.
 
 **Bring a saved world** · In World tools → Backups, back up a Prism world and choose **Copy to server**. Match the Minecraft version and any required mods before starting the new server. Keep your original backup.
 
-**Preview 25 test build** · On the Servers page, expand the getting-started guide for shortcuts to invitations, Prism and backups. Check public builds on GitHub by channel. The check runs on request or, if enabled, when the dashboard opens. It looks for a platform download and checksum list. Verify your download before running it. A public build can be older than this development build.
+**Preview 26 test build** · On the Servers page, expand the getting-started guide for shortcuts to invitations, Prism and backups. Check public builds on GitHub by channel. The check runs on request or, if enabled, when the dashboard opens. It looks for a platform download and checksum list. Verify your download before running it. A public build can be older than this development build.
 
 **Minecraft Java** · The host can see uptime, processor use, memory and free disk space where supported. A full CPU core is 100%. Low disk space and recent tick delays can trigger warnings. If startup fails, look for a suggested fix before retrying.
 
@@ -34,13 +34,13 @@ To host a singleplayer save, close the game and Prism, open **World tools → Ba
 
 The home firewall review now reports each server separately. Check blocked rules manually and test connectivity from another device.
 
-## [Download the public Preview 25 for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.25/Game-Harbor-Lighthouse-Setup-x64.exe)
+## [Download the public Preview 26 for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.26/Game-Harbor-Lighthouse-Setup-x64.exe)
 
 Run **Game-Harbor-Lighthouse-Setup-x64.exe** on Windows 10 or 11. Choose your trusted home network or **Skip for now**, then click **Install Game Harbor**. The installer opens the lighthouse dashboard and adds Game Harbor to Start. Setup installs Microsoft WebView2 if needed.
 
 - **Minecraft Java** — create a world, choose a pack and add players. Game Harbor chooses an available port. When the server says **Running**, use **Copy address** for players on your home network.
 - **Valheim, Project Zomboid and Palworld** — install and launch dedicated server tools through Steam. For Project Zomboid and Palworld, open **Show server password** after startup. Send the new password privately each time, separately from the invite. Zomboid’s server password is separate from a player’s login.
-- **Terraria** — use a dedicated server or open the game through Steam and select **Host & Play**.
+- **Terraria** — use a dedicated server or open the game through Steam and select **Host & Play**. For a missing runtime, choose **Repair server files**. Setup checks Steam for the 32-bit Visual C++ 2010 package and downloads missing Visual C++ 2010 and XNA files from Microsoft as needed. It verifies the files and places them in Game Harbor’s private server folder. The Steam installation and Windows settings stay unchanged. If Visual C++ 2015 or later is missing, use the Microsoft x86 installer offered on the page.
 
 For **Project Zomboid** or **Palworld** running on this PC, open **Save and stop timer**. Choose 15, 30, 60 or 120 minutes from now and confirm. **Auto stop** shows the new time. You can replace the timer or choose **Cancel timer** to keep playing until you stop the server. The saved profile stays unchanged. Warn players yourself before the normal shutdown begins. Palworld may wait up to 65 seconds for an autosave.
 
@@ -96,7 +96,7 @@ Supported packs include published Fabric releases in the catalog and Fabulously 
 
 For first-time Forge setup on Linux x64, close Prism, including its tray icon, before selecting **Install & join**. On systems with zlib-ng, Game Harbor uses a verified compression library for the installer. If Prism was open, quit it and retry **Play in Prism**.
 
-Other Forge and NeoForge releases remain file downloads. The server uses default settings and omits client-only files. The player profile includes verified supported client settings. Both players should use Preview 25. Custom packs, old saves that lack a release reference, local file imports, manually added mods and packs requiring unsupported files still need manual setup. You can use **Play in Prism** to choose an existing matching profile. A Minecraft version alone cannot guarantee that mods match.
+Other Forge and NeoForge releases remain file downloads. The server uses default settings and omits client-only files. The player profile includes verified supported client settings. Both players should use Preview 26. Custom packs, old saves that lack a release reference, local file imports, manually added mods and packs requiring unsupported files still need manual setup. You can use **Play in Prism** to choose an existing matching profile. A Minecraft version alone cannot guarantee that mods match.
 
 ## Accounts and invitations
 
@@ -120,7 +120,7 @@ When joining a Minecraft invitation, optionally enter a Java player name already
 
 The installer puts the application under `%LOCALAPPDATA%\Game Harbor Host\program` and creates a per-user **Game Harbor** Start menu shortcut. Your network preferences are in `settings.json`. Each new server gets a `world-…` directory. The existing Host Preview 1 world stays in `minecraft-1.21.4` and appears as **My preview world**. Back up these folders while the app is closed.
 
-To uninstall a recognized installation, save and stop all servers, close Game Harbor and run the Preview 25 setup file again. Choose **Uninstall** and review the confirmation. Verified program versions and their shortcut are removed. Worlds, settings, backups, downloads and sign-ins stay on this PC. Check any remaining files, firewall rules and router rules separately. To reinstall the bundled version, choose **Update or repair**.
+To uninstall a recognized installation, save and stop all servers, close Game Harbor and run the Preview 26 setup file again. Choose **Uninstall** and review the confirmation. Verified program versions and their shortcut are removed. Worlds, settings, backups, downloads and sign-ins stay on this PC. Check any remaining files, firewall rules and router rules separately. To reinstall the bundled version, choose **Update or repair**.
 
 ## Build and test
 

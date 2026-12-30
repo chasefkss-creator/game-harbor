@@ -287,8 +287,21 @@ func managedPackJava(raw string) bool {
 	return false
 }
 
-// Only benign UI, play counters and inactive Prism defaults are accepted.
+// Prism caches these facts after probing Java. They describe the runtime but
+// never select it. JavaPath is still checked separately by managedPackJava.
+var packJavaFacts = map[string]*regexp.Regexp{
+	"JavaArchitecture":     regexp.MustCompile("^(32|64)$"),
+	"JavaRealArchitecture": regexp.MustCompile("^(amd64|x86_64|x86|i386|i686|aarch64|arm64)$"),
+	"JavaSignature":        regexp.MustCompile("^[0-9a-f]{40}$"),
+	"JavaVendor":           runtimeFact,
+	"JavaVersion":          regexp.MustCompile("^[0-9]{1,3}([._+-][0-9A-Za-z]{1,16}){0,8}$"),
+}
+
+// Only benign UI, play counters, Java probe facts and inactive Prism defaults are accepted.
 func defaultPackField(k, v string) bool {
+	if format := packJavaFacts[k]; format != nil {
+		return format.MatchString(v)
+	}
 	switch k {
 	case "lastLaunchTime", "lastTimePlayed", "totalTimePlayed", "lastLaunchTimestamp", "MaxMemAlloc", "MinMemAlloc", "PermGen", "MinecraftWinHeight", "MinecraftWinWidth":
 		return len(v) > 0 && len(v) <= 20 && strings.Trim(v, "0123456789") == ""
@@ -572,7 +585,7 @@ func packRuntimeState(name string) bool {
 		return true
 	}
 	switch name {
-	case "minecraft/heracles_options.json", "minecraft/servers.essential.dat", "minecraft/config/crash_assistant/crash_assistant_localization_overrides/README.md", "minecraft/local/crash_assistant/gpu-detect-jni-README.MD", "minecraft/icon.png", "minecraft/servers.dat", "minecraft/servers.dat_old", "minecraft/usercache.json", "minecraft/downloads/log.json":
+	case "minecraft/heracles_options.json", "minecraft/servers.essential.dat", "minecraft/config/crash_assistant/crash_assistant_localization_overrides/README.md", "minecraft/local/crash_assistant/gpu-detect-jni-README.MD", "minecraft/icon.png", "minecraft/servers.dat", "minecraft/servers.dat_old", "minecraft/usercache.json", "minecraft/realms_persistence.json", "minecraft/downloads/log.json":
 		return true
 	}
 	if strings.HasPrefix(name, "minecraft/local/crash_assistant/") {

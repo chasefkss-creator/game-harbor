@@ -34,7 +34,7 @@ func runTerrariaSetup(home string, start bool) terrariaTask {
 	terrariaGet.Lock()
 	defer terrariaGet.Unlock()
 	if start && !terrariaGet.state.Busy {
-		terrariaGet.state = terrariaTask{Busy: true, Message: "Getting the Terraria server from Terraria.org (57 MB)…"}
+		terrariaGet.state = terrariaTask{Busy: true, Message: "Preparing the Terraria server and checking Microsoft runtimes…"}
 		go func() {
 			exe, err := installTerraria(home)
 			if err == nil {
@@ -62,17 +62,24 @@ func verifiedTerrariaDir(dir string) bool {
 	}
 	defer root.Close()
 	entries, err := os.ReadDir(dir)
-	expected := terrariaHashes
-	if len(entries) == len(terrariaHashes)+len(terrariaCRT) {
-		expected = map[string]string{}
-		for k, v := range terrariaHashes {
-			expected[k] = v
+	if err != nil {
+		return false
+	}
+	expected := map[string]string{}
+	for k, v := range terrariaHashes {
+		expected[k] = v
+	}
+	// A prior interrupted repair may have published only some pinned DLLs.
+	for _, entry := range entries {
+		n := entry.Name()
+		if h := terrariaCRT[n]; h != "" {
+			expected[n] = h
 		}
-		for k, v := range terrariaCRT {
-			expected[k] = v
+		if h := terrariaXNA[n]; h != "" {
+			expected[n] = h
 		}
 	}
-	if err != nil || len(entries) != len(expected) {
+	if len(entries) != len(expected) {
 		return false
 	}
 	for name, want := range expected {
@@ -102,6 +109,10 @@ func installedTerraria(home string) string {
 }
 func installTerraria(home string) (string, error) {
 	if path := installedTerraria(home); path != "" {
+		terrariaLocalRuntime(filepath.Dir(path), steamApps())
+		if installedTerraria(home) == "" {
+			return "", errors.New("Terraria files changed during setup. Check the installation.")
+		}
 		return path, nil
 	}
 	dir := filepath.Join(home, "TerrariaServer-1462")

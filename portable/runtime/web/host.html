@@ -779,7 +779,7 @@ Game Harbor</div>
   <section id="releaseCheck" aria-label="Game Harbor updates">
     <label>Release channel <select><option value="preview">Preview</option><option value="stable">Stable</option></select></label>
     <button type="button" data-release="check">Check for updates on GitHub</button>
-    <small>You’re running Preview 25 (in testing). Checking does not install anything.</small>
+    <small>You’re running Preview 26 (in testing). Checking does not install anything.</small>
     <label class="autoNotice"><input type="checkbox" disabled data-release="notify">Check this channel on GitHub when the dashboard opens</label>
     <small role="status"></small>
     <button type="button" data-release="open" hidden>View release on GitHub ↗</button>
@@ -1748,7 +1748,7 @@ function setupHarborReleases(panel, fetchTags, visit, preference) {
   const open = panel.querySelector('[data-release=open]');
   const rankFor = (major,minor,patch,preview)=>[major,minor,patch,preview ?? 100000]
     .map(n=>String(Number(n)).padStart(6,'0')).join('');
-  const installed = rankFor(0,1,0,25);
+  const installed = rankFor(0,1,0,26);
   let tags, saved = 'off', initialized = false;
   const notify = panel.querySelector('[data-release=notify]');
   const badge = document.getElementById('releaseBadge');

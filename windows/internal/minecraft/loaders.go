@@ -149,6 +149,9 @@ func libraryIndex(dir string) ([]byte, error) {
 	}
 	return json.Marshal(index)
 }
+
+const legacyForgeProcessorLimit = "-XX:ActiveProcessorCount=3"
+
 func (r *loaderRelease) install(ctx context.Context, dir, java string) error {
 	const marker = "harbor-libraries.json"
 	libs := filepath.Join(dir, "libraries")
@@ -173,7 +176,7 @@ func (r *loaderRelease) install(ctx context.Context, dir, java string) error {
 	args := []string{"-Djava.awt.headless=true"}
 	if r.game == "1.16.5" {
 		// Legacy Forge's post-processors use Java's temp directory directly.
-		args = append(args, "-Djava.io.tmpdir="+tmp, "-Xmx1536M", "-XX:ActiveProcessorCount=3")
+		args = append(args, "-Djava.io.tmpdir="+tmp, "-Xmx1536M", legacyForgeProcessorLimit)
 	}
 	cmd := exec.CommandContext(ctx, java, append(args, "-jar", "installer.jar", "--installServer")...)
 	isolateConsole(cmd)

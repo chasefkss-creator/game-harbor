@@ -75,7 +75,7 @@ function initTerraria(){
   </div>
  </div>`;
  const f=k=>el("terra"+k);
- let profiles=[],state={},installed=false,busy=false,installing=false,files={},selection=0;
+ let profiles=[],state={},installed=false,missing="",busy=false,installing=false,files={},selection=0;
  const quick=document.createElement("section"), title=document.createElement("h2"), note=document.createElement("p");
  const go=document.createElement("button"), reveal=document.createElement("details"), summary=document.createElement("summary"), secret=document.createElement("code");
  quick.className="panel";
@@ -95,7 +95,7 @@ function initTerraria(){
   return name;
  }
  go.onclick=()=>{
-  if(busy||state.Active||!installed||installing)return;
+  if(busy||state.Active||!installed||!!missing||installing)return;
   const password=Array.from(crypto.getRandomValues(new Uint8Array(10)),n=>n.toString(16).padStart(2,"0")).join("");
   update("start",{Profile:{ID:"",Name:freshName(),Size:1,Difficulty:0,Players:8,Seed:"",Message:"",Modded:false,Mods:""},Password:password});
  };
@@ -108,18 +108,20 @@ function initTerraria(){
   title.textContent=state.Active ? state.Name+" · "+state.Status : "New world · "+freshName();
   note.textContent=state.Ready ? "Choose Copy invite below. Send the password separately." :
    state.Active ? "Keep Game Harbor open." : installing ? "Wait for installation to finish." :
+   missing ? "Choose Repair server files below, then refresh." :
    !installed ? "Get the dedicated server below, then refresh." :
    "Small · Classic · 8 players · Until stopped. Starts on your network with a random password. Save it here before leaving this page. Custom settings are below.";
   go.hidden=!!state.Active;
-  go.disabled=locked||!installed||installing;
+  go.disabled=locked||!installed||!!missing||installing;
   if(!state.Active || secret.dataset.world!==state.ID){secret.textContent="";reveal.open=false}
   reveal.hidden=!secret.textContent;
   for(const key of ["World","Name","Players","Mode","Size","Type","Seed","Message","Pass","IDs","Profile","Restore","Backup"])
    f(key).disabled=locked||!!f("World").value&&["Name","Mode","Size","Type","Seed"].includes(key);
   f("Guide").hidden=f("Mods").hidden=!mods;
   f("Vanilla").hidden=f("Live").hidden=f("Start").hidden=mods;
-  f("Start").disabled=locked||!installed||installing;
-  f("Get").hidden=installed||state.Active;
+  f("Start").disabled=locked||!installed||!!missing||installing;
+  f("Get").hidden=(installed&&!missing)||state.Active;
+  f("Get").textContent=missing?"Repair server files":"Get dedicated server · 57 MB";
   f("Get").disabled=busy||installing;
   f("Refresh").disabled=busy;
   f("Stop").hidden=!state.Active;
@@ -129,7 +131,7 @@ function initTerraria(){
   f("Save").disabled=busy;
   f("Status").textContent=[state.Name,state.Status].filter(Boolean).join(" · ")||"Stopped";
   f("Join").textContent=state.Ready?"Multiplayer → Join via IP · "+state.Address:"";
-  f("Install").textContent=installed?"Terraria server found. Use the same game version to join.":"Get the official server from Terraria.org or install Terraria in Steam. You can save settings now.";
+  f("Install").textContent=missing?"A Windows runtime is missing. Repair prepares a private Terraria server with verified Microsoft files. Your worlds stay separate.":installed?"Terraria server found. Use the same game version to join.":"Get the official server from Terraria.org or install Terraria in Steam. You can save settings now. Game Harbor also downloads missing Visual C++ 2010 and XNA files from Microsoft (up to 16 MB).";
  }
  function ids(){return f("IDs").value.trim().split(/[\s,]+/).filter(Boolean)}
  function showMods(){
@@ -200,6 +202,8 @@ function initTerraria(){
    }
    const data=await ask("list");
    profiles=data.profiles;installed=data.installed;state=data.state;
+   missing=data.missingRuntime||"";
+   if(missing){runtime(missing);f("Error").textContent=missing}
    if(state.Active)chosen=state.ID;
    f("World").replaceChildren(new Option("New world",""),...profiles.map(p=>new Option(p.Name+(p.Modded?" · tModLoader":""),p.ID)));
    f("World").value=chosen||"";
