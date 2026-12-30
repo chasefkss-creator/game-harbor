@@ -66,7 +66,7 @@ Older Fabric versions can generate files that Game Harbor cannot verify for reus
 - Friends, optional profiles and Open Door for saved Minecraft Java worlds on the home network
 - Safe Copy trials for saved Minecraft Java worlds
 - Private World Story timelines with local session summaries and moderated photos
-- World backups you can restore
+- A Backups page for every world: restore one as a new copy, keep a save forever, or save it to another drive and bring it back
 - Mods come straight from Modrinth, CurseForge or the Steam Workshop. Game Harbor never hosts or re-uploads mod files, credits each author with a link, and sends you to the official page when an author does not allow third-party downloads. CurseForge needs your own approved API key; none is included.
 
 Online signup contacts the public Game Harbor endpoint only when selected. No private registration codes or credentials are included.

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Backups · Game Harbor</title>
+<style>
+:root{color-scheme:dark;font:16px/1.5 Inter,system-ui,sans-serif;color:#f0efff;background:#101324}
+*{box-sizing:border-box}
+body{margin:0}
+header{border-bottom:1px solid #353858;background:#16192f}
+nav,main{width:min(900px,92vw);margin:auto}
+nav{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 0}
+main{padding:28px 0}
+a{color:#ded2ff}
+</style>
+</head>
+<body>
+<header><nav aria-label="Main navigation"><strong>Game Harbor</strong><a href="/harbor">Back to Harbor</a></nav></header>
+<main id="backups"></main>
+<script src="/backups.js"></script>
+<script>
+'use strict';
+mountBackups(document.getElementById('backups'), async (action, fields) => {
+  const response = await fetch('/api/backups', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action, ...fields})});
+  const result = await response.json();
+  if (!response.ok) throw Error(result.error || 'Couldn’t open your backups.');
+  return result;
+}).load();
+</script>
+</body>
+</html>

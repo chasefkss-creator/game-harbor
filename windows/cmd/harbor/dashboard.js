@@ -397,7 +397,7 @@ function initializeDashboard(){
   renderFriends(el("access"));
   setupNavigation();
   load("").then(()=>{
-    for(const init of [initNights,initStory,initTrials,initMods,initTerraria,initPrismTools,initSources,initExport]){
+    for(const init of [initNights,initStory,initTrials,initBackups,initMods,initTerraria,initPrismTools,initSources,initExport]){
       try{Promise.resolve(init()).catch(report)}catch(error){report(error)}
     }
     for(const area of document.querySelectorAll(".workArea:not([hidden])>details")) area.open=true;

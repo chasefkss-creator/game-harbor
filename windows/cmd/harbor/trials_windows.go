@@ -131,16 +131,6 @@ func (a *app) trialActive() bool {
 	return err == nil
 }
 
-// backupWorld saves a separate copy before a start. New worlds have nothing to
-// back up. Call it while the world is stopped, and do not start on an error.
-func (a *app) backupWorld(w minecraft.World) error {
-	if !w.Generated(a.home) {
-		return nil
-	}
-	_, err := minecraft.BackupWorld(a.home, w)
-	return err
-}
-
 func (a *app) trials(operation, payload string) (any, error) {
 	var q trialRequest
 	if payload != "" && json.Unmarshal([]byte(payload), &q) != nil {

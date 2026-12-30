@@ -35,6 +35,7 @@ web/share.js web/valheim.js pack_choice.py web/packs.html bedrock.html client_pa
 web/workshop.html custom_packs.py workshop.py mod_library.py mod_sources.py steam_workshop.py
 web/integrations.html integrations.py web/people.html open_door.py discord_login.py
 web/story.html world_story.py story_photos.py story_sessions.py safe_copy.py web/safe-copy.html
+backups.py web/backups.html web/backups.js
 """.split()
 REQUIRED = {
     LAUNCHER, "install.py", "setup.html", "README.md", "Connection guide.md", "Discord sign-in.md",

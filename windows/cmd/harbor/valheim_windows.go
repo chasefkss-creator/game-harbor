@@ -219,7 +219,11 @@ func handleValheim(home, action, payload string) (any, error) {
 			return valheimRestore(home, req)
 		}
 		if source := valheimSavedWorld(dir); source != "" {
-			return valheimBackup(home, dir, p.ID, source)
+			out, err := valheimBackup(home, dir, p.ID, source)
+			if err == nil && interruptedSession(dir) {
+				err = os.WriteFile(out+unsureSuffix, []byte("1"), 0600)
+			}
+			return out, err
 		}
 		return nil, errors.New("No saved Valheim world found. Start the server and save it first.")
 	}
@@ -400,7 +404,14 @@ func valheimWorker() bool {
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	stdout, err := cmd.StdoutPipe()
 	cmd.Stderr = cmd.Stdout
-	if err != nil || startWithWorldLock(cmd, lock) != nil {
+	if err == nil {
+		interrupted := interruptedSession(dir)
+		openSession(dir)
+		if err = startWithWorldLock(cmd, lock); err != nil && !interrupted {
+			closeSession(dir) // It never ran, so nothing was interrupted.
+		}
+	}
+	if err != nil {
 		status("Could not start Valheim Dedicated Server. Verify its Steam installation.", "")
 		return true
 	}
@@ -465,7 +476,9 @@ func valheimWorker() bool {
 				return true
 			}
 			kind := "auto"
-			if err != nil {
+			if err == nil {
+				closeSession(dir)
+			} else {
 				kind = "start" // It may not have saved everything. Do not count this as a good copy.
 			}
 			if valheimAutoBackup(home, dir, req.Profile.ID, kind) != nil {

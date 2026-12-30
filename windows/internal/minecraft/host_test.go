@@ -76,6 +76,10 @@ func TestMinecraftFixture(t *testing.T) {
 		case "stop":
 			_ = os.WriteFile("commands", []byte(received.String()), 0600)
 			_ = os.WriteFile("stopped-fixture", []byte("stop requested"), 0600)
+			if os.Getenv("GH_MINECRAFT_CRASH") == "1" { // Java can crash here and still exit 0.
+				_ = os.MkdirAll("crash-reports", 0700)
+				_ = os.WriteFile("crash-reports/crash-now-server.txt", []byte("boom"), 0600)
+			}
 			os.Exit(0)
 		}
 	}

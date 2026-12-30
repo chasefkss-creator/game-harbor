@@ -286,7 +286,11 @@ func (a *app) terraria(action, payload string) (any, error) {
 			return nil, errInvalid
 		}
 		if action == "backup" {
-			return saved, backupTerraWorld(dir, "manual")
+			err := backupTerraWorld(dir, "manual")
+			if made := terraBackups(dir); err == nil && interruptedSession(dir) && len(made) > 0 {
+				err = os.WriteFile(filepath.Join(dir, "snapshots", made[0]+unsureSuffix), []byte("1"), 0600)
+			}
+			return saved, err
 		}
 		saved.PendingCreation = false
 		saved.Name = strings.TrimSpace(r.CopyName)
@@ -391,6 +395,7 @@ func (a *app) terraria(action, payload string) (any, error) {
 		return nil, err
 	}
 	started = true
+	openSession(dir)
 	if err := recordProcess(record, proc.Pid); err != nil {
 		os.Remove(record)
 	}
@@ -449,6 +454,7 @@ func superviseTerraria(proc *os.Process, dir, cwd, config string, lock *os.File)
 			s := &terra.current
 			status := "Server exited unexpectedly. Check Terraria and its Windows runtime dependencies."
 			if s.Stopping && err == nil {
+				closeSession(dir)
 				status = "Stopped."
 				if terraWorldFile(filepath.Join(dir, "harbor.wld")) {
 					status = "Stopped. World backed up."

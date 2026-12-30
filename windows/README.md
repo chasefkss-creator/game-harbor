@@ -62,6 +62,12 @@ Use separate **Friends & chat** accounts for internet invites, chat and recovery
 
 Discord sign-in for saved home profiles is optional. For experienced hosts, configure a Discord public client, an HTTPS origin and its `/discord/callback` redirect. Put `{"origin":"https://harbor.example.org","client_id":"YOUR_NUMERIC_ID"}` in `%LOCALAPPDATA%\Game Harbor Host\discord.json` with your own values. On the same machine proxy that origin to `127.0.0.1:8799`, preserve Host and set X-Forwarded-Proto to https. Keep the dashboard private. Restart home sharing. No client secret is needed.
 
+## Backups
+
+Open **World tools → Backups** to see each world's last good save and its copies. Restore one as a new world, keep it forever, or save it to a different disk and bring it back later. Restoring never changes the original world.
+
+Game Harbor copies a world when its server starts or stops. It keeps the six newest good saves of each world, plus any you keep forever and any you made by hand. Minecraft, Project Zomboid and Palworld copies made before this version are never cleaned up. Copies on another drive leave out Harbor's passwords and invitations. A game's own save files can still contain player names, and a Project Zomboid save includes its player accounts, so keep that drive private.
+
 ## Files and removal
 
 The installer puts the application under `%LOCALAPPDATA%\Game Harbor Host\program` and creates a per-user **Game Harbor** Start menu shortcut. Your network preferences are in `settings.json`. Each new server gets a `world-…` directory. The existing Host Preview 1 world stays in `minecraft-1.21.4` and appears as **My preview world**. Back up these folders while the app is closed.

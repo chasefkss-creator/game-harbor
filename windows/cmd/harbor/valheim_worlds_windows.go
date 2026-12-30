@@ -162,10 +162,23 @@ func valheimAutoBackup(home, dir, id, kind string) error {
 	n := 0
 	for _, stamp := range valheimBackups(home, id) {
 		old := filepath.Join(base, stamp)
-		if !regularFile(old + "." + kind) {
+		if !regularFile(old+"."+kind) || regularFile(old+pinSuffix) {
 			continue
 		}
-		if n++; n > valheimKeep && os.RemoveAll(old) == nil {
+		if n++; n <= valheimKeep {
+			continue
+		}
+		// The dashboard pins from another process. Move the copy out first, then
+		// look again, so a pin made in between brings it back.
+		gone := filepath.Join(base, ".removed-"+stamp)
+		if os.Rename(old, gone) != nil {
+			continue
+		}
+		if regularFile(old + pinSuffix) {
+			_ = os.Rename(gone, old)
+			continue
+		}
+		if os.RemoveAll(gone) == nil {
 			os.Remove(old + ".json")
 			os.Remove(old + "." + kind)
 		}
@@ -214,6 +227,12 @@ func valheimRestore(home string, req valheimRequest) (*valheimProfile, error) {
 			return nil, errInvalid
 		}
 	}
+	return placeValheim(home, p, path, name)
+}
+
+// placeValheim copies a complete save in under a fresh profile.
+func placeValheim(home string, p valheimProfile, path, name string) (*valheimProfile, error) {
+	root := filepath.Join(home, "Valheim")
 	tmp, e := os.MkdirTemp(root, ".restore-")
 	if e != nil {
 		return nil, e

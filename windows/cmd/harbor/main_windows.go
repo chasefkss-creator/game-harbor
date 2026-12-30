@@ -46,7 +46,7 @@ var savedJS string
 //go:embed navigation.js
 var navigationJS string
 
-var extras = savedJS + "\n;" + navigationJS + "\n;" + prismJS + "\n;" + sourcesJS + "\n;" + exportJS + "\n;" + terrariaJS + "\n;" + nightsJS + "\n;" + modsJS + "\n;" + trialsJS + "\n;" + storyJS + "\n;"
+var extras = savedJS + "\n;" + navigationJS + "\n;" + prismJS + "\n;" + sourcesJS + "\n;" + exportJS + "\n;" + terrariaJS + "\n;" + nightsJS + "\n;" + modsJS + "\n;" + trialsJS + "\n;" + backupsJS + "\n;" + storyJS + "\n;"
 
 type app struct {
 	gate      sync.Mutex
@@ -106,6 +106,7 @@ func main() {
 	window.Handle = uintptr(view.Window())
 	a := &app{home: home, window: window, host: minecraft.New(), packs: append([]minecraft.Pack{minecraft.Vanilla("")}, minecraft.Presets()...)}
 	defer a.stopTerraria()
+	defer stopBackups()
 	a.community.Home = home
 	a.community.LANManaged = func(_, port int) bool {
 		conf, e := preflight.Load(a.home)
@@ -230,6 +231,8 @@ func (a *app) handle(r request) (any, error) {
 		return a.story(r.ID, r.Players)
 	case "trials":
 		return a.trials(r.ID, r.Players)
+	case "backups":
+		return a.backups(r.ID, r.Players)
 	case "valheim":
 		return handleValheim(a.home, r.ID, r.Players)
 	case "dedicated":

@@ -879,10 +879,14 @@ func runServer(ctx context.Context, room HostRoom, local, installed string, read
 		}
 		return err
 	}
+	keeping := startKeeping(dir)
 	if !directPath(world) || os.Rename(world, next) != nil {
 		return errors.New("Could not archive the save. Session files were retained for recovery.")
 	}
 	cleanup = true
+	if keeping == nil {
+		cleanSnapshots(dir)
+	}
 	return finishRecovery(choices)
 }
 
@@ -1069,6 +1073,54 @@ func stopDedicated() {
 	}
 }
 
+func dedicatedRooms(home string, game DedicatedGame) ([]HostRoom, error) {
+	rooms := []HostRoom{}
+	raw, err := os.ReadFile(filepath.Join(home, "dedicated-"+string(game)+".json"))
+	if os.IsNotExist(err) {
+		return rooms, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if json.Unmarshal(raw, &rooms) != nil {
+		return nil, errInvalid
+	}
+	for _, r := range rooms {
+		if r.Game != game || !r.Valid() {
+			return nil, errInvalid
+		}
+	}
+	return rooms, nil
+}
+
+// addDedicated brings in a save from another drive as a new profile.
+func addDedicated(home, local, src string, room HostRoom) error {
+	dedicatedMu.Lock()
+	defer dedicatedMu.Unlock()
+	rooms, err := dedicatedRooms(home, room.Game)
+	if err != nil {
+		return err
+	}
+	var secret [30]byte
+	if _, err = rand.Read(secret[:]); err != nil {
+		return err
+	}
+	room.ID, room.Admin = fmt.Sprintf("%x", secret[:16]), fmt.Sprintf("%x", secret[16:])
+	room.Name, room.Network, room.Password, room.Resume = strings.TrimSpace(room.Name), "lan", "", false
+	if !room.Valid() {
+		return errors.New("Choose a name of 1 to 40 letters, numbers or spaces.")
+	}
+	for _, r := range rooms {
+		if strings.EqualFold(r.Name, room.Name) {
+			return errors.New("Choose a different profile name.")
+		}
+	}
+	if err = placeDedicated(local, src, room); err != nil {
+		return err
+	}
+	return writeValheim(filepath.Join(home, "dedicated-"+string(room.Game)+".json"), append(rooms, room))
+}
+
 func handleDedicated(home, action, payload string) (any, error) {
 	dedicatedMu.Lock()
 	defer dedicatedMu.Unlock()
@@ -1078,20 +1130,12 @@ func handleDedicated(home, action, payload string) (any, error) {
 	}
 	game := room.Game
 	file := filepath.Join(home, "dedicated-"+string(game)+".json")
-	rooms := []HostRoom{}
-	raw, err := os.ReadFile(file)
-	if err == nil {
-		if json.Unmarshal(raw, &rooms) != nil {
-			return nil, errInvalid
-		}
-	} else if !os.IsNotExist(err) {
+	rooms, err := dedicatedRooms(home, game)
+	if err != nil {
 		return nil, err
 	}
 	idx := -1
 	for i, r := range rooms {
-		if r.Game != game || !r.Valid() {
-			return nil, errInvalid
-		}
 		if r.ID == room.ID {
 			idx = i
 		}
@@ -1112,7 +1156,7 @@ func handleDedicated(home, action, payload string) (any, error) {
 		if idx < 0 || s.cancel != nil {
 			return nil, errInvalid
 		}
-		local, e := windows.KnownFolderPath(windows.FOLDERID_LocalAppData, 0)
+		local, e := localData()
 		if e != nil {
 			return nil, e
 		}
@@ -1121,7 +1165,7 @@ func handleDedicated(home, action, payload string) (any, error) {
 		if idx < 0 || s.cancel != nil {
 			return nil, errors.New("Choose a saved world and stop its server before backing up.")
 		}
-		local, e := windows.KnownFolderPath(windows.FOLDERID_LocalAppData, 0)
+		local, e := localData()
 		if e != nil {
 			return nil, e
 		}
@@ -1186,7 +1230,7 @@ func handleDedicated(home, action, payload string) (any, error) {
 			return nil, closeErr
 		}
 		if action == "restore" {
-			local, e := windows.KnownFolderPath(windows.FOLDERID_LocalAppData, 0)
+			local, e := localData()
 			if e != nil {
 				return nil, e
 			}
@@ -1217,7 +1261,7 @@ func handleDedicated(home, action, payload string) (any, error) {
 		}
 		room.recovery = selection.Recovery
 		if room.recovery == "" {
-			local, e := windows.KnownFolderPath(windows.FOLDERID_LocalAppData, 0)
+			local, e := localData()
 			if e != nil || !fixedDisk(local) {
 				return nil, errors.New("Local Windows storage is unavailable.")
 			}

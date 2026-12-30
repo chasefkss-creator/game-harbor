@@ -44,7 +44,7 @@ func wantFile(t *testing.T, path, want string) {
 
 func TestBackupRestoresAsNewWorld(t *testing.T) {
 	a, w, level := trialFixture(t)
-	if err := a.backupWorld(w); err != nil {
+	if _, err := minecraft.BackupWorld(a.home, w); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(level, []byte("after"), 0600); err != nil {
@@ -70,20 +70,6 @@ func TestBackupRestoresAsNewWorld(t *testing.T) {
 	}
 	if _, err = a.trials("restore", trialPayload(t, trialRequest{Backup: "../" + w.ID, Name: "Bad"})); err == nil {
 		t.Fatal("accepted an invalid backup ID")
-	}
-}
-
-func TestBackupSkipsNewWorld(t *testing.T) {
-	a, _, _ := trialFixture(t)
-	w, err := minecraft.Create(a.home, "New", minecraft.Vanilla("26.3"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = a.backupWorld(w); err != nil {
-		t.Fatal(err)
-	}
-	if backups, err := minecraft.Backups(a.home); err != nil || len(backups) != 0 {
-		t.Fatal(backups, err)
 	}
 }
 

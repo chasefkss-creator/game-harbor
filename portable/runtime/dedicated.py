@@ -86,7 +86,7 @@ def wait_for_pal_save(world,proc,timeout=65):
         time.sleep(1)
     return False
 
-def backup(folder, proven=True):
+def backup(folder, proven=True, manual=False):
     """Copy a changed world. proven means a server loaded it and then shut down cleanly.
 
     Each kind keeps its own six, so failed starts cannot rotate out good backups.
@@ -103,21 +103,26 @@ def backup(folder, proven=True):
     if newest and not links and _same(data, base/newest):
         if proven:
             copies.unproven(base, newest).unlink(missing_ok=True)
+        if manual:
+            copies.manual(base, newest).touch(mode=0o600)
         return newest
     key = str(time.time_ns())
     if not proven:
         copies.unproven(base, key).touch(mode=0o600)
+    if manual:
+        copies.manual(base, key).touch(mode=0o600)
     try:
         copy_world(data, base/key, game)
     except BaseException:
         copies.unproven(base, key).unlink(missing_ok=True)
+        copies.manual(base, key).unlink(missing_ok=True)
         raise
-    # Pinned saves stay and do not use up either set of six.
-    spare = sorted(p for p in base.iterdir() if p.name.isdecimal() and not copies.pinned(base, p.name))
+    # Pinned saves and those made by hand stay and do not use up either set of six.
+    spare = sorted(p for p in base.iterdir() if p.name.isdecimal() and not copies.pinned(base, p.name)
+                   and not copies.manual(base, p.name).exists())
     doubtful = [p for p in spare if copies.unproven(base, p.name).exists()]
     for old in [p for p in spare if p not in doubtful][:-6]+doubtful[:-6]:
-        shutil.rmtree(old)
-        copies.unproven(base, old.name).unlink(missing_ok=True)
+        copies.retire(base, old.name)
     return key
 
 def backup_before_start(folder, game):
@@ -403,7 +408,7 @@ class Dedicated:
                 copies.pin(folder/'backups', b.get('backup'), action=='pin')
                 return
             if action=='backup' and state in ('stopped','failed'):
-                backup(folder, proven=state=='stopped')
+                backup(folder, proven=state=='stopped', manual=True)
                 return
             if action=='restore':
                 stamp=b.get('backup')

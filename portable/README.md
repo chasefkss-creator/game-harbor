@@ -75,6 +75,16 @@ Open Door sessions stay together through a rename or a new permission grant. Man
 
 **Limits.** Each world holds up to 300 memories. A friend can have eight new submissions awaiting review per world. Captions allow up to 400 characters. Choose screenshots up to 16 MiB. Harbor stores a cleaned PNG up to 1,280 pixels per side. All worlds share 512 MiB of photo space. If space is low, save a text note instead.
 
+## Backups
+
+Open **World tools → Backups**. Each world shows its last good save, how much space its copies use and a warning if the last session ended unexpectedly.
+
+- **Restore as a new copy** makes a new world from that save. The original stays as it is.
+- **Keep forever** protects a save from clean-up. Each world can have up to ten. For Valheim, Project Zomboid and Palworld, Harbor otherwise keeps the six newest good saves and the six newest copies made before a start or after a crash. Terraria keeps six and three. Copies you make by hand and Minecraft sessions are always kept.
+- **Save to another drive** writes the world into a **Game Harbor Backups** folder on a different disk. It leaves out Harbor's passwords and invitations. A game's own save files can still contain player names, and a Project Zomboid save includes its player accounts, so keep that drive private. Use **Check my drives**, then **Bring back**, to make a new world from it. Harbor checks every file first and refuses a damaged copy.
+
+A copy made on Linux comes back on Linux, and one made on Windows comes back on Windows. World Story photos and notes are not part of these copies.
+
 ## Safe Copy
 
 Open **Safe Copy** from the host shortcuts. Select a saved Minecraft Java world and keep its original pack or choose a prepared pack for the same Minecraft version. **Compare mods** counts added and removed server files when the original manifest is available. **Start trial** stages a separate world copy and shows the local address when ready. Join from Minecraft on the host PC. Save and stop the trial there, or let its one-hour timer end it.

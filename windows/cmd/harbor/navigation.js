@@ -1,6 +1,11 @@
 // Keep one workspace visible. Changing pages never stops a running world.
-const pages = ["serverHome","editor","paired","nightPanel","storyPanel","trialsPanel"];
+const pages = ["serverHome","editor","paired","nightPanel","storyPanel","trialsPanel","backupsPanel"];
 const home = () => !el("serverHome").hidden;
+let backupsPage;
+function initBackups(){
+  backupsPage=mountBackups(el("backupsPanel"),(action,fields)=>call("backups",{ID:action,Players:JSON.stringify(fields)}),
+    ()=>{if(!active)load(el("world").value).catch(report)});
+}
 function visit(page,title=""){
   cancelSavedSelection();
   if(el("modCentre").open)el("modCentre").close();
@@ -13,7 +18,7 @@ function visit(page,title=""){
     const panel=el(id);
     panel.hidden=page!==id;
     if(panel.classList.contains("workArea")){
-      const content=panel.querySelector("details");
+      const content=panel.querySelector(":scope>details");
       if(content)content.open=!panel.hidden;
     }
   }
@@ -21,6 +26,7 @@ function visit(page,title=""){
     if(current)el(id).setAttribute("aria-current","page");
     else el(id).removeAttribute("aria-current");
   }
+  if(page==="backupsPanel")backupsPage?.load();
   el("subhead").hidden=home();
   el("pageTitle").textContent=title;
   report("");

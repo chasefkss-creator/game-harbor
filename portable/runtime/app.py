@@ -15,6 +15,7 @@ import time
 
 from access import Access, OWNER
 from terraria import Terraria
+from backups import Backups
 from accounts import Accounts
 from open_door import OpenDoor
 from world_story import WorldStory
@@ -33,7 +34,7 @@ PAGES = {route: ROOT/name for route, name in {
     "/gale.js":"web/gale.js", "/profile-check.js":"web/profile-check.js", "/troubleshoot.js":"web/troubleshoot.js",
     "/harbor.js":"web/harbor.js", "/valheim.js":"web/valheim.js", "/dedicated.js":"web/dedicated.js",
     "/game-night.js":"web/game-night.js", "/share.js":"web/share.js", "/play":"web/play.html",
-    "/safe-copy":"web/safe-copy.html", "/story":"web/story.html", "/friends":"web/people.html", "/invite":"access.html", "/help":"connection.html", "/minecraft":"minecraft.html",
+    "/safe-copy":"web/safe-copy.html", "/backups":"web/backups.html", "/backups.js":"web/backups.js", "/story":"web/story.html", "/friends":"web/people.html", "/invite":"access.html", "/help":"connection.html", "/minecraft":"minecraft.html",
     "/terraria":"terraria.html", "/games":"games.html", "/packs":"web/packs.html", "/workshop":"web/workshop.html",
     "/integrations":"web/integrations.html", "/bedrock":"bedrock.html"}.items()}
 GUEST_PAGES = {"/story", "/friends", "/harbor", "/art.js", "/harbor.js", "/gale.js", "/valheim.js", "/dedicated.js", "/game-night.js", "/share.js", "/play"}
@@ -337,6 +338,7 @@ class GameHarbor:
         self.dedicated = Dedicated(self.harbor.root, self.guest_of)
         self.friends = FriendLinks(self)
         self.terraria = Terraria(self.harbor.root)
+        self.backups = Backups(self)
         self.community = Community(self, home/"social")
 
     def guest_of(self, device):
@@ -384,6 +386,10 @@ class GameHarbor:
                 raise PermissionError()
             import safe_copy
             return safe_copy.handle(h, actor, body)
+        if path == "/api/backups":
+            if not owner or scope != "local":
+                raise PermissionError()
+            return self.backups.handle(body)
         if path == "/api/story":
             return self.story.handle(actor, scope, token, body)
         if path == '/api/dedicated-host':

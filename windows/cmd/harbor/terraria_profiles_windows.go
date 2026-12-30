@@ -144,7 +144,21 @@ func copyTerraWorld(src, dest, purpose string) error {
 		// Another copy of the same save would only push older ones out.
 		if rest, ok := strings.CutPrefix(newest[0], "start-"); ok && purpose == "auto" {
 			// The server loaded it and shut down cleanly, so it is a good save after all.
-			return os.Rename(filepath.Join(dest, newest[0]), filepath.Join(dest, "auto-"+rest))
+			from, to := filepath.Join(dest, newest[0]), filepath.Join(dest, "auto-"+rest)
+			// Pin the new name first, so an interruption never leaves it unprotected.
+			pinned := regularFile(from + pinSuffix)
+			if pinned {
+				if e := os.WriteFile(to+pinSuffix, []byte("1"), 0600); e != nil {
+					return e
+				}
+			}
+			if e := os.Rename(from, to); e != nil {
+				return e
+			}
+			if pinned {
+				os.Remove(from + pinSuffix)
+			}
+			return nil
 		}
 		return nil
 	}
@@ -167,7 +181,7 @@ func backupTerraWorld(dir, kind string) error {
 	if keep := terraKeep[kind]; keep > 0 {
 		n := 0
 		for _, file := range terraBackups(dir) {
-			if strings.HasPrefix(file, kind+"-") {
+			if strings.HasPrefix(file, kind+"-") && !regularFile(filepath.Join(folder, file+pinSuffix)) {
 				n++
 				if n > keep {
 					os.Remove(filepath.Join(folder, file))
