@@ -6,41 +6,49 @@ function initPrismTools() {
   root.innerHTML = `
     <details class="panel" data-part="all">
       <summary>Prism profile tools</summary>
-      <p>Edit a Prism Launcher profile on this PC. Close Prism and its games before making changes.</p>
+      <label for="prInstance">Your Prism instance</label>
       <div class="row">
-        <select data-field="instance" aria-label="Prism profile to edit"></select>
+        <select data-field="instance" id="prInstance"></select>
         <button type="button" class="nightButton" data-do="refresh">Refresh</button>
-        <button type="button" class="nightButton primary" data-do="launch">Play in Prism</button>
       </div>
+      <div data-part="hero" hidden><button type="button" class="nightButton primary" data-do="launch">Play on this PC</button></div>
+      <p role="status"></p><p role="alert"></p>
       <p data-field="summary"></p>
       <div data-part="tools" hidden>
-        <details><summary>Copy profile</summary>
-          <p>Copies versions, enabled mods and their update records. Worlds, accounts, settings, launch commands and disabled mods stay in the original.</p>
-          <form class="row" data-form="copy">
-            <input name="name" maxlength="48" required placeholder="New profile name" aria-label="New profile name">
-            <button class="nightButton">Create copy</button>
-          </form>
-        </details>
-        <details><summary>Memory</summary>
-          <form class="row" data-form="memory">
-            <label><input type="checkbox" name="override"> Use custom memory</label>
-            <label>Minimum MiB <input type="number" name="minimum" min="256" max="16384" step="1"></label>
-            <label>Maximum MiB <input type="number" name="maximum" min="1024" max="16384" step="1"></label>
-            <button class="nightButton">Save memory</button>
-          </form>
-        </details>
-        <details><summary>Turn mods on or off</summary><div data-list="mods"></div></details>
-        <details data-part="downloads"><summary>Add a mod from Downloads</summary>
-          <p>Harbor adds the mod to a new copy, so this profile stays unchanged. Only use files from authors you trust.</p>
-          <div class="row">
-            <select data-field="download" aria-label="Mod file in Downloads"></select>
-            <button type="button" class="nightButton" data-do="downloads">Refresh files</button>
-            <button type="button" class="nightButton" data-do="review">Review file</button>
-          </div>
-          <div data-list="review"></div>
-        </details>
+        <div class="prActions">
+          <details name="prSetting"><summary class="nightButton">Make a copy</summary>
+            <p>Copies versions, enabled mods and their update records. Worlds, accounts, settings, launch commands and disabled mods stay in the original.</p>
+            <form class="row" data-form="copy">
+              <input name="name" maxlength="48" required placeholder="New instance name" aria-label="New instance name">
+              <button class="nightButton">Create copy</button>
+            </form>
+          </details>
+          <details name="prSetting"><summary class="nightButton">Memory</summary>
+            <form class="row" data-form="memory">
+              <label><input type="checkbox" name="override"> Set memory for this instance</label>
+              <label>Minimum MiB <input type="number" name="minimum" min="256" max="16384" step="1" required></label>
+              <label>Maximum MiB <input type="number" name="maximum" min="1024" max="16384" step="1" required></label>
+              <button class="nightButton">Save memory</button>
+            </form>
+          </details>
+        </div>
+        <div data-part="panels" hidden></div>
+        <div data-part="installed">
+          <h3>Installed mods</h3>
+          <p data-field="counts"></p>
+          <details data-part="downloads"><summary>Add a mod from Downloads</summary>
+            <p>Harbor adds the mod to a new copy, so this profile stays unchanged. Only use files from authors you trust.</p>
+            <div class="row">
+              <select data-field="download" aria-label="Mod file in Downloads"></select>
+              <button type="button" class="nightButton" data-do="downloads">Refresh files</button>
+              <button type="button" class="nightButton" data-do="review">Review file</button>
+            </div>
+            <div data-list="review"></div>
+          </details>
+          <input type="search" data-field="search" placeholder="Find a mod" aria-label="Find a mod">
+          <div data-list="mods" class="prRows" role="region" aria-label="Mods in this instance"></div>
+        </div>
       </div>
-      <p role="status"></p><p role="alert"></p>
     </details>`;
   const find = selector => root.querySelector(selector);
   const field = name => find('[data-field="' + name + '"]');
@@ -49,6 +57,9 @@ function initPrismTools() {
   const list = name => find('[data-list="' + name + '"]');
   const status = find('[role="status"]'), alertLine = find('[role="alert"]');
   let busy = false, loaded = false, current = null;
+  const launch = find('[data-do="launch"]');
+  const library = window.harborPrism(part("hero"), part("panels"), part("installed"), launch, rpc,
+    task=>run("Saving your change…", task));
 
   function make(tag, text = "", className = "") {
     const node = document.createElement(tag);
@@ -77,6 +88,9 @@ function initPrismTools() {
     finally {
       busy = false;
       for (const node of controls) node.disabled = false;
+      launch.disabled = !current || !!current.linked;
+      field("instance").disabled = !field("instance").value;
+      for (const control of root.querySelectorAll("form[data-form] input,form[data-form] button")) control.disabled = !!current?.locked;
       memoryFields();
     }
   }
@@ -86,10 +100,11 @@ function initPrismTools() {
   function memoryFields() {
     const fields = form("memory").elements;
     if (busy) return;
-    fields.minimum.disabled = fields.maximum.disabled = !fields.override.checked;
+    fields.minimum.disabled = fields.maximum.disabled = !!current?.locked || !fields.override.checked;
   }
   function clearProfile() {
     current = null;
+    library.select(null);
     part("tools").hidden = true;
     field("summary").textContent = "";
     list("mods").replaceChildren();
@@ -102,17 +117,27 @@ function initPrismTools() {
     current = data;
     const {profile, mods, linked, locked} = data;
     field("summary").textContent = [
-      "Minecraft " + profile.minecraft + " · " + profile.loader,
-      mods.filter(mod => mod.enabled).length + " of " + mods.length + " mods on",
-      linked ? linked + " linked or unreadable mods can’t be edited" : "", locked
+      linked ? "Linked or unreadable mods prevent play. Check this instance in Prism." : "",
+      locked ? locked + " Refresh when you’re ready to edit." : ""
     ].filter(Boolean).join(" · ");
     const fields = form("memory").elements;
     fields.override.checked = data.override;
     fields.minimum.value = data.minimum || 512;
     fields.maximum.value = data.maximum || 4096;
-    part("downloads").hidden = !profile.fabric;
-    list("mods").replaceChildren(...(mods.length ? mods.map(modRow) : [make("p", "No mods in this profile.")]));
+    const enabled = mods.filter(mod => mod.enabled).length;
+    field("counts").textContent = enabled+" enabled · "+(mods.length-enabled)+" disabled";
+    part("downloads").hidden = !profile.fabric || !!locked;
+    field("search").value = "";
+    renderMods();
     part("tools").hidden = false;
+    library.select({...profile, override:data.override, maximum:data.maximum, revision:data.revision},locked);
+  }
+  field("search").oninput = renderMods;
+  function renderMods() {
+    const term = field("search").value.trim().toLowerCase();
+    const mods = current.mods.filter(m=>[m.name,m.file,m.version].join(" ").toLowerCase().includes(term));
+    list("mods").replaceChildren(...(mods.length ? mods.map(modRow) :
+      [make("p", term ? "No matches." : "No installed mods found in this instance.")]));
   }
   function modRow(mod) {
     const row = make("div", "", "row"), text = make("p");
@@ -120,6 +145,7 @@ function initPrismTools() {
     text.append(make("strong", mod.name), " " + [mod.version, mod.file, megabytes(mod.size)].filter(Boolean).join(" · "));
     const toggle = make("button", mod.enabled ? "Turn off" : "Turn on", "nightButton");
     toggle.type = "button";
+    toggle.disabled = !!current.locked;
     toggle.setAttribute("aria-label", toggle.textContent + " " + mod.name);
     toggle.onclick = () => {
       if (!current || !confirm(toggle.textContent + " " + mod.name + " in " + current.profile.name + "? Harbor saves a backup first.")) return;
@@ -136,9 +162,8 @@ function initPrismTools() {
   async function loadProfiles(id) {
     clearProfile();
     const {profiles, skipped} = await rpc("list");
-    field("instance").replaceChildren(...profiles.map(p => new Option(p.name + " · " + p.minecraft + " · " + p.loader, p.id)));
-    if (!profiles.length) return "No Prism Launcher profiles found on this PC.";
-    field("instance").value = profiles.some(p => p.id === id) ? id : profiles[0].id;
+    library.choices(field("instance"),profiles,id);
+    if (!profiles.length) return "No instances found. Create a Minecraft Java instance in Prism Launcher, then refresh.";
     await inspect(field("instance").value);
     return skipped ? skipped + " unreadable or linked profiles were skipped." : "";
   }
@@ -149,12 +174,12 @@ function initPrismTools() {
 
   field("instance").onchange = () => run("Reading profile…", () => inspect(field("instance").value));
   find('[data-do="refresh"]').onclick = () => run("Reading profiles…", () => loadProfiles(field("instance").value));
-  find('[data-do="launch"]').onclick = () => {
+  launch.onclick = () => {
     if (!current) { alertLine.textContent = "Choose a profile first."; return; }
-    if (!confirm("Play " + current.profile.name + " in Prism Launcher? Its mods run as programs on this PC.")) return;
+    if (!confirm("Open " + current.profile.name + " in Prism? Only play if you trust the installed mods and launch commands. Sign in through Prism Launcher.")) return;
     run("Opening Prism Launcher…", async () => {
       await rpc("launch", target());
-      return "Continue in Prism Launcher.";
+      return "Sent to Prism Launcher.";
     });
   };
   form("copy").onsubmit = event => {
@@ -212,7 +237,7 @@ function initPrismTools() {
     const name = make("input"), add = make("button", "Create copy with this mod", "nightButton primary");
     name.maxLength = 48;
     name.required = true;
-    name.placeholder = "New profile name";
+    name.placeholder = "New instance name";
     name.setAttribute("aria-label", "Name for the new profile");
     row.append(name, add);
     row.onsubmit = event => {
@@ -229,7 +254,9 @@ function initPrismTools() {
     list("review").replaceChildren(card);
   }
 
+  el("modCentre").addEventListener("close", ()=>library.reset());
   part("all").addEventListener("toggle", () => {
+    if (!part("all").open) library.reset();
     if (!part("all").open || loaded || busy) return;
     loaded = true;
     run("Reading profiles…", () => loadProfiles());

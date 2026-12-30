@@ -25,6 +25,8 @@ class ReleaseTests(unittest.TestCase):
         for name in ("profile-check.js", "gale.js"):
             self.assertEqual((release.ROOT / "windows/internal/social" / name).read_bytes(),
                              (self.source / "runtime/web" / name).read_bytes())
+        self.assertEqual((release.ROOT / "windows/cmd/harbor/prism-library.js").read_bytes(),
+                         (self.source / "runtime/web/prism-library.js").read_bytes())
         self.assertEqual((release.ROOT / "windows/cmd/harbor/backups.js").read_bytes(),
                          (self.source / "runtime/web/backups.js").read_bytes())
 

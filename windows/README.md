@@ -41,7 +41,11 @@ Game Harbor includes no game or mod binaries. Game Harbor downloads the selected
 
 **World rules & performance → Saved settings** is optional. Give the settings a name only if you want to reuse this combination of pack, rules and memory settings. Applying a preset to a saved world does not replace its pack. Player lists and worlds are separate.
 
-Install Prism Launcher separately and select an existing Fabric profile. Close Prism and Minecraft before editing mods or memory. Review files from Modrinth, an approved CurseForge key or your Downloads folder. Add mods to a new copy. Only install code from authors you trust. Windows protects the optional key for your Windows account.
+Open **World tools → Prism instances** on the host PC. Select an instance to see its version, loader and play history. **Play on this PC** starts it through Prism Launcher, which handles sign-in. Only launch instances you trust.
+
+Close Prism and Minecraft before editing. **Resource packs** and **Shaders** let you hide or show ZIP files up to 256 MiB. Harbor backs up the file before changing its name. Select packs in Minecraft to use them. **Worlds** shows local save folders and **Screenshots** previews PNGs up to 12 MiB. Both are read-only and stay on this PC.
+
+To add mods, select an existing Fabric profile. Review files from Modrinth, an approved CurseForge key or your Downloads folder. Add mods to a new copy. Only install code from authors you trust. Windows protects the optional key for your Windows account.
 
 Use **Manage mods → Prepare & share** to review the player and server files. Share the published GH1 code, or send a custom GH2 code with its matching .mrpack file. A code identifies the pack and grants no server access. Only mods and loader versions are covered. Extra configuration, worlds, accounts and mod binaries stay on the host. On Windows choose **Use a friend’s pack** and follow Pack Helper. Close the helper when done. Some files require a manual download from the author.
 

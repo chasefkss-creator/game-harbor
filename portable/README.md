@@ -110,7 +110,11 @@ For **Project Zomboid**, open **Steam Workshop mods** under server settings and 
 
 ## Play with the same mods
 
-**Manage mods** opens Mod workshop. This Linux preview works with native Prism Launcher profiles for Minecraft Java with Fabric. Use it for customized profiles. **Java modpacks** finds published Modrinth releases, including the original version behind an installed profile. A published client-only pack gets a matching plain server. Supported releases include 1.20.1, 1.20.5, 1.20.6, 1.21.x and 26.x.
+Open **World tools → Prism instances** on the host PC. Select an instance to see its version, loader and play history. **Play on this PC** starts it through Prism Launcher, which handles sign-in. Only launch instances you trust.
+
+Close Prism and Minecraft before editing. **Resource packs** and **Shaders** let you hide or show ZIP files up to 256 MiB. Harbor backs up the file before changing its name. Select packs in Minecraft to use them. **Worlds** shows local save folders and **Screenshots** previews PNGs up to 12 MiB. Both are read-only and stay on this PC.
+
+**Manage mods** opens the same page. On Linux, use native Prism Launcher. Adding mods and sharing custom packs require Fabric. **Java modpacks** finds published Modrinth releases, including the original version behind an installed profile. A published client-only pack gets a matching plain server. Supported releases include 1.20.1, 1.20.5, 1.20.6, 1.21.x and 26.x.
 
 For a supported published pack, start the server and choose **Friends & chat → Invite to Minecraft**. On their gaming PC, friends sign in to Prism Launcher, open **Invitations → Accept & check pack** in Game Harbor, review the release and choose **Install & join** if they trust it. A copied address or Discord message alone uses manual setup.
 

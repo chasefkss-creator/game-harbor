@@ -43,7 +43,7 @@ func newPrismFixture(t *testing.T) prismFixture {
 	prismDownloads = func() (string, error) { return f.downloads, nil }
 	prismStart = func(string) error { t.Error("started Prism"); return nil }
 	t.Cleanup(func() { prismBusy, prismDownloads, prismStart = busy, downloads, start })
-	putPrism(t, filepath.Join(f.instance, "instance.cfg"), []byte("[General]\r\nname=Friday\r\nPreLaunchCommand=calc.exe\r\nInstanceAccountId=secret\r\nManagedPackID=abc\r\n[UI]\r\nMaxMemAlloc=9\r\n"))
+	putPrism(t, filepath.Join(f.instance, "instance.cfg"), []byte("[General]\r\n; keep comment\r\nname=Friday\r\nPreLaunchCommand=calc.exe\r\nInstanceAccountId=secret\r\nManagedPackID=abc\r\n[UI]\r\nMaxMemAlloc=9\r\n"))
 	putPrism(t, filepath.Join(f.instance, "mmc-pack.json"), []byte(`{"formatVersion":1,"components":[{"uid":"net.minecraft","version":"26.3"},{"uid":"net.fabricmc.fabric-loader","version":"0.20.1"}]}`))
 	putPrism(t, filepath.Join(f.instance, "minecraft", "options.txt"), []byte("private"))
 	putPrism(t, filepath.Join(f.mods, "a.jar"), fabricJar(t, "one", "26.3"))

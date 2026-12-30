@@ -191,14 +191,90 @@ window.addEventListener('load',async()=>{
 });
 """
     return (page.replace('<script src="/art.js"></script>', '')
+            .replace('<script src="/prism-library.js"></script>',
+                     '<script>' + (HOST / 'prism-library.js').read_text() + '</script>')
             .replace('<script src="/profile-check.js"></script>',
                      '<script>' + check + '\n;' + HELPERS + script + '</script>')).encode()
+
+
+def prism():
+    host = (HOST / 'host.html').read_text()
+    dialog = host[host.index('<dialog id="modCentre"'):].split('</dialog>', 1)[0] + '</dialog>'
+    scripts = [(HOST / file).read_text() for file in ('prism-library.js', 'prism.js', 'navigation.js')]
+    script = HELPERS + r"""
+const instance={name:'Hills',id:'A',minecraft:'1.21',loader:'NeoForge 21.1',lastPlayed:1700000000,playTime:3661};
+const other={...instance,name:'Other',id:'B',lastPlayed:0};
+let calls=[],late,locked='',accept=false;
+window.confirm=()=>accept;
+const picture=document.createElement('canvas').toDataURL().split(',')[1];
+const file={name:'Dawn.png',id:'opaque',enabled:true,modified:1643511111,size:2131};
+async function call(action,{ID,Players}){
+ const fields=JSON.parse(Players);
+ calls.push({ID,...fields});
+ expect(action==='prismTools','unexpected bridge');
+ if(ID==='list')return {profiles:[other,instance]};
+ if(ID==='inspect')return {profile:fields.Instance==='A'?instance:other,revision:'abc',locked,mods:[]};
+ if(ID==='files'){
+  if(fields.section==='worlds')return new Promise(resolve=>late=()=>resolve({files:[{...file,name:'Other world'}]}));
+  if(fields.section==='screenshots')return {files:[file]};
+  return {files:[{...file,name:'<img>'+'x'.repeat(160)+'.zip'}]};
+ }
+ if(ID==='picture')return {png:picture};
+ if(ID==='pack'||ID==='launch')return {};
+ throw Error('Unexpected call');
+}
+(async()=>{
+ initPrismTools();
+ showMods('prism');
+ const panel=el('prismTools'),find=q=>panel.querySelector(q),tab=section=>find('[data-section='+section+']');
+ const pick=find('select'),dialog=el('modCentre');
+ await wait(()=>find('.prHero').offsetWidth&&!pick.disabled);
+ expect(pick.value==='A'&&find('.prHero').textContent.includes('Last played')&&find('.prHero').textContent.includes('NeoForge'),'recent instance');
+ expect(!calls.some(c=>c.ID==='files'),'eager reads');
+ const launch=find('[data-do=launch]');
+ launch.click();
+ expect(!calls.some(c=>c.ID==='launch'),'launched without consent');
+ accept=true;
+ launch.click();
+ await wait(()=>!launch.disabled);
+ expect(calls.at(-1).ID==='launch'&&calls.at(-1).Revision==='abc'&&calls.at(-1).Confirm,'launch confirmation');
+ tab('worlds').click();
+ tab('screenshots').click();
+ await wait(()=>find('.prRow button'));
+ late();
+ find('.prRow button').click();
+ await wait(()=>find('.prViewer img'));
+ expect(document.activeElement.textContent==='Close preview'&&calls.at(-1).file==='opaque','preview ID and focus');
+ find('.prViewer button').click();
+ expect(!find('.prViewer img')&&document.activeElement.textContent==='Preview','close preview');
+ tab('shaders').click();
+ await wait(()=>find('.prRow button'));
+ expect(!find('.prRow img')&&find('.prRow b').textContent.startsWith('<img>'),'filename injection');
+ fits(dialog);
+ fits(find('.prRows'));
+ find('.prRow button').click();
+ await wait(()=>calls.some(c=>c.ID==='pack')&&!pick.disabled);
+ const q=calls.find(c=>c.ID==='pack');
+ expect(q.confirm&&q.instance==='A'&&q.section==='shaders'&&q.file==='opaque'&&!q.enabled,'save');
+ locked='Close Prism first.';
+ chooseProfile(pick,'B');
+ await wait(()=>!pick.disabled&&find('.prHero').textContent.includes('Other'));
+ expect(tab('mods').getAttribute('aria-pressed')==='true','stale tab');
+ tab('resources').click();
+ await wait(()=>find('.prRow button'));
+ expect(find('.prRow button').disabled&&find('[data-form=memory] button').disabled,'lock');
+ fits(dialog);
+ report('ok');
+})().catch(e=>report(String(e)+' '+e.lineNumber));
+"""
+    return (host[:host.index('</head>')].replace("default-src 'none';", "default-src 'none'; connect-src 'self';")
+            + '</head><body>' + dialog + '<script>' + '\n;'.join(scripts + [script]) + '</script>').encode()
 
 
 class ProfileCheck(unittest.TestCase):
     @unittest.skipUnless(shutil.which('firefox'), 'Firefox required')
     def test_browser(self):
-        pages, results = {'/check': html(), '/workshop': workshop()}, queue.Queue()
+        pages, results = {'/check': html(), '/workshop': workshop(), '/prism': prism()}, queue.Queue()
 
         class Fixture(BaseHTTPRequestHandler):
             def log_message(self, *args):
@@ -209,7 +285,7 @@ class ProfileCheck(unittest.TestCase):
                     return self.send_error(404)
                 self.send_response(200)
                 self.send_header('Content-Type', 'text/html; charset=utf-8')
-                self.send_header('Content-Security-Policy', "default-src 'self' 'unsafe-inline'")
+                self.send_header('Content-Security-Policy', "default-src 'self' 'unsafe-inline'; img-src 'self' data:")
                 self.end_headers()
                 self.wfile.write(pages[self.path])
 
@@ -223,7 +299,8 @@ class ProfileCheck(unittest.TestCase):
         server = self.enterContext(ThreadingHTTPServer(('127.0.0.1', 0), Fixture))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.shutdown)
-        for url, width in (('/check', 390), ('/check', 1220), ('/workshop', 390), ('/workshop', 1220)):
+        for url, width in (('/check', 390), ('/check', 1220), ('/workshop', 390), ('/workshop', 1220),
+                           ('/prism', 320), ('/prism', 1220)):
             with self.subTest(url=url, width=width), tempfile.TemporaryDirectory() as work:
                 # Allow real file reads and asynchronous details events to complete.
                 with subprocess.Popen(['firefox', '--headless', '--no-remote', '--profile', work,

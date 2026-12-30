@@ -46,7 +46,7 @@ var savedJS string
 //go:embed navigation.js
 var navigationJS string
 
-var extras = savedJS + "\n;" + navigationJS + "\n;" + prismJS + "\n;" + sourcesJS + "\n;" + exportJS + "\n;" + terrariaJS + "\n;" + nightsJS + "\n;" + modsJS + "\n;" + trialsJS + "\n;" + backupsJS + "\n;" + storyJS + "\n;"
+var extras = savedJS + "\n;" + navigationJS + "\n;" + prismLibraryJS + "\n;" + prismJS + "\n;" + sourcesJS + "\n;" + exportJS + "\n;" + terrariaJS + "\n;" + nightsJS + "\n;" + modsJS + "\n;" + trialsJS + "\n;" + backupsJS + "\n;" + storyJS + "\n;"
 
 type app struct {
 	gate      sync.Mutex

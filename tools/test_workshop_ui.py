@@ -21,8 +21,8 @@ const mods = [
   {id:'mod3', name:'Fast lighting', file:'fast.jar',version:'3.0', enabled:false}
 ];
 const instance = {id:'hills', name:'My hills', minecraft:'26.3', loader:'fabric',loader_version:'0.20.1',
-  revision:cfg, minimum:'512', maximum:'4096', override:false, mods};
-const listing = {instances:[{...instance, id:'old', name:'Old world',loader:'forge'},instance],
+  revision:cfg, playRevision:'f'.repeat(64), lastPlayed:1735700400000, playTime:8190, minimum:'512', maximum:'4096', override:false, mods};
+const listing = {instances:[{...instance, id:'old', name:'Old world',loader:'forge',lastPlayed:0},instance],
   skipped:1,locked:''};
 const inspected = {name:'My hills', minecraft:'26.3', loader:'0.20.1', revision, mods:[
   {...mods[0], id:'side1', side:'both',fixed:false,sharedDependency:true,available:false},
@@ -78,6 +78,10 @@ window.fetch = async (path, options) => {
   if (path!=='/api/workshop') throw Error('unexpected endpoint');
   if (!data.action) return ok(listing);
   if (data.action==='inspect') return ok(inspected);
+  if (data.action==='files') return ok({files:data.section==='worlds'?[]:[
+    {id:'token',name:'<img> Night.zip',enabled:true,size:123456,modified:1711000000}
+  ],skipped:1});
+  if (data.action==='pack') return ok({ok:true});
   if (['memory','mod','duplicate','play'].includes(data.action)) {
     if (data.action==='play' && fail) return {ok:false,json:async()=>({error:'Install native Prism Launcher.'})};
     return ok({ok:true});
@@ -117,6 +121,26 @@ CHECK = r"""
   const last = action=>calls.filter(c=>c.action===action).at(-1);
   await flush();
   assert(get('instance').value==='hills' && calls.length===2 && last('inspect').instance==='hills','initial load');
+  const panel = async key=>{document.querySelector('[data-section='+key+']').click();await flush();};
+  assert(get('prismHero').textContent.includes('Last played') && get('prismHero').textContent.includes('16'),'play history');
+  await panel('worlds');
+  assert(get('workspace').hidden && get('prismPanels').textContent.includes('No worlds found'),'empty panel');
+  await panel('resources');
+  assert(!document.querySelector('.prRows img') && document.querySelector('.prRow b').textContent.includes('<img>'),'file name as text');
+  const search=document.querySelector('.prFiles input');
+  await change(search,'not there','input');
+  assert(!document.querySelector('.prRow'),'filter packs');
+  await change(search,'Night','input');
+  window.confirm=()=>false;
+  document.querySelector('.prRow button').click();
+  assert(!last('pack'),'pack requires confirmation');
+  window.confirm=()=>true;
+  document.querySelector('.prRow button').click();
+  await flush();
+  assert(last('pack')?.confirm && last('pack').file==='token' && last('pack').revision===cfg &&
+    !last('pack').enabled && last('pack').section==='resources' && !last('pack').name,'opaque file and revision');
+  fits();
+  await panel('mods');
   assert(rows().length===3 && !document.querySelector('.mod img'),'display mod labels as text');
   assert(rows()[1].querySelector('select').disabled && rows()[2].querySelector('select').disabled,'fixed sides');
   assert(get('needed').textContent.includes('1') && rows()[0].textContent.includes('Shared library'),'local metadata');
@@ -131,7 +155,10 @@ CHECK = r"""
   assert(rows().length===1 && rows()[0].textContent.includes('Core'),'needs JAR');
   await change(get('filterBy'),'all');
   await change(get('instance'),'old');
-  assert(get('draft').hidden && get('play').disabled && get('addMods').disabled,'unsupported loader');
+  assert(get('draft').hidden && !get('play').disabled && get('addMods').disabled,'play without export');
+  await click('play');
+  assert(get('confirm').open && get('confirmTitle').textContent.includes('Old world'),'confirm other loader');
+  await click('cancel');
   await change(get('instance'),'hills');
   await click('play');
   assert(!last('play') && get('confirm').open && get('confirmText').textContent.includes('trust'),'confirm play');
@@ -326,6 +353,8 @@ class WorkshopBrowser(unittest.TestCase):
                 art = (RUNTIME / 'preview/art.js').read_text()
                 html = PAGE.read_text().replace('<script src="/art.js"></script>',
                                                 f"<script>{art}\n{FIXTURE}</script>")
+                library = (RUNTIME / 'web/prism-library.js').read_text()
+                html = html.replace('<script src="/prism-library.js"></script>', f"<script>{library}</script>")
                 html = html.replace("</body>", f"<script>{CHECK}</script></body>")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")

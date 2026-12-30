@@ -113,6 +113,11 @@ function setupNavigation(){
       el("toolNav").querySelector("summary").focus();
     }
   });
+  el("openPrism").onclick=()=>{
+    el("toolNav").open=false;
+    el("toolNav").querySelector("summary").focus();
+    showMods("prism");
+  };
   el("manageMods").onclick=el("findPack").onclick=findPack;
   el("differentPack").onclick=()=>{if(active)return;el("world").value="";el("name").value="";showWorld();findPack()};
   el("closeMods").onclick=()=>el("modCentre").close();

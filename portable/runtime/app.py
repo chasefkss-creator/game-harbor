@@ -36,6 +36,7 @@ PAGES = {route: ROOT/name for route, name in {
     "/game-night.js":"web/game-night.js", "/share.js":"web/share.js", "/play":"web/play.html",
     "/safe-copy":"web/safe-copy.html", "/backups":"web/backups.html", "/backups.js":"web/backups.js", "/story":"web/story.html", "/friends":"web/people.html", "/invite":"access.html", "/help":"connection.html", "/minecraft":"minecraft.html",
     "/terraria":"terraria.html", "/games":"games.html", "/packs":"web/packs.html", "/workshop":"web/workshop.html",
+    "/prism-library.js":"web/prism-library.js",
     "/integrations":"web/integrations.html", "/bedrock":"bedrock.html"}.items()}
 GUEST_PAGES = {"/story", "/friends", "/harbor", "/art.js", "/harbor.js", "/gale.js", "/valheim.js", "/dedicated.js", "/game-night.js", "/share.js", "/play"}
 
@@ -494,12 +495,12 @@ class GameHarbor:
             import steam_workshop
             return steam_workshop.handle(body)
         if path == "/api/mods":
-            if scope != "local" or not post:
+            if not owner or scope != "local" or not post:
                 raise PermissionError()
             import mod_library
             return mod_library.handle(h, body)
         if path == "/api/workshop":
-            if scope != "local":
+            if not owner or scope != "local":
                 raise PermissionError()
             import workshop
             return workshop.handle(h, body)

@@ -1,5 +1,6 @@
 """Owner-only Prism client settings. Never run JARs or touch a server install."""
 from contextlib import contextmanager
+import base64
 import fcntl
 import hashlib
 import json
@@ -14,6 +15,8 @@ import time
 import tomllib
 import uuid
 
+import story_photos
+
 INSTANCES = Path.home().resolve() / ".local/share/PrismLauncher/instances"
 BACKUPS = Path.home().resolve() / ".local/state/game-harbor/prism-backups"
 PROC = Path("/proc")
@@ -22,7 +25,10 @@ MEMORY = ("OverrideMemory", "MinMemAlloc", "MaxMemAlloc")
 PACK_KEYS = ("ManagedPack", "ManagedPackID", "ManagedPackName", "ManagedPackType",
              "ManagedPackVersionID", "ManagedPackVersionName", "iconKey")
 LOADERS = {"net.fabricmc.fabric-loader": "fabric", "net.minecraftforge": "forge",
-           "net.neoforged": "neoforge", "org.quiltmc.quilt-loader": "quilt"}
+           "net.minecraftforge.forge": "forge", "net.neoforged": "neoforge",
+           "net.neoforged.neoforge": "neoforge", "org.quiltmc.quilt-loader": "quilt"}
+SECTIONS = {"resources": "resourcepacks", "shaders": "shaderpacks",
+            "worlds": "saves", "screenshots": "screenshots"}
 COPY_LIMIT = 1536 * 1024 * 1024
 DIR_FLAGS = os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW
 READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
@@ -115,7 +121,7 @@ def _config(data, changes=None):
             end = i
             break
         key, sep, value = line.strip().partition("=")
-        if sep and key in (*MEMORY, *PACK_KEYS, "name", "InstanceType"):
+        if sep and key in (*MEMORY, *PACK_KEYS, "name", "InstanceType", "lastLaunchTime", "totalTimePlayed"):
             if key in values:
                 raise ValueError("Duplicate Prism setting.")
             values[key] = value
@@ -149,8 +155,8 @@ def _metadata(path):
     return result
 
 
-def _mods(directory):
-    for name in os.listdir(directory):
+def _mods(directory, names=None):
+    for name in os.listdir(directory) if names is None else names:
         if not name.endswith((".jar", ".jar.disabled")) or not name.isprintable():
             continue
         try:
@@ -163,19 +169,25 @@ def _mods(directory):
 
 def _version(directory):
     try:
-        components = json.loads(_read(directory, "mmc-pack.json")[0])["components"]
+        raw, info = _read(directory, "mmc-pack.json", 2 << 20)
+        components = json.loads(raw)["components"]
         parts = []
         minecraft = loader = loader_version = ""
         for c in components:
+            if c.get("disabled"):
+                continue
             if c["uid"] == "net.minecraft":
-                minecraft = str(c["version"])
+                minecraft = c["version"]
                 parts.insert(0, "Minecraft " + minecraft)
             if c["uid"] in LOADERS:
+                if loader and LOADERS[c["uid"]] == "fabric":
+                    continue
                 loader = LOADERS[c["uid"]]
                 loader_version = str(c["version"])
                 parts.append(str(c.get("cachedName", loader.title())) + " " + loader_version)
-        return dict(version=" · ".join(parts), minecraft=minecraft, loader=loader, loader_version=loader_version)
-    except (OSError, ValueError, TypeError, KeyError):
+        return dict(version=" · ".join(parts), minecraft=minecraft, loader=loader,
+                    loader_version=loader_version, manifest=_token("mmc-pack.json", info))
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
         return dict(version="", minecraft="", loader="", loader_version="")
 
 
@@ -185,25 +197,37 @@ def game_folder(instance):
     return hidden if os.path.lexists(hidden) else plain
 
 
+def _number(value):
+    return int(value) if re.fullmatch("[0-9]{1,14}", value) else 0
+
+
 def _instance(name):
     path = INSTANCES / name
     with _directory(path) as directory:
         raw, info = _read(directory, "instance.cfg")
         cfg = _config(raw)
         version = _version(directory)
-    mods = []
+    mods, linked = [], 0
     try:
         with _directory(game_folder(path) / "mods") as directory:
             metadata = _metadata(game_folder(path) / "mods")
-            for filename, token in _mods(directory):
+            names = [n for n in os.listdir(directory) if n.lower().endswith((".jar", ".jar.disabled"))]
+            for filename, token in _mods(directory, names):
                 jar = filename.removesuffix(".disabled")
                 title, release = metadata.get(jar, ("", ""))
                 mods.append(dict(id=token, file=jar, name=title or jar[:-4],
                                  version=release, enabled=filename == jar))
+            linked = len(names) - len(mods)
     except FileNotFoundError:
         pass
+    revision = _token("instance.cfg", info)
+    snapshot = [name, revision, version.pop("manifest", ""), sorted(m["id"] for m in mods)]
+    playable = version["minecraft"] and not linked and cfg.get("InstanceType", "OneSix") == "OneSix"
     return dict(id=name, name=cfg.get("name") or name, **version,
-                revision=_token("instance.cfg", info), override=cfg.get("OverrideMemory") == "true",
+                lastPlayed=_number(cfg.get("lastLaunchTime", "")), playTime=_number(cfg.get("totalTimePlayed", "")),
+                hasIcon=bool(cfg.get("iconKey")), linked=linked,
+                playRevision=hashlib.sha256(json.dumps(snapshot).encode()).hexdigest() if playable else "",
+                revision=revision, override=cfg.get("OverrideMemory") == "true",
                 minimum=cfg.get("MinMemAlloc", ""), maximum=cfg.get("MaxMemAlloc", ""),
                 mods=sorted(mods, key=lambda m: m["name"].casefold()))
 
@@ -214,7 +238,7 @@ def listing():
         with _directory(INSTANCES) as directory:
             names = sorted(os.listdir(directory), key=str.casefold)
         for name in names:
-            if name.startswith(".") or not name.isprintable():
+            if name.startswith((".", "-", "_")) or not name.isprintable() or any(c in name for c in "\\:"):
                 continue
             try:
                 instances.append(_instance(name))
@@ -223,6 +247,105 @@ def listing():
     except (OSError, ValueError):
         return dict(instances=[], skipped=0, locked="Prism’s instances folder isn’t available.")
     return dict(instances=instances, skipped=skipped, locked=_busy())
+
+
+def _png(folder, name, token=None):
+    # Keep only still-image data. Drop text, embedded profiles and other metadata.
+    raw, info = _read(folder, name, (12 << 20) if token else (256 << 10))
+    if token and _token(name, info) != token:
+        raise ValueError
+    parts = story_photos._parts(raw)
+    kind, header = next(parts)
+    if kind != b"IHDR" or len(header) != 13:
+        raise ValueError
+    width, height = int.from_bytes(header[:4]), int.from_bytes(header[4:8])
+    limit = 8192 if token else 512
+    if not (0 < width <= limit and 0 < height <= limit and width * height <= 16 << 20):
+        raise ValueError
+    image = [story_photos.SIGNATURE, story_photos._chunk(kind, bytes(header))]
+    pixels = False
+    for kind, data in parts:
+        if kind == b"IDAT" and data:
+            pixels = True
+        if kind in (b"PLTE", b"tRNS", b"IDAT", b"IEND"):
+            image.append(story_photos._chunk(kind, bytes(data)))
+    if not pixels:
+        raise ValueError
+    return dict(png=base64.b64encode(b"".join(image)).decode())
+
+
+def _files(folder, section):
+    rows, skipped = [], 0
+    pack = section in ("resources", "shaders")
+    with os.scandir(folder) as entries:
+        for i, entry in enumerate(entries):
+            if i >= 2048:
+                raise ValueError("Too many files in this folder. Keep up to 2,048.")
+            name = entry.name
+            if name.startswith(".") or not name.isprintable():
+                continue
+            if pack and not name.lower().endswith((".zip", ".zip.disabled")):
+                continue
+            if section == "screenshots" and not name.lower().endswith(".png"):
+                continue
+            try:
+                info = entry.stat(follow_symlinks=False)
+                if section == "worlds" and stat.S_ISDIR(info.st_mode):
+                    child = os.open(name, DIR_FLAGS, dir_fd=folder)
+                    try:
+                        if os.fstat(child).st_uid != os.getuid():
+                            raise ValueError
+                        info = os.stat("level.dat", dir_fd=child, follow_symlinks=False)
+                    finally:
+                        os.close(child)
+                elif section == "worlds" and not stat.S_ISLNK(info.st_mode):
+                    continue
+                if not _regular(info) or (pack and info.st_size > 256 << 20):
+                    raise ValueError
+            except FileNotFoundError:
+                continue
+            except (ValueError, OSError):
+                skipped += 1
+                continue
+            rows.append(dict(id=_token(name, info), name=name, size=info.st_size,
+                             modified=int(info.st_mtime), enabled=not (pack and name.lower().endswith(".disabled"))))
+    return dict(files=rows, skipped=skipped)
+
+
+def browse(instance, action, body):
+    path = INSTANCES / instance
+    try:
+        with _directory(path) as folder:
+            cfg = _config(_read(folder, "instance.cfg")[0])
+    except (ValueError, OSError):
+        raise ValueError("Choose an available Prism instance.") from None
+    try:
+        if action == "icon":
+            key = cfg.get("iconKey", "")
+            if not re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9 _+-]{0,99}", key):
+                return dict(png="")
+            with _directory(INSTANCES.parent / "icons") as icons:
+                return _png(icons, key + ".png")
+        section = "screenshots" if action == "picture" else body["section"]
+        if not isinstance(section, str) or section not in SECTIONS:
+            raise ValueError
+        with _directory(game_folder(path) / SECTIONS[section]) as folder:
+            result = _files(folder, section)
+            if action == "files":
+                return result
+            for row in result["files"]:
+                if row["id"] == body["file"]:
+                    return _png(folder, row["name"], row["id"])
+    except FileNotFoundError:
+        if action == "files":
+            return dict(files=[], skipped=0)
+    except (ValueError, OSError):
+        pass
+    if action == "icon":
+        return dict(png="")
+    if action == "picture":
+        raise ValueError("Couldn’t preview this PNG. Refresh and choose a screenshot up to 12 MiB.")
+    raise ValueError("Can’t read this folder. Check for links, permissions or more than 2,048 files.")
 
 
 def _backup(instance, filename, original, token):
@@ -416,6 +539,17 @@ def _edit(instance, body):
                         raise ValueError("Mod already has that setting.")
                     return _commit(mods, instance, filename, token, destination=target)
                 raise ValueError("Mod changed or missing. Refresh before editing.")
+        if body.get("action") == "pack" and type(body.get("enabled")) is bool:
+            section = body["section"]
+            if section not in ("resources", "shaders"):
+                raise ValueError("Choose a resource pack or shader.")
+            with _directory(game_folder(path) / SECTIONS[section]) as packs:
+                for row in _files(packs, section)["files"]:
+                    if row["id"] == body["file"] and row["enabled"] != body["enabled"]:
+                        name = row["name"]
+                        target = name[:-len(".disabled")] if body["enabled"] else name + ".disabled"
+                        return _commit(packs, instance, name, row["id"], destination=target)
+            raise ValueError("This pack changed. Refresh and try again.")
         raise ValueError("Unknown Prism change.")
 
 
@@ -431,7 +565,7 @@ def handle(body):
         try:
             saved = _edit(name, body)
         except FileExistsError:
-            raise ValueError("Destination already exists. Neither mod was replaced.") from None
+            raise ValueError("Destination already exists. Nothing was replaced.") from None
         except OSError:
             raise ValueError("Check Prism file access, available space and running games. Refresh before retrying.") from None
         return saved if isinstance(saved, dict) else dict(backup=saved)

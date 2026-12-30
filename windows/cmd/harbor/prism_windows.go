@@ -56,7 +56,7 @@ var (
 
 	prismPackKeys = []string{"ManagedPack", "ManagedPackID", "ManagedPackName", "ManagedPackType",
 		"ManagedPackVersionID", "ManagedPackVersionName", "iconKey"}
-	prismOtherKeys = []string{"OverrideMemory", "MinMemAlloc", "MaxMemAlloc", "name", "InstanceType"}
+	prismOtherKeys = []string{"OverrideMemory", "MinMemAlloc", "MaxMemAlloc", "name", "InstanceType", "lastLaunchTime", "totalTimePlayed"}
 
 	errPrismChanged = errors.New("This profile changed. Refresh it and try again.")
 	errPrismName    = errors.New("Use 1–48 letters, numbers, spaces, plus signs, underscores or hyphens.")
@@ -79,10 +79,10 @@ var (
 )
 
 type prismRequest struct {
-	Job, Instance, Revision, Mod, Name, File, Plan string
-	Minimum, Maximum                               int
-	Enabled, Override                              *bool
-	Confirm                                        bool
+	Job, Instance, Revision, Mod, Name, File, Plan, Section string
+	Minimum, Maximum                                        int
+	Enabled, Override                                       *bool
+	Confirm                                                 bool
 }
 
 type prismPlan struct {
@@ -118,7 +118,7 @@ func (a *app) prismTools(op, raw string) (any, error) {
 	}
 	decoder := json.NewDecoder(strings.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	if len(raw) > 8192 || decoder.Decode(&q) != nil {
+	if len(raw) > 8192 || decoder.Decode(&q) != nil || decoder.Decode(new(any)) != io.EOF {
 		return nil, errors.New("Check your Prism selection and try again.")
 	}
 	home := a.home
@@ -135,11 +135,13 @@ func (a *app) prismTools(op, raw string) (any, error) {
 		return job(20*time.Second, func(context.Context) (any, error) { return prismProfiles() })
 	case "inspect":
 		return job(time.Minute, func(context.Context) (any, error) { return inspectPrism(q.Instance) })
+	case "files", "picture", "icon":
+		return job(time.Minute, func(context.Context) (any, error) { return browsePrism(op, q) })
 	case "downloads":
 		return job(20*time.Second, func(context.Context) (any, error) { return listPrismDownloads() })
 	case "local":
 		return job(5*time.Minute, func(ctx context.Context) (any, error) { return reviewPrismDownload(ctx, q) })
-	case "add", "duplicate", "memory", "toggle", "launch":
+	case "add", "duplicate", "memory", "toggle", "launch", "pack":
 		if !q.Confirm {
 			return nil, errors.New("Confirm the change first.")
 		}
@@ -439,8 +441,7 @@ func openPrismInstance(id string) (string, *os.Root, *os.Root, error) {
 	return dir, root, instance, nil
 }
 
-// openPrismMods returns nil without an error when there is no mods folder.
-func openPrismMods(instance *os.Root) (*os.Root, string, error) {
+func openPrismGame(instance *os.Root) (*os.Root, string, error) {
 	game := ""
 	for _, name := range []string{"minecraft", ".minecraft"} {
 		if _, err := instance.Lstat(name); err == nil {
@@ -456,8 +457,14 @@ func openPrismMods(instance *os.Root) (*os.Root, string, error) {
 		return nil, "", nil
 	}
 	folder, err := openPrismChild(instance, game)
-	if err != nil {
-		return nil, "", err
+	return folder, game, err
+}
+
+// openPrismMods returns nil without an error when there is no mods folder.
+func openPrismMods(instance *os.Root) (*os.Root, string, error) {
+	folder, game, err := openPrismGame(instance)
+	if err != nil || folder == nil {
+		return nil, game, err
 	}
 	defer folder.Close()
 	mods, err := openPrismChild(folder, "mods")
@@ -575,6 +582,11 @@ func editPrism(home, op string, q prismRequest) (any, error) {
 	}
 	saved := ""
 	switch {
+	case op == "pack" && q.Enabled != nil:
+		saved, err = togglePrismPack(home, dir, instance, q)
+		if err != nil {
+			return nil, err
+		}
 	case op == "memory" && q.Override != nil:
 		changes := [][2]string{{"OverrideMemory", "false"}}
 		if *q.Override {
@@ -1338,7 +1350,7 @@ func launchPrism(q prismRequest) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.revision != q.Revision {
+	if s.revision != q.Revision || s.linked != 0 {
 		return nil, errPrismChanged
 	}
 	return map[string]any{"launched": true}, prismStart(q.Instance)
