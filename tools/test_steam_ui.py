@@ -130,9 +130,19 @@ function report(verdict) {
 
 
 class SteamBrowser(unittest.TestCase):
+    def page(self):
+        source = (WEB / 'host.html').read_text()
+        style = source.split('<style>', 1)[1].split('</style>', 1)[0]
+        panel = '<section id="dedicated"' + source.split('<section id="dedicated"', 1)[1].split('</section>', 1)[0] + '</section>'
+        script = (WEB / 'dedicated.js').read_text()
+        html = (f'<!doctype html><style>{style}</style><main id="create" class="settings">{panel}</main>'
+                f'<script>{FIXTURE}\n{script}\n{CHECK}</script>')
+        return html
+
     @unittest.skipUnless(shutil.which("firefox"), "Firefox required")
     def test_steam(self):
         results = queue.Queue()
+        page = self.page
 
         class Fixture(BaseHTTPRequestHandler):
             def log_message(self, *args):
@@ -141,12 +151,7 @@ class SteamBrowser(unittest.TestCase):
             def do_GET(self):
                 if self.path != '/steam':
                     return self.send_error(404)
-                source = (WEB / 'host.html').read_text()
-                style = source.split('<style>', 1)[1].split('</style>', 1)[0]
-                panel = '<section id="dedicated"' + source.split('<section id="dedicated"', 1)[1].split('</section>', 1)[0] + '</section>'
-                script = (WEB / 'dedicated.js').read_text()
-                html = (f'<!doctype html><style>{style}</style><main id="create" class="settings">{panel}</main>'
-                        f'<script>{FIXTURE}\n{script}\n{CHECK}</script>')
+                html = page()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Security-Policy", "default-src 'self' 'unsafe-inline'")

@@ -55,14 +55,15 @@ func pause(ctx context.Context, d time.Duration) bool {
 
 // bridge connects one accepted invite to the game on this PC.
 type bridge struct {
-	cancel   context.CancelFunc
-	wg       sync.WaitGroup
-	guest    bool
-	pace     pace
-	listener net.Listener
-	ports    []*gamePort
-	queue    chan datagram
-	held     atomic.Int64 // bytes in queue
+	localReady func() bool
+	cancel     context.CancelFunc
+	wg         sync.WaitGroup
+	guest      bool
+	pace       pace
+	listener   net.Listener
+	ports      []*gamePort
+	queue      chan datagram
+	held       atomic.Int64 // bytes in queue
 
 	mu    sync.Mutex
 	state string
@@ -165,8 +166,13 @@ func (c *Client) syncBridges(l login, s *Screen, asked time.Time) {
 		}
 		keep[i.ID] = true
 		if c.streams[i.ID] == nil {
-			ctx, cancel := context.WithCancel(context.Background())
-			b := &bridge{cancel: cancel, guest: dest == "", pace: normalPace}
+			parent := context.Background()
+			var ready func() bool
+			if w := c.lan.world; w != nil && dest != "" && i.Room.Session == w.room.Session {
+				parent, ready = w.ctx, w.check
+			}
+			ctx, cancel := context.WithCancel(parent)
+			b := &bridge{cancel: cancel, guest: dest == "", pace: normalPace, localReady: ready}
 			if e := b.open(i.Room.Game, dest); e != nil {
 				b.close()
 				s.bridgeProblem(n, "The game connection is busy on this PC. Close other games and retry.")
@@ -359,6 +365,10 @@ func (b *bridge) connectGame(ctx context.Context, l login, id, dest string, loca
 			return true
 		}
 		defer local.Close()
+		// Recheck after dial, before handing any guest data to a reused port.
+		if ctx.Err() != nil || b.localReady != nil && !b.localReady() {
+			return true
+		}
 		if _, e = local.Write(first[:]); e != nil {
 			b.set(linkOffline)
 			return true

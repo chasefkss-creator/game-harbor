@@ -10,6 +10,7 @@ const statusText = value=>String(value);
 const esc = value => String(value);
 const when = value => String(value);
 const inviteButton = ()=>{};
+const inviteActions = ()=>'<button data-invite>Copy invite</button>';
 const gameCalls = [];
 async function call(name, params) {
   const data = JSON.parse(params.Players);
@@ -71,6 +72,50 @@ CHECK = r"""
     assert(gameCalls.at(-1)[0]==='stop' && field('stop').disabled,'stop request accepted once');
     box.remove();
   }
+  for(const id of ['palworld','zomboid']){
+    const box=document.createElement('div');
+    document.body.append(box);
+    renderDedicated(box,id);
+    await flush();
+    box.querySelector('[name=room]').value='Old';
+    if(id==='zomboid')box.querySelector('[name=mods]').value='123 | Other';
+    box.querySelector('[data-recommended]').click();
+    await flush();
+    const [save,start]=gameCalls.slice(-2);
+    assert(save[0]==='save' && !save[1].ID && save[1].Name!=='Old' && save[1].Preset==='standard' &&
+      !save[1].Mods.length && save[1].Settings.players===8 && start[0]==='start' && start[1].ID==='one','Windows defaults '+id);
+    box.remove();
+    feed.games.find(g=>g.id===id).presets=['standard','hard'];
+    dedicatedPanel.show(id);
+    await flush();
+    $('dsMods').value='123 | Other';
+    $('dsNetwork').value='online';
+    $('dsRecommended').click();
+    await flush();
+    const body=calls.at(-1).body;
+    assert(body.action==='start' && body.game===id && !body.id && !body.host && body.network==='lan' &&
+      body.preset==='standard' && !body.mods.length,'Linux defaults '+id);
+    const room={game:id,location:'local',name:body.name,id:'fresh',status:'running',hours:0,preset:'standard',network:'lan'};
+    feed.rooms=[room];
+    $('dsRetry').click();
+    await flush();
+    assert(!$('dsInviteStep').hidden && $('dsRecommended').hidden,'invite step');
+    $('dsInviteStep').click();
+    assert(document.activeElement.hasAttribute('data-invite'),'invite focus');
+    room.status='failed';
+    room.message='No memory';
+    $('dsRetry').click();
+    await flush();
+    assert($('dsQuickNote').textContent.includes('No memory'),'failed start');
+    feed.rooms=[];
+    feed.games.find(g=>g.id===id).installed=false;
+    $('dsRetry').click();
+    await flush();
+    assert($('dsRecommended').disabled && !$('dsInstall').hidden,'missing install');
+    feed.games.find(g=>g.id===id).installed=true;
+  }
+  dedicatedPanel.show('');
+  feed.games[0].presets=['normal','hard'];
   feed.games[0].settings={startMonth:['Start month',1,12,7],pvp:['PVP',0,1,0]};
   feed.rooms=[{game:'zomboid',id:'one',status:'stopped',name:'Weekend',hours:1,preset:'normal',network:'lan',
     settings:{startMonth:5,pvp:0},mods:[{workshop:'123',id:'Demo'}]}];
@@ -87,7 +132,7 @@ CHECK = r"""
   await flush();
   const draft=calls.at(-1).body;
   assert(draft.action==='profile' && draft.id==='one' && draft.settings.pvp===0 && draft.settings.startMonth===5,'profile body');
-  assert(gameCalls.filter(([key])=>key==='start').length===2,'only explicit startup');
+  assert(gameCalls.filter(([key])=>key==='start').length===4,'only explicit startup');
 })().then(()=>report('ok'),err=>report(String(err)+' at '+err.lineNumber));
 function report(verdict) {
   const xhr=new XMLHttpRequest();

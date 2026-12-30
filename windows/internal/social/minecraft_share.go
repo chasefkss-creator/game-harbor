@@ -55,6 +55,11 @@ func (c *Client) shareState(l login, q Request, s *Screen) error {
 		}
 	}
 	verify := c.MinecraftRunning
+	parent := context.Background()
+	if w := c.lan.world; w != nil {
+		parent = w.ctx
+		verify = func(r Room, anyone bool) bool { return anyone && r == w.room && w.check() }
+	}
 	if verify == nil || c.Companion {
 		return nil
 	}
@@ -97,7 +102,7 @@ func (c *Client) shareState(l login, q Request, s *Screen) error {
 	if q.Permanent && s.PermanentAddress == "" {
 		return errNoName
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), mcLifetime)
+	ctx, cancel := context.WithTimeout(parent, mcLifetime)
 	remote, e := l.dial(ctx)
 	if e != nil {
 		cancel()
@@ -156,7 +161,7 @@ func (m *mcShare) listen(remote net.Conn, l login, check func(Room) bool) {
 					m.serveDatagrams(l, id)
 					return
 				}
-				b := bridge{pace: normalPace}
+				b := bridge{pace: normalPace, localReady: func() bool { return check(m.room) }}
 				b.connectGame(m.ctx, l, id, m.room.Address, nil)
 			}()
 		default:

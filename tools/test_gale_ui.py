@@ -81,6 +81,8 @@ window.onerror=(msg,src,line)=>report(msg+" @ "+line);
 const $=id=>document.getElementById(id);
 const esc=s=>String(s);
 const mountServerControls=()=>()=>{};
+const newServerName=base=>base;
+let recommended;
 const calls=[];
 async function call(action,data){
   calls.push(data.ID);
@@ -102,7 +104,10 @@ const feed={
 };
 async function api(path,body){
   calls.push(path);
-  if(path==='/api/valheim' && !body)return feed;
+  if(path==='/api/valheim'){
+    recommended=body;
+    return feed;
+  }
   throw Error('unexpected action');
 }
 function report(verdict){
@@ -128,6 +133,12 @@ CHECK = r"""
   const panel=document.querySelector('[data-gale]');
   if(!enabled){
     assert(!panel && !$('vhStart').disabled,'server creation without manager');
+    if(!win){
+      $('vhNetwork').value='crossplay';
+      $('vhRecommended').click();
+      assert(recommended?.action==='start' && recommended.profile==='plain' && recommended.network==='lan' &&
+        !recommended.id && !recommended.host && !recommended.hours,'fresh local vanilla');
+    }
     return;
   }
   assert(panel && !panel.open,'collapsed initially');

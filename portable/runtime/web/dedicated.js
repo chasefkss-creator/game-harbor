@@ -246,9 +246,39 @@ window.dedicatedPanel = (() => {
     return [...rooms.children].find(element => element.dataset.id === id);
   }
 
+  let lastRecommended='';
+  function recommendedName() {
+    const base = active==='zomboid' ? 'Knox County' : 'Pal Islands';
+    let name=base, n=1;
+    while(data.rooms.some(r=>r.game===active && r.name?.toLowerCase()===name.toLowerCase())) name=base+' '+(++n);
+    return name;
+  }
+  $('dsRecommended').onclick = () => {
+    if (!data?.owner || !state.owner || !game()?.installed || $('dsRecommended').disabled || $('dsQuick').hidden) return;
+    lastRecommended=recommendedName();
+    update({action:'start',game:active,name:lastRecommended,settings:{},mods:[],preset:'standard',hours:0,network:'lan'});
+  };
   function controls() {
+    if (!data) return;
     const current = game();
     const unavailable = windowsSelected() ? !offeredHost(chosenHost.id) : !current?.installed;
+    const live = data.rooms.find(r=>r.game===active && r.location!=='windows' && ['starting','running','stopping'].includes(r.status));
+    const failed=data.rooms.find(r=>r.game===active && r.name===lastRecommended && r.status==='failed');
+    $('dsQuick').hidden = !current || !data.owner || !state.owner || windowsSelected() || !!editing;
+    $('dsRecommended').disabled = sending || !!live || !current?.installed || !!current?.installing || !current?.presets.includes('standard');
+    $('dsQuick').querySelector('h2').textContent=live ? 'Current server' : 'New world on this PC';
+    $('dsQuick').querySelector('p').hidden=!!live;
+    $('dsRecommended').hidden = !!live;
+    $('dsInviteStep').hidden = live?.status !== 'running';
+    $('dsInviteStep').onclick = () => {
+      const card = roomElement(live.id);
+      card?.scrollIntoView({block:'center'});
+      card?.querySelector('[data-invite],summary')?.focus({preventScroll:true});
+    };
+    $('dsQuickNote').textContent = live ? live.name+' · '+(live.status==='running' ? 'Running. Open Your worlds to copy an invite.' : live.message || live.status) :
+      failed ? 'Could not start '+failed.name+'. '+(failed.message || 'Check Your worlds below.') :
+      current?.installing ? 'Wait for installation to finish.' : !current?.installed ? 'Install the dedicated server below first.' :
+      !current.presets.includes('standard') ? 'Standard settings unavailable.' : 'New server · '+recommendedName();
     $('dsStart').disabled = sending || !current?.presets.length || (data.owner && unavailable);
     hostSelect.disabled = sending || !!editing;
     profile.hidden = !data.owner || windowsSelected();
@@ -291,6 +321,7 @@ window.dedicatedPanel = (() => {
     const current = game();
     $('dsLoading').hidden = !!data;
     $('dsContent').hidden = !current;
+    $('dsQuick').hidden=true;
     if (!current) return;
     const stale = renderHosts(current);
     const windows = windowsSelected();

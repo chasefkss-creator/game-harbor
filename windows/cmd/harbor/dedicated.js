@@ -1,4 +1,11 @@
-function mountServerControls(container, game, start, stop, backup) {
+function newServerName(base, profiles) {
+  const used=new Set(profiles.map(p=>p.Name?.toLowerCase()));
+  let name=base, n=1;
+  while(used.has(name.toLowerCase()))name=base+" "+(++n);
+  return name;
+}
+
+function mountServerControls(container, game, start, stop, backup, recommend) {
   const panel = document.createElement("section");
   panel.setAttribute("aria-label", game + " server controls");
   panel.style.cssText = "margin:4px 0 16px;padding:18px;border-radius:16px;background:linear-gradient(115deg,#14283e,#231c43);border:1px solid #435276;overflow-wrap:anywhere";
@@ -28,6 +35,19 @@ function mountServerControls(container, game, start, stop, backup) {
   for (const value of [connection,uptime,duration]) value.style.cssText="font-weight:600;margin:4px 0;font-variant-numeric:tabular-nums;color:#ecedff;user-select:text";
   const [copy,archive]=panel.querySelectorAll("button"),note=panel.querySelector("p");
   panel.querySelector("[data-actions]").prepend(start,stop);
+  const quick=document.createElement("section"), title=document.createElement("h2");
+  const summary=document.createElement("p"), go=document.createElement("button");
+  go.type="button";
+  go.className="nightButton primary";
+  go.dataset.recommended="";
+  go.textContent="Start with recommended settings";
+  go.disabled=true;
+  go.onclick=recommend;
+  quick.className="panel";
+  quick.style.marginBottom="16px";
+  quick.append(title,summary,go);
+  container.prepend(quick);
+  start.classList.remove("primary");
   let selected="", copying=false;
   archive.onclick=async()=>{
     if(copying || !selected) return;
@@ -38,9 +58,16 @@ function mountServerControls(container, game, start, stop, backup) {
     catch(e){note.textContent=String(e);}
     finally{copying=false;archive.disabled=!selected;}
   };
-  return ({profile, busy, stopping, endpoint, started, installed, hint})=>{
+  return ({profile, busy, stopping, endpoint, started, installed, hint, fresh, working})=>{
+    quick.hidden=!!busy;
+    go.disabled=!!working || !installed || !!busy;
+    title.textContent="New world · "+fresh;
+    summary.textContent=!installed ? "Install the dedicated server in Steam first. Use the install button below." :
+      (game==="Valheim" ? "Vanilla · Automatic saves every 30 minutes." : "Standard · 8 players · No mods.")+
+      " Home network · Until stopped. No password. Anyone who can reach the game ports can join. Keep port forwarding off.";
     const code=endpoint?.startsWith("Join code ");
     if (selected!==(profile?.ID || "") && !copying) note.textContent="";
+    if(endpoint && !copying && !note.textContent)note.textContent="Choose Copy invite and send it to your friends.";
     selected=profile?.ID || "";
     name.textContent=profile?.Name || "New world";
     indicator.textContent=stopping ? "Saving…" : endpoint ? "Running" : busy ? "Starting…" : installed ? "Stopped" : "Steam tool needed";
@@ -235,7 +262,14 @@ function renderDedicated(container, id) {
       }catch(e){panel.textContent=String(e);}
     };
   }
-  const draw = mountServerControls(container,zombie?"Project Zomboid":"Palworld",field("start"),field("stop"),ID=>rpc("backup",{ID}));
+  const draw = mountServerControls(container,zombie?"Project Zomboid":"Palworld",field("start"),field("stop"),ID=>rpc("backup",{ID}),()=>{
+    if(working || state?.busy || !state?.installed)return;
+    choose("");
+    field("room").value=freshName();
+    run("start");
+  });
+  const freshName=()=>newServerName(zombie?"Knox County":"Pal Islands",state.profiles);
+  container.querySelector("form").before(status,error);
   field("start").disabled=true;
   function showControls() {
     if (!state) return;
@@ -243,7 +277,7 @@ function renderDedicated(container, id) {
     const port=Number(state.endpoint?.split(":").pop());
     const ports=port ? "UDP "+port+(zombie?" and "+(port+1):" for players, "+(port+1)+" for Steam queries") : "Game Harbor chooses free UDP ports automatically";
     container.querySelector("[data-gameports]").textContent=ports+". Allow the game on private networks if Windows asks.";
-    draw({profile:room,busy:state.busy,stopping:state.status.startsWith("Stopping"),endpoint:state.endpoint,started:state.started,installed:state.installed});
+    draw({profile:room,fresh:freshName(),working,busy:state.busy,stopping:state.status.startsWith("Stopping"),endpoint:state.endpoint,started:state.started,installed:state.installed});
   }
   function update(result) {
     state = result;
@@ -344,6 +378,7 @@ function renderDedicated(container, id) {
       return;
     }
     working = true;
+    showControls();
     try {
       if (action === "status") {
         const first = !state;
@@ -374,15 +409,18 @@ function renderDedicated(container, id) {
       const Settings = Object.fromEntries(fields.map(([key])=>[key,field(key).valueAsNumber]));
       for(const [key] of extra) if(field(key).value!=="") Settings[key]=Number(field(key).value);
       update(await rpc("save",{ID:profile.value,Name:field("room").value.trim(),Hours:Number(field("hours").value),Preset:preset.value,Settings,Mods}));
-      choose(state.id);
+      const savedID=state.id;
+      choose(savedID);
       if (action === "start") {
-        const result = await rpc("start",{ID:profile.value,Recovery:recoveryID});
+        if(!savedID || profile.value!==savedID)throw Error("Reopen your saved world before starting.");
+        const result = await rpc("start",{ID:savedID,Recovery:recoveryID});
         if (result.recovery) reviewInterrupted(result.recovery);
         else update(result);
       } else status.textContent = "Profile saved.";
     } catch (e) { error.textContent = String(e); }
     finally {
       working = false;
+      showControls();
       if (stopRequested) {
         stopRequested = false;
         if (state?.busy && !state.status.startsWith("Stopping")) void run("stop");
