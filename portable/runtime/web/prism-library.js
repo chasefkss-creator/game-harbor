@@ -896,6 +896,14 @@ window.harborPrism = function(header, panels, mods, play, call, write, showCopy,
       if (group.skipped) next.append(node('small',title+' · '+plural(group.skipped,'hidden or unsupported ZIP')+' left out.'));
     }
     if (Object.keys(choices).length) next.append(node('small','Only visible ZIPs up to 256 MiB each. Unpacked folders stay in the original.'));
+    if (plan.memory) {
+      const line = node('label','','prRow'), tick = node('input'), text = node('div');
+      tick.type = 'checkbox';
+      choices.copyMemory = tick;
+      text.append(node('strong','Copy custom memory limits'),node('small',plan.memory.minimum+'–'+plan.memory.maximum+' MiB · Leave unchecked to use Prism defaults.'));
+      line.append(tick,text);
+      next.append(line);
+    }
     const label = node('label','Name of the updated copy'), name = node('input');
     name.type = 'text';
     name.maxLength = 48;

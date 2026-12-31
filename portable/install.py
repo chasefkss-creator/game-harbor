@@ -131,7 +131,14 @@ def menu_path(setup=False):
     return MENU.with_name("game-harbor-local-setup.desktop") if setup else MENU
 
 
-def shortcut(launcher, setup=False):
+def refresh_handlers():
+    # Advertise our own scheme without overriding an explicit user preference.
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        subprocess.run(["/usr/bin/update-desktop-database", str(MENU.parent)], timeout=5,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def shortcut(launcher, setup=False, invites=True):
     menu = menu_path(setup)
     try:
         if menu.is_symlink() or (menu.exists() and not menu.read_text().startswith(MARK + "\n")):
@@ -140,9 +147,12 @@ def shortcut(launcher, setup=False):
             return False
         menu.parent.mkdir(parents=True, exist_ok=True)
         target = str(launcher).replace('%', '%%')
+        protocol = ' %u\nMimeType=x-scheme-handler/gameharbor;' if invites and not setup else ''
         atomic(menu, (MARK + '\n[Desktop Entry]\nType=Application\nName=' + launcher.name + '\n'
                       'Comment=Host a game for friends\nTerminal=true\nCategories=Game;\n'
-                      'Icon=applications-games\nExec="' + target + '"\n').encode())
+                      'Icon=applications-games\nExec="' + target + '"' + protocol + '\n').encode())
+        if not setup:
+            refresh_handlers()
         return True
     except (OSError, ValueError):
         return False
@@ -151,6 +161,17 @@ def shortcut(launcher, setup=False):
 def entry(script):
     # After switching back, setup stays on the version that can switch forward again.
     choice = "settings.get('setup', settings['release'])" if script == "install.py" else "settings['release']"
+    # The OS passes a URI as argv. Move it into a private pipe before starting
+    # the long-lived host so it never stays in the process list.
+    handoff = """if len(sys.argv)>1:
+    if len(sys.argv)!=2 or len(sys.argv[1])>160 or not sys.argv[1].startswith('gameharbor://'):
+        sys.exit("Invalid invitation. Use Join game in Game Harbor.")
+    reader, writer = os.pipe()
+    os.write(writer,os.fsencode(sys.argv[1]))
+    os.close(writer)
+    os.set_inheritable(reader,True)
+    args.extend(['--invite-fd',str(reader)])
+""" if script == "host.py" else ""
     return (f"""#!/usr/bin/python3 -I
 {MARK}
 import json, os, re, sys
@@ -160,7 +181,8 @@ settings = json.loads((base / 'settings.json').read_text())
 release = str({choice})
 if not re.fullmatch('[0-9a-f]{{24}}', release):
     sys.exit("Use the original installer to review this installation.")
-os.execv(sys.executable, [sys.executable, '-I', '-B', str(base / release / '{script}')])
+args = [sys.executable, '-I', '-B', str(base / release / '{script}')]
+{handoff}os.execv(sys.executable,args)
 """).encode()
 
 
@@ -351,7 +373,8 @@ def switch_version(ident, confirm):
             shutil.rmtree(folder, ignore_errors=True)
             raise
     return dict(switched=True, version=version_label(files), launcher=str(launcher), setup=str(setup),
-                shortcut=shortcut(launcher), setupShortcut=shortcut(setup, True))
+                shortcut=shortcut(launcher, invites=b"gameharbor:" in files["host.py"]),
+                setupShortcut=shortcut(setup, True))
 
 
 def remove_shortcuts(confirm):
@@ -372,8 +395,11 @@ def remove_shortcuts(confirm):
                 lines = [] if menu.is_symlink() or not menu.is_file() else menu.read_text().splitlines()
             except (OSError, UnicodeError):
                 lines = []
-            if lines[:1] == [MARK] and [x for x in lines if x.startswith("Exec=")] == [target]:
+            commands = [x for x in lines if x.startswith("Exec=")]
+            if lines[:1] == [MARK] and (commands == [target] or not setup and commands == [target + " %u"]):
                 menu.unlink()
+                if not setup:
+                    refresh_handlers()
                 removed.append(name)
             else:
                 kept.append(name)

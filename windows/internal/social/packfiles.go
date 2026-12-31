@@ -23,7 +23,6 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -41,6 +40,7 @@ var packIDSuffix = regexp.MustCompile("^[A-Z2-7]{26,64}$")
 type packFile struct {
 	data   []byte
 	remote *packcheck.Entry
+	manual bool // a person supplies these bytes, never the installer
 }
 
 type packPlan map[string]packFile
@@ -79,7 +79,7 @@ func packSettingsPath(name string) bool {
 }
 
 func planClientPack(game string, info *packcheck.ReviewInfo) (packPlan, error) {
-	if info == nil || len(info.Files) == 0 || len(info.Files) > 1500 || len(info.Data) > 32<<20 || !packHashFormat.MatchString(info.Digest) {
+	if info == nil || len(info.Files)+len(info.Manual) == 0 || len(info.Files) > 1500 || len(info.Data) > 32<<20 || !packHashFormat.MatchString(info.Digest) {
 		return nil, invalidPack
 	}
 	z, err := zip.NewReader(bytes.NewReader(info.Data), int64(len(info.Data)))
@@ -95,6 +95,8 @@ func planClientPack(game string, info *packcheck.ReviewInfo) (packPlan, error) {
 		key, uid = "forge", "net.minecraftforge"
 	case "neoforge":
 		key, uid = "neoforge", "net.neoforged"
+	case "quilt":
+		key, uid = "quilt-loader", "org.quiltmc.quilt-loader"
 	default:
 		return nil, invalidPack
 	}
@@ -126,7 +128,7 @@ func planClientPack(game string, info *packcheck.ReviewInfo) (packPlan, error) {
 				Dependencies map[string]string
 				Files        []packcheck.Entry
 			}
-			if json.Unmarshal(b, &m) != nil || game == "" || version == "" || len(m.Dependencies) != 2 || m.Dependencies["minecraft"] != game || m.Dependencies[key] != version || !reflect.DeepEqual(info.Files, m.Files) {
+			if json.Unmarshal(b, &m) != nil || game == "" || version == "" || len(m.Dependencies) != 2 || m.Dependencies["minecraft"] != game || m.Dependencies[key] != version || len(info.Files)+len(m.Files) != 0 && !reflect.DeepEqual(info.Files, m.Files) {
 				return nil, invalidPack
 			}
 			indexed = true
@@ -175,6 +177,17 @@ func planClientPack(game string, info *packcheck.ReviewInfo) (packPlan, error) {
 			return nil, invalidPack
 		}
 		files["minecraft/"+f.Path] = packFile{remote: f}
+	}
+	for i := range info.Manual {
+		f := &info.Manual[i].Entry
+		name := strings.ToLower(f.Path)
+		size += f.Size
+		if !fs.ValidPath(f.Path) || !filepath.IsLocal(f.Path) || strings.ContainsAny(f.Path, "\\:\x00") || strings.Count(f.Path, "/") != 1 || !strings.HasPrefix(name, "mods/") || !strings.HasSuffix(name, ".jar") ||
+			len(f.Downloads) != 0 || seen[name] || f.Size <= 0 || f.Size > 256<<20 || size > 2<<30 || !packHashFormat.MatchString(f.Hashes.SHA512) {
+			return nil, invalidPack
+		}
+		seen[name] = true
+		files["minecraft/"+f.Path] = packFile{remote: f, manual: true}
 	}
 	components := []map[string]string{{"uid": "net.minecraft", "version": game}, {"uid": uid, "version": version}}
 	mmc, _ := json.Marshal(map[string]any{"formatVersion": 1, "components": components})
@@ -377,7 +390,7 @@ func samePackComponents(got, want []byte) bool {
 					if dep["uid"] != "net.minecraft" || dep["equals"] != game {
 						return false
 					}
-				case "net.fabricmc.fabric-loader":
+				case "net.fabricmc.fabric-loader", "org.quiltmc.quilt-loader":
 					if dep["uid"] != "net.fabricmc.intermediary" {
 						return false
 					}
@@ -402,7 +415,7 @@ func samePackComponents(got, want []byte) bool {
 	}
 	if len(parts) > 2 {
 		loader := expected[1].(map[string]any)["uid"]
-		if (loader == "net.fabricmc.fabric-loader") != (len(parts) == 4) {
+		if (loader == "net.fabricmc.fabric-loader" || loader == "org.quiltmc.quilt-loader") != (len(parts) == 4) {
 			return false
 		}
 		if !lwjglVersion.MatchString(lwjgl) {
@@ -461,12 +474,8 @@ func samePackMetadata(name string, got, want []byte) bool {
 			return false
 		}
 	}
-	if fields["OverrideMemory"] == "true" {
-		lo, e1 := strconv.Atoi(fields["MinMemAlloc"])
-		hi, e2 := strconv.Atoi(fields["MaxMemAlloc"])
-		if e1 != nil || e2 != nil || lo < 256 || hi < 1024 || lo > hi || hi > 16384 {
-			return false
-		}
+	if fields["OverrideMemory"] == "true" && ReviewMemory(fields) == nil {
+		return false
 	}
 	if fields["OverrideJavaLocation"] == "true" && (fields["JavaPath"] == "" || fields["AutomaticJava"] != "true") {
 		return false
@@ -555,8 +564,10 @@ func verifyPackCache(ctx context.Context, root *os.Root, plan packPlan, cache ma
 	}
 	// Use the same launcher-managed loader Prism will run. Never search an
 	// instance directory for libraries or let an instance select the version.
-	var mmc struct{ Components []struct{ Version string } }
-	if json.Unmarshal(plan["mmc-pack.json"].data, &mmc) != nil || len(mmc.Components) != 2 {
+	var mmc struct {
+		Components []struct{ UID, Version string }
+	}
+	if json.Unmarshal(plan["mmc-pack.json"].data, &mmc) != nil || len(mmc.Components) != 2 || mmc.Components[1].UID != "net.fabricmc.fabric-loader" {
 		return false
 	}
 	loader := mmc.Components[1].Version
@@ -581,7 +592,7 @@ func packRuntimeState(name string) bool {
 	if path.Dir(name) == "minecraft/crash-reports" && path.Ext(name) == ".txt" {
 		return true
 	}
-	if path.Dir(name) == "minecraft/resourcepacks" && path.Ext(name) == ".zip" {
+	if dir := path.Dir(name); (dir == "minecraft/resourcepacks" || dir == "minecraft/shaderpacks") && strings.EqualFold(path.Ext(name), ".zip") {
 		return true
 	}
 	switch name {
@@ -760,6 +771,8 @@ func inspectPack(ctx context.Context, dir *os.Root, plan packPlan, direct bool, 
 	}
 	cache := map[string]bool{}
 	var cached int64
+	// A review reports on what a reuse would check after removing the cache.
+	quilt := (direct || report != nil) && quiltPlan(plan)
 	err := fs.WalkDir(dir.FS(), ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -771,7 +784,7 @@ func inspectPack(ctx context.Context, dir *os.Root, plan packPlan, direct bool, 
 			return invalidPack
 		}
 		if d.IsDir() {
-			if direct && name == "minecraft/.fabric" {
+			if direct && !quilt && name == "minecraft/.fabric" || quilt && slices.Contains(quiltCaches, name) {
 				return fs.SkipDir
 			}
 			if name == "." || name == "minecraft" || strings.HasPrefix(name, "minecraft/") {
@@ -865,6 +878,9 @@ func inspectPack(ctx context.Context, dir *os.Root, plan packPlan, direct bool, 
 // A partial download belongs only to this open staging file. On a retry
 // rehash the existing bytes together with the response before caching anything.
 func fetchPackFile(ctx context.Context, client *http.Client, e *packcheck.Entry, dst *os.File) (bool, error) {
+	if len(e.Downloads) != 1 {
+		return false, manualMissing
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, e.Downloads[0], nil)
 	if err != nil {
 		return false, invalidPack
@@ -1140,11 +1156,11 @@ func stagePackFile(ctx context.Context, client *http.Client, stage, root *os.Roo
 		return err
 	}
 	defer func() { err = errors.Join(err, dst.Close()) }()
-	for _, id := range candidates {
+	for _, source := range candidates {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if copyPackLocal(ctx, root, id+"/"+name, e, dst) {
+		if copyPackLocal(ctx, root, source, e, dst) {
 			return nil
 		}
 		if err = dst.Truncate(0); err != nil {
@@ -1235,11 +1251,18 @@ func installClientPackWithRetry(ctx context.Context, client *http.Client, instan
 }
 
 func installPackWithRetry(ctx context.Context, client *http.Client, instances, game string, info *packcheck.ReviewInfo, progress func(int, int), home string, direct bool) (string, error) {
-	id, err := installClientAttempt(ctx, client, instances, game, info, progress, home, direct)
-	if home != "" && ctx.Err() == nil && retryDiskFull(err) {
+	return installPackFrom(ctx, client, instances, game, info, progress, home, direct, nil, nil)
+}
+
+// prior lists files in earlier profiles by SHA-512. They are only candidates:
+// staging checks the size and both hashes before keeping any copy.
+func installPackFrom(ctx context.Context, client *http.Client, instances, game string, info *packcheck.ReviewInfo, progress func(int, int), home string, direct bool, prior map[string][]string, carry *updateExtras) (string, error) {
+	id, err := installClientAttempt(ctx, client, instances, game, info, progress, home, direct, prior, carry)
+	// Manual files are stored under home, so that second attempt cannot help.
+	if home != "" && ctx.Err() == nil && retryDiskFull(err) && len(info.Manual) == 0 {
 		// Free-space checks are advisory. The failed attempt has now removed
 		// its stage and released cached blobs. Retry just once without caching.
-		id, err = installClientAttempt(ctx, client, instances, game, info, progress, "", direct)
+		id, err = installClientAttempt(ctx, client, instances, game, info, progress, "", direct, prior, carry)
 	}
 	if retryDiskFull(err) {
 		return "", fmt.Errorf("Free some disk space and try again. %w", err)
@@ -1247,7 +1270,7 @@ func installPackWithRetry(ctx context.Context, client *http.Client, instances, g
 	return id, err
 }
 
-func installClientAttempt(ctx context.Context, client *http.Client, instances, game string, info *packcheck.ReviewInfo, progress func(int, int), home string, direct bool) (id string, resultErr error) {
+func installClientAttempt(ctx context.Context, client *http.Client, instances, game string, info *packcheck.ReviewInfo, progress func(int, int), home string, direct bool, prior map[string][]string, carry *updateExtras) (id string, resultErr error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -1296,12 +1319,31 @@ func installClientAttempt(ctx context.Context, client *http.Client, instances, g
 		if e != nil {
 			continue
 		}
-		ok := checkPack(ctx, dir, plan, direct)
+		quilt := quiltPlan(plan)
+		ok := carry == nil && checkPack(ctx, dir, plan, direct || quilt)
 		dir.Close()
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
 		if ok {
+			if quilt {
+				existing, e := root.OpenRoot(entry.Name())
+				hasCache := false
+				if e == nil {
+					for _, name := range quiltCaches {
+						if _, e := existing.Lstat(name); e == nil {
+							hasCache = true
+						}
+					}
+					existing.Close()
+				}
+				// Keep a possibly running profile untouched. Its verified JARs
+				// can populate a fresh profile without carrying executable caches.
+				if hasCache {
+					candidates = append(candidates, entry.Name())
+					continue
+				}
+			}
 			if direct {
 				if e := retireFabric(ctx, root, entry.Name(), entries); e != nil {
 					return "", e
@@ -1347,6 +1389,11 @@ func installClientAttempt(ctx context.Context, client *http.Client, instances, g
 			}
 		}
 	}
+	if carry != nil {
+		if err = carry.stage(ctx, root, stage, plan); err != nil {
+			return "", err
+		}
+	}
 	pinned := &http.Client{Transport: client.Transport, Timeout: client.Timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -1366,7 +1413,18 @@ func installClientAttempt(ctx context.Context, client *http.Client, instances, g
 				if ctx.Err() != nil {
 					return
 				}
-				if e := stagePackFile(ctx, pinned, stage, root, candidates, name, plan[name].remote, retryCache); e != nil {
+				var sources []string
+				for _, id := range candidates {
+					sources = append(sources, id+"/"+name)
+				}
+				sources = append(sources, prior[strings.ToLower(plan[name].remote.Hashes.SHA512)]...)
+				var e error
+				if plan[name].manual {
+					e = stageManual(ctx, home, stage, root, sources, name, plan[name].remote)
+				} else {
+					e = stagePackFile(ctx, pinned, stage, root, sources, name, plan[name].remote, retryCache)
+				}
+				if e != nil {
 					cancel(fmt.Errorf("%s: %w", path.Base(name), e))
 					return
 				}

@@ -1,6 +1,14 @@
 # Game Harbor 1.0 rollout checklist
 
-Preview 27 is the latest public build. The numbers below identify workstreams. The remaining feature ideas are a backlog. The release candidate checklist below records what we still need to verify.
+Preview 28 is the current testing release. The numbers below identify workstreams. The remaining feature ideas are a backlog. The release candidate checklist below records what we still need to verify.
+
+## Preview 28 desktop changes
+
+- Custom client setup follows accepted friend invitations and temporary Discord links. Review required files before installation. The original profiles stay available.
+- Working-profile comparison can explicitly check CurseForge client additions even when every server mod is on Modrinth. Hosts need their approved API key. Files restricted to manual distribution are verified locally.
+- Updated copies offer selected resource and shader ZIPs and custom memory limits. Hosts can separately include reviewed Sodium and Mod Menu display switches.
+- Quilt hosting supports Minecraft 1.21.1 with Quilt Loader 0.27.1. Other client-loader combinations remain subject to exact provider metadata.
+- Account brings profile visibility, devices, recovery and blocked players together.
 
 ## Preview 27 desktop changes
 

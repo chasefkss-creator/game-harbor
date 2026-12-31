@@ -986,6 +986,9 @@ class Harbor:
                 legacy_pair = True
                 startup_timeout = 300
                 args = runtimes.technic_server.command(directory, limits, runtime)
+            elif (profile["version"], profile["loader"]) == runtimes.quilt_server.KEY:
+                args = profile_session.command(directory, profile["version"], limits, runtime,
+                                               launch=runtimes.quilt_server.arguments())
             elif profile["loader"].startswith("Fabric "):
                 args = profile_session.command(directory, profile["version"], limits, runtime)
             else:

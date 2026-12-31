@@ -22,6 +22,14 @@ async function verify() {
     w.dispatchEvent(new HashChangeEvent('hashchange'));
   };
   const valid = '#v1/'+host+'/1.12.2/tekkit-2';
+  const launches=[];
+  w.openDesktop=fragment=>launches.push(fragment);
+  const open = hash => {
+    assert(!el('openHarbor').disabled && !launches.length,'unexpected automatic launch');
+    el('openHarbor').click();
+    assert(launches.length===1 && launches.pop()===hash,'desktop handoff');
+  };
+  open(valid);
   const check = (address, pack) => {
     assert(!el('invite').hidden && el('invalid').hidden, 'valid invite hidden');
     assert(el('hostname').value === address && el('hostname').readOnly, 'wrong address');
@@ -31,7 +39,8 @@ async function verify() {
   };
   check(host, 'Tekkit 2 1.2.6');
   assert(!w.performance.getEntriesByType('resource').length, 'page loaded extra resources');
-  assert(d.querySelectorAll('a').length === 1 && d.querySelector('a').href === 'https://boof.life/downloads/', 'download destination');
+  assert([...d.querySelectorAll('a')].every(a => a.href === 'https://boof.life/downloads/'), 'download destination');
+  assert(el('setupInstructions').hidden, 'mod setup only for v3');
   const steps = [...d.querySelectorAll('#invite ol li')].map(li => li.textContent);
   assert(steps.length === 4 && steps[0].includes('Prism Launcher') && steps[0].includes('Open Prism once') &&
     d.querySelector('#invite ol li a') === d.querySelector('a') && steps[1].includes('Skip to step 4') &&
@@ -50,14 +59,33 @@ async function verify() {
     valid.replace(host,host+':25565'), valid.replace(host,host+'.example.org'), valid.replace(host,host+'@example.org'),
     valid.replace('play.', 'play%2e'), valid.replace('tekkit-2', '%3Cimg%20src=x%3E')]) {
     next(bad);
+    el('openHarbor').click();
+    assert(!launches.length && el('openHarbor').disabled && !el('openHarbor').onclick,'invalid handoff');
     assert(el('invite').hidden && !el('invalid').hidden && !el('hostname').value && !el('feedback').textContent, 'accepted '+bad);
   }
   next('#v2/'+host+'/1.21.1/vanilla');
+  open('#v2/'+host+'/1.21.1/vanilla');
   assert(!el('invite').hidden && el('hostname').value===host+':25566' && !el('directInstructions').hidden,'Toronto vanilla');
   next('#v2/'+host+'/1.12.2/tekkit-2');
   check(host+':25566', 'Tekkit 2 1.2.6');
   next('#v2/'+host+'/1.21.1/tekkit-2');
   assert(el('invite').hidden,'wrong Technic version');
+  const token = 'token234567'.padEnd(26,'a'), setup = '#v3/'+host+'/1.21.1/'+token;
+  next(setup);
+  open(setup);
+  assert(!el('invite').hidden && el('hostname').value===host+':25566' && !el('setupInstructions').hidden &&
+    el('directInstructions').hidden && el('technicInstructions').hidden && el('gameVersion').textContent.includes('1.21.1'),'mod setup');
+  assert(!d.body.innerText.includes(token) && d.documentElement.scrollWidth <= d.documentElement.clientWidth,'token shown or overflow');
+  el('copyLink').click();
+  for (let i=0; i<5; i++) await Promise.resolve();
+  assert(copied === 'https://boof.life/play/'+setup, 'complete link');
+  assert(!w.performance.getEntriesByType('resource').length, 'preview redeemed the invite');
+  for (const bad of [setup+'a', setup.slice(0,-1), setup+'/x', setup.replace(token,token.toUpperCase()), setup.replace('1.21.1','latest'), setup.replace(host,'example.org'), '?a=1'+setup]) {
+    next(bad);
+    el('openHarbor').click();
+    assert(!launches.length && el('openHarbor').disabled && !el('openHarbor').onclick,'invalid handoff');
+    assert(el('invite').hidden && !el('hostname').value && el('setupInstructions').hidden, 'accepted '+bad);
+  }
   const other = '234567'.repeat(4)+'23.play.boof.life';
   next('#v1/'+other+'/1.12.2/hexxit-ii');
   check(other, 'Hexxit II 1.6.1');

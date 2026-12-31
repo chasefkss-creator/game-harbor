@@ -155,7 +155,8 @@ function initMods() {
         add.textContent = v.vanillaClient ? "Use matching vanilla server" : "Use this pack";
         download.textContent = add.hidden ? "Save for launcher only" : "Save file only";
         download.classList.toggle("link",!add.hidden);
-        const label = [v.games && "Minecraft "+v.games, v.loaders].filter(Boolean).join(" · ");
+        const label = [v.games && "Minecraft "+v.games, v.loaders].filter(Boolean).join(" · ") +
+          (/quilt/i.test(v.loaders) ? ". Quilt hosting requires Minecraft 1.21.1 and Quilt Loader 0.27.1" : "");
         compatibility.textContent = eligible(v)&&v.vanillaClient ? label+". This pack runs on players’ PCs. Host matching vanilla Minecraft. Players can join without mods. To use the optional player pack, save the file and import it in Prism." : label + (add.hidden ? " — " + reasons.join(". ") + ". Saving this file cannot create a server. Choose a different release to check for hosting." :
           ". Choose Use this pack to verify the download and select " + (v.game ? "Minecraft " + v.game : "the Minecraft version in the pack") + " for a new server. Save file only puts a copy in Downloads without adding a server.");
         feedback.textContent = "";

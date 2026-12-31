@@ -102,9 +102,8 @@ def sandbox_java(directory, version, runtime=None):
     return args, str(binary)
 
 
-def command(directory, version, limits, runtime=None):
+def command(directory, version, limits, runtime=None, *, launch=None):
     args, binary = sandbox_java(directory, version, runtime)
     return args + [
         binary, "-Xms512M", limits, "-XX:ActiveProcessorCount=3",
-        "-Djava.net.preferIPv4Stack=true", "-Duser.home=/game", "-Djava.awt.headless=true",
-        "-jar", "server.jar"]
+        "-Djava.net.preferIPv4Stack=true", "-Duser.home=/game", "-Djava.awt.headless=true"] + (launch or ["-jar", "server.jar"])

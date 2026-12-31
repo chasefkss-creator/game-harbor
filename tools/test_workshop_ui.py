@@ -101,7 +101,7 @@ window.fetch = async (path, options) => {
     return ok({updates:data.ids.map(id=>({id,...rows[id]})),apply:['hills','old'].includes(data.instance)});
   }
   if (data.action==='updateplan') return ok({plan:planId,message:'Worlds stay in the original.',
-    packs:{resources:{count:2,size:3145728,skipped:1},shaders:{count:1,size:1048576}},
+    memory:{minimum:512,maximum:8192},packs:{resources:{count:2,size:3145728,skipped:1},shaders:{count:1,size:1048576}},
     dependencies:[{parent:'mod1-new.jar',target:'core.jar',pin:'xyz',kept:true}],mods:data.ids.map(id=>
     ({title:id,old:id+'.jar',file:id+'-new.jar',why:id==='mod2'?'Needed by <img>':'',size:1048576,manual:false}))});
   if (data.action==='updatecopy') return ok({ok:true,instance:data.name,skipped:2,copiedPacks:2});
@@ -310,14 +310,14 @@ CHECK = r"""
   await flush();
   const name = updates.querySelector('input[type=text]');
   assert(name.value==='My hills updated','suggest a name');
-  assert(ticks().length===4 && !ticks()[2].checked && !ticks()[3].checked &&
+  assert(ticks().length===5 && ticks().slice(2).every(t=>!t.checked) && updates.textContent.includes('512–8192 MiB') &&
     updates.textContent.includes('2 ZIPs · 3.0 MiB') && updates.textContent.includes('1 hidden or unsupported ZIP left out'),
     'packs are opt-in with disk use and exclusions');
-  ticks()[2].click();
+  ticks()[2].click();ticks()[4].click();
   button('Make updated copy').click();
   await flush();
   assert(last('updatecopy').plan===planId && last('updatecopy').name==='My hills updated' &&
-    last('updatecopy').resources && !last('updatecopy').shaders && updates.textContent.includes('Copied 2 packs.') &&
+    last('updatecopy').copyMemory && last('updatecopy').resources && !last('updatecopy').shaders && updates.textContent.includes('Copied 2 packs.') &&
     last('updatecopy').confirm && updates.textContent.includes('original is unchanged') &&
     updates.textContent.includes('2 settings items stayed behind'),'make the copy');
   pinned=true;

@@ -249,6 +249,25 @@ class Updates(unittest.TestCase):
                                    "config/iris/shader.properties": b"on"})
         self.assertEqual(before, self.snapshot(self.original))
 
+    def test_memory_copy_is_explicit_and_limited_to_heap_sizes(self):
+        cfg = self.original / "instance.cfg"
+        cfg.write_text(cfg.read_text() + "OverrideMemory=true\nMinMemAlloc=512\nMaxMemAlloc=6144\n"
+                       "JvmArgs=-Dprivate\nPreLaunchCommand=secret\n")
+        before = self.snapshot(self.original)
+        for copy in (False, True):
+            self.check()
+            review = self.call("updateplan", ids=[self.ids["AlphaR01.jar"]])
+            self.assertEqual(review["memory"], dict(minimum=512, maximum=6144))
+            name = "Updated" if copy else "Default"
+            self.call("updatecopy", plan=review["plan"], name=name, copyMemory=copy)
+            text = (prism.INSTANCES / name / "instance.cfg").read_text()
+            self.assertEqual("OverrideMemory=true\nMinMemAlloc=512\nMaxMemAlloc=6144\n" in text, copy)
+            self.assertNotIn("private", text)
+            self.assertNotIn("secret", text)
+        self.assertEqual(before, self.snapshot(self.original))
+        for low, high in (("0", "1024"), ("512", "99999"), ("512", "+2048"), ("2500", "2000")):
+            self.assertIsNone(prism._review_memory(True, low, high))
+
     def test_pack_copy_only_carries_the_reviewed_visible_zips_in_selected_groups(self):
         game = self.mods.parent
         resources, shaders = game / "resourcepacks", game / "shaderpacks"

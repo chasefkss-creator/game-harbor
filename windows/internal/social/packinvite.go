@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"gameharbor.local/pack-helper/packcheck"
+	"gameharbor/windows/internal/customsync"
 )
 
 // Session is an opaque identifier to existing community servers (64 characters).
@@ -35,27 +36,46 @@ func PackSession(session, version, code string) string {
 // PackProgress belongs only to this device. The service never receives
 // profile paths, launcher settings, or the decision to install.
 type PackProgress struct {
-	Check                                                                   *packCheck `json:",omitempty"`
-	Saved                                                                   int        `json:",omitempty"`
-	DirectDigest                                                            string     `json:",omitempty"`
-	Approval                                                                string     `json:",omitempty"`
-	Paths                                                                   []string   `json:",omitempty"`
-	receipt                                                                 string     // Local archive fingerprint. Never accepted from the caller.
+	Configs                                                                 []customsync.ClientConfig `json:",omitempty"`
+	Check                                                                   *packCheck                `json:",omitempty"`
+	Saved                                                                   int                       `json:",omitempty"`
+	DirectDigest                                                            string                    `json:",omitempty"`
+	Approval                                                                string                    `json:",omitempty"`
+	Paths                                                                   []string                  `json:",omitempty"`
+	Custom                                                                  bool                      `json:",omitempty"`
+	receipt                                                                 string                    // Local archive fingerprint. Never accepted from the caller.
 	Previous                                                                string
 	ManualURL                                                               string
 	NeedPrism                                                               bool
 	ID, State, Title, Version, Loader, LoaderVersion, Fabric, Note, Profile string
 	Done, Total                                                             int
 	Bytes                                                                   int64
+
+	// Custom packs only. Reuse counts files verified in earlier profiles.
+	UpdateKey  string       `json:",omitempty"` // local UI identity across manual checks, never an approval
+	Updates    []packUpdate `json:",omitempty"`
+	ReuseBytes int64        `json:",omitempty"`
+	Reuse      int          `json:",omitempty"`
+
+	// Files this person downloads by hand. ManualKey allows checking one of
+	// them. Approval stays empty until all of them are verified.
+	Manual     []ManualStatus `json:",omitempty"`
+	ManualKey  string         `json:",omitempty"`
+	ManualNote string         `json:",omitempty"`
+	// The desktop app can save a CurseForge key for an optional extra check.
+	CurseAvailable bool `json:",omitempty"`
 }
 type localPack struct {
+	carry  *updateExtras
 	pair   *technicPair
 	invite Invite
+	scope  string // Groups this host's earlier installs. Never sent or shown.
 	player string // Set only by this device when approving Install & join.
 	cancel context.CancelFunc
 	mu     sync.Mutex
 	status PackProgress
 	info   *packcheck.ReviewInfo
+	stamp  customProfileStamp
 	// Poll once more to revalidate this recipient and session before launching.
 	finished time.Time
 	done     chan struct{}
@@ -121,6 +141,12 @@ func (c *Client) localGame(s *Screen, id string) (Invite, string, error) {
 		if i.ID != id || !i.Accepted || i.To != s.Me.Name || i.Recipient == "" || i.Room.Game != "Minecraft" {
 			continue
 		}
+		if i.CustomDigest != "" && i.Until <= time.Now().Unix() {
+			return Invite{}, "", errors.New("This invitation expired. Ask the host for a new one.")
+		}
+		if i.guest {
+			return i, i.Room.Address, nil // checked against the trusted service's answer
+		}
 		if i.Room.Relay {
 			if b := c.streams[id]; b != nil && b.listener != nil {
 				return i, b.listener.Addr().String(), nil
@@ -135,13 +161,39 @@ func (c *Client) localGame(s *Screen, id string) (Invite, string, error) {
 	}
 	return Invite{}, "", errors.New("The invitation closed or was accepted on another device.")
 }
-func (p *localPack) review(ctx context.Context, pin []string, home string) {
-	digest, _ := base64.RawURLEncoding.DecodeString(pin[3])
-	info, e := packcheck.Review(packHTTP(ctx), pin[1], pin[2], p.invite.Room.Version, digest)
+func validCustomInvite(i Invite) bool {
+	return packHashFormat.MatchString(i.CustomDigest) && customRoom(i.Room)
+}
+
+func (p *localPack) review(ctx context.Context, pin []string, manifest, home, dir string) {
+	i := p.invite
+	var info *packcheck.ReviewInfo
+	var e error
+	if i.CustomDigest != "" && dir != "" && !customPrismFolder(dir) {
+		e = customPrismFolderError
+	} else if i.CustomDigest != "" {
+		info, e = customsync.ReviewFor(ctx, packHTTP(ctx), i.Room.Version, i.Room.Loader, i.Room.LoaderVersion, manifest, i.CustomDigest)
+		if e == nil && (info == nil || info.Digest != i.CustomDigest || info.Loader != i.Room.Loader || info.LoaderVersion != i.Room.LoaderVersion) {
+			e = invalidPack
+		}
+	} else {
+		digest, _ := base64.RawURLEncoding.DecodeString(pin[3])
+		info, e = packcheck.Review(packHTTP(ctx), pin[1], pin[2], i.Room.Version, digest)
+	}
 	var local PackProgress
 	if e == nil {
-		_, dir := prismLocation()
 		e = reviewLocalPack(ctx, home, dir, p.invite.Room.Version, info, &local)
+	}
+	if e == nil && i.CustomDigest != "" && (local.Check == nil || !local.Check.Matches) {
+		reviewUpdates(ctx, home, dir, p.scope, i.Room.Version, info, &local)
+	}
+	var manual []ManualStatus
+	if e == nil && len(info.Manual) > 0 {
+		manual = manualReady(ctx, home, dir, info)
+		for n := range manual {
+			// A matching profile already holds every file.
+			manual[n].Ready = manual[n].Ready || local.Check != nil && local.Check.Matches
+		}
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -151,13 +203,16 @@ func (p *localPack) review(ctx context.Context, pin []string, home string) {
 	if e != nil {
 		p.status.State = "failed"
 		p.status.Note = e.Error()
-		if errors.Is(e, packcheck.ManualImport) {
+		if i.CustomDigest == "" && errors.Is(e, packcheck.ManualImport) {
 			p.status.State = "manual"
 			p.status.ManualURL = "https://modrinth.com/modpack/" + pin[1] + "/version/" + pin[2]
 		}
 		return
 	}
 	p.info = info
+	if i.CustomDigest != "" {
+		p.status.Configs = customsync.ManifestConfigs(manifest)
+	}
 	p.status.Title = info.Title
 	p.status.Version = info.Version
 	p.status.receipt = info.Digest
@@ -176,6 +231,14 @@ func (p *localPack) review(ctx context.Context, pin []string, home string) {
 		}
 		p.status.Total++
 		p.status.Bytes += f.Size
+		if i.CustomDigest != "" {
+			p.status.Paths = append(p.status.Paths, f.Path)
+		}
+	}
+	for _, m := range info.Manual {
+		p.status.Total++
+		p.status.Bytes += m.Entry.Size
+		p.status.Paths = append(p.status.Paths, m.Entry.Path)
 	}
 	if optional != 0 {
 		p.status.Note += fmt.Sprintf(" Optional files skipped: %d.", optional)
@@ -187,15 +250,40 @@ func (p *localPack) review(ctx context.Context, pin []string, home string) {
 	}
 	p.status.Previous, p.status.Check = local.Previous, local.Check
 	p.status.Saved, p.status.Approval = local.Saved, local.Approval
+	p.status.Updates, p.status.Reuse, p.status.ReuseBytes = local.Updates, local.Reuse, local.ReuseBytes
+	if len(manual) > 0 && len(local.Updates) > 0 {
+		p.status.UpdateKey = secret()
+	}
+	p.status.Manual = manual
+	p.offerManual()
 	p.status.State = "review"
 }
 func (p *localPack) install(ctx context.Context, dir, home string) {
-	id, e := installClientPackWithRetry(ctx, packHTTP(ctx), dir, p.invite.Room.Version, p.info, func(done, total int) {
+	var prior map[string][]string
+	if p.invite.CustomDigest != "" {
+		prior = priorSources(readPriorInstalls(home))
+	}
+	id, e := installPackFrom(ctx, packHTTP(ctx), dir, p.invite.Room.Version, p.info, func(done, total int) {
 		p.mu.Lock()
 		p.status.Done = done
 		p.status.Total = total
 		p.mu.Unlock()
-	}, home)
+	}, home, false, prior, p.carry)
+	var stamp customProfileStamp
+	if e == nil && p.invite.CustomDigest != "" {
+		stamp, e = p.verifyCustomProfile(ctx, dir, id)
+		if e == nil && ctx.Err() == nil {
+			// Losing this record only costs a later comparison, never the install.
+			_ = rememberInstall(home, p.scope, id, p.invite.Room.Version, p.info)
+			// Expire abandoned copies. Other jobs may still need recent files.
+			if len(p.info.Manual) > 0 {
+				if store := openManualStore(home, false); store != nil {
+					pruneManual(store, nil)
+					store.Close()
+				}
+			}
+		}
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if ctx.Err() != nil {
@@ -209,14 +297,24 @@ func (p *localPack) install(ctx context.Context, dir, home string) {
 		}
 		return
 	}
+	p.stamp = stamp
 	p.status.Profile = id
 	p.status.State = "ready"
 	p.finished = time.Now()
 }
+func (p *localPack) manualFiles() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.info != nil && len(p.info.Manual) > 0
+}
 func localPackOp(op string) bool {
-	return op == "reviewPack" || op == "installPack" || op == "cancelPack"
+	return op == "reviewPack" || op == "installPack" || op == "cancelPack" || op == "supplyPack"
 }
 func (c *Client) syncPack(request Request, s *Screen, asked time.Time) error {
+	return c.syncPackWithPrism(request, s, asked, prismLocation)
+}
+
+func (c *Client) syncPackWithPrism(request Request, s *Screen, asked time.Time, locate func() (string, string)) error {
 	if p := c.pack; p != nil {
 		i, _, err := c.localGame(s, p.invite.ID)
 		if err != nil || i != p.invite {
@@ -230,7 +328,12 @@ func (c *Client) syncPack(request Request, s *Screen, asked time.Time) error {
 		}
 		pin := sessionPin.FindStringSubmatch(i.Room.Session)
 		paired := verifiedTechnic(i.Room)
-		if pin == nil && (paired == "" || c.Technic == nil) {
+		custom := i.CustomDigest != ""
+		if custom {
+			if !validCustomInvite(i) || request.Op == "reviewPack" && s.CustomManifest == "" {
+				return errors.New("The custom pack is unavailable or incomplete. Ask the host for a new invitation.")
+			}
+		} else if pin == nil && (paired == "" || c.Technic == nil) {
 			return errors.New("The host needs to select a published pack before inviting you.")
 		}
 		switch request.Op {
@@ -253,36 +356,67 @@ func (c *Client) syncPack(request Request, s *Screen, asked time.Time) error {
 			}
 			c.dropPack()
 			ctx, cancel := context.WithCancel(context.Background())
-			c.pack = &localPack{invite: i, cancel: cancel, status: PackProgress{ID: i.ID, State: "checking"}}
+			c.pack = &localPack{invite: i, scope: installScope(s, i), cancel: cancel, status: PackProgress{ID: i.ID, State: "checking", Custom: custom}}
 			if paired != "" {
 				c.pack.pair = newTechnicPair(paired, c.Technic)
 				go c.pack.reviewTechnic(ctx)
 			} else {
-				go c.pack.review(ctx, pin, c.Home)
+				_, dir := locate()
+				go c.pack.review(ctx, pin, s.CustomManifest, c.Home, dir)
+			}
+		case "supplyPack":
+			p := c.pack
+			if p == nil || p.invite != i || !custom {
+				return denied
+			}
+			key := ""
+			if request.UseCurse && c.CurseKey != nil {
+				key = c.CurseKey()
+			}
+			folder := c.downloads
+			if folder == "" {
+				folder = downloadsFolder()
+			}
+			if err := p.beginSupply(request, c.Home, folder, key); err != nil {
+				return err
 			}
 		case "installPack":
 			p := c.pack
 			if p == nil || p.invite != i {
 				return denied
 			}
+			if p.manualFiles() && !request.ManualOK {
+				return manualConsent
+			}
 			player, err := prismPlayer(request.PrismPlayer)
 			if err != nil {
 				return err
 			}
-			exe, dir := prismLocation()
+			exe, dir := locate()
 			if exe == "" {
 				return errors.New("Install Prism Launcher and open it once to sign in, then try again.")
+			}
+			if custom && !customPrismFolder(dir) {
+				return customPrismFolderError
 			}
 			p.mu.Lock()
 			if p.status.State != "review" || p.info == nil && p.pair == nil || p.status.Approval == "" || request.Key != p.status.Approval {
 				p.mu.Unlock()
 				return denied
 			}
+			carry, err := chooseExtras(p.status.Updates, request.Carry)
+			if err != nil {
+				p.mu.Unlock()
+				return err
+			}
+			p.carry = carry
 			p.cancel()
 			ctx, cancel := context.WithCancel(context.Background())
 			p.cancel = cancel
 			p.player = player
 			p.status.State = "installing"
+			p.status.Approval, p.status.ManualKey = "", ""
+			p.status.Updates = nil
 			p.mu.Unlock()
 			done := make(chan struct{})
 			p.done = done
@@ -302,15 +436,19 @@ func (c *Client) syncPack(request Request, s *Screen, asked time.Time) error {
 		defer p.mu.Unlock()
 		// Only a community response requested after the final file check
 		// can authorize launching. The original approval may be stale.
-		if p.status.State == "ready" && asked.After(p.finished) {
+		// On a service restart a relay keeps its loopback address while the
+		// host reconfirms its session and custom mod digest.
+		waitingForHost := p.status.Custom && p.invite.Room.Relay && s.Links[p.invite.ID] == linkOffline
+		if p.status.State == "ready" && asked.After(p.finished) && !waitingForHost {
 			p.status.State = "installed"
 			p.status.Note = "Pack installed. Use Play in Prism when you are ready."
-			if p.pair != nil {
+			if p.pair != nil || p.status.Custom {
 				p.status.Note = "Your profile is ready. Check the matching pack again to join."
 			}
 			if time.Since(p.finished) < 30*time.Second {
 				s.PackJob = &p.status
-				if err := c.playLocal(Request{Op: "launchPack", ID: p.invite.ID, Name: p.status.Profile, PrismPlayer: p.player}, s); err != nil {
+				exe, dir := locate()
+				if err := c.playPrism(Request{Op: "launchPack", ID: p.invite.ID, Name: p.status.Profile, PrismPlayer: p.player}, s, exe, dir); err != nil {
 					p.status.Note = "Installed. " + err.Error()
 				} else {
 					p.status.Note = "Pack installed. Keep Game Harbor open while you play."
@@ -319,8 +457,9 @@ func (c *Client) syncPack(request Request, s *Screen, asked time.Time) error {
 		}
 		status := p.status
 		if status.State == "review" {
-			exe, _ := prismLocation()
+			exe, _ := locate()
 			status.NeedPrism = exe == ""
+			status.CurseAvailable = len(status.Manual) > 0 && c.CurseKey != nil
 		}
 		s.PackJob = &status
 	}

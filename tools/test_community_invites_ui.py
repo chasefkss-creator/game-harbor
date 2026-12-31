@@ -48,9 +48,21 @@ CHECK = r"""
   {PID:0,Ports:[{Proto:'udp',Port:19132}]},
   {PID:9,Process:'<img src=x onerror=alert(1)>',Ports:[{Proto:'tcp',Port:5000}]},
   {PID:10,Process:'postgres',Ports:[{Proto:'tcp',Port:5432,Refused:'This port is commonly a database.'}]}];
- const actions=[];let last,outage=false;
+ const actions=[],guestCalls=[];let last,outage=false,guestFixture={Guest:{}};
+ const configs=[{File:"modmenu.json",JSON:'{"compact_list":true}'}];
+ const delta={Configs:configs,Reuse:1,ReuseBytes:123,Updates:[{Profile:'Earlier',Extras:{Resources:{Count:2,Bytes:256},Shaders:{Count:1,Bytes:64},Memory:{minimum:512,maximum:4096}},At:1,Runtime:'Minecraft 1.21.1',Removed:['mods/<img>.jar'],Same:1}]};
+ const compareEarlier=root=>{
+  const picker=[...root.querySelectorAll('select')].find(e=>e.options[1]?.value==='Earlier');
+  assert(picker&&!picker.value&&!root.textContent.includes('Removed 1'),'choose earlier setup explicitly');
+  picker.value='Earlier';picker.dispatchEvent(new Event('change'));
+  const choices=[...root.querySelectorAll('input[type=checkbox]')];
+  assert(choices.length===3&&choices.every(c=>!c.checked)&&root.textContent.includes('512–4096 MiB'),'review available copy choices');
+  choices[0].click();choices[2].click();
+  assert(root.textContent.includes('compact_list')&&root.textContent.includes('Removed 1')&&root.textContent.includes('No new mod downloads expected')&&!root.querySelector('img'),'safe mod changes');
+ };
  const ui=startCommunity(async request=>{
   actions.push(request.Op);last=request;
+  if(request.Op.endsWith('GuestPack')){guestCalls.push(request);return structuredClone(guestFixture)}
   if(outage&&request.Op==='poll')throw 'offline';
   if(request.Op==='statusDirect')return {Direct:{State:'ready',Approval:'local',Player:'Solo'}};
   if(request.Op==='versionsDirect')return {LocalVersions:['1.21.4','26.4.1']};
@@ -77,10 +89,12 @@ CHECK = r"""
   if(request.Op==='stopSharing'){delete state.GuestCheck;delete state.Custom;state.GuestAddress='';state.GuestSession='';state.MinecraftAddress='';state.GuestAnyone=true}
   if(request.Op==='checkSteam')return {SteamStatus:'Found 1 of 2 Workshop folders.'};
   if(request.Op==='matches')return {Profiles:profiles,NeedPrism:state.NeedPrism};
+  if(request.Op==='syncProfiles')return {CurseAvailable:state.SyncManual,Profiles:[{ID:'prism-1',Pack:'Working',Version:'1.21.1',Loader:'fabric',LoaderVersion:'0.16.14'}]};
   if(request.Op==='gameStatus')return {Connection:'online',PlayerCount:'2 / 8 players'};
   if(request.Op==='play')state.PrismLaunch={ID:request.ID,Instance:request.Name,Player:request.PrismPlayer};
   if(request.Op==='join')state.Invites.find(i=>i.ID===request.ID).Accepted=true;
-  if(request.Op==='reviewPack'&&request.ID==='gt1')state.PackJob={ID:'gt1',State:'review',Title:'Tekkit 2',Version:'1.2.6',
+  if(request.Op==='reviewPack'&&request.ID==='custom28')state.PackJob={ID:'custom28',State:'review',Custom:true,Title:'Custom Fabric pack',Version:'1.21.1',Loader:'fabric',LoaderVersion:'0.16.14',Total:1,Bytes:123,Paths:['mods/demo.jar'],Approval:'approved-custom'};
+  else if(request.Op==='reviewPack'&&request.ID==='gt1')state.PackJob={ID:'gt1',State:'review',Title:'Tekkit 2',Version:'1.2.6',
     Loader:'forge',LoaderVersion:'14.23.5.2860',Approval:'approved-local-check',Paths:['mods/a.jar','config/<img>'],Total:2,Bytes:500};
   else if(request.Op==='reviewPack')state.PackJob=request.ID==='crazy'
    ?{ID:'crazy',State:'manual',Note:'Import the original Crazy Craft release into Prism Launcher.',
@@ -103,6 +117,77 @@ CHECK = r"""
  assert(el('onlineCount').textContent==='1 online'&&roster.firstChild.textContent.includes('Chat · 2'),'online first and unread');
  assert(!board.querySelector('img')&&el('recentChats').firstChild.textContent.includes('Theo'),'plain text, newest first');
  assert(!roster.textContent.includes('Mute'),'friend actions collapsed');
+ const savedRooms=state.Rooms;
+ state.SupportsSync=true;
+ state.Rooms=[{...room,CustomSync:true,Loader:'fabric',LoaderVersion:'0.16.14',Version:'1.21.1'}];
+ ui.refresh();await flush();
+ roster.querySelector('[aria-label="Invite for Theo"]').click();
+ const hostAction=label=>[...roster.querySelectorAll('button')].find(b=>b.textContent===label);
+ assert(hostAction('Check server mods')&&hostAction('Invite without mod setup'),'manual option and scan');
+ hostAction('Check server mods').click();await flush();
+ assert(last.Op==='prepareSync'&&last.Room.Session===room.Session&&!last.Room.Address,'scan bound to current session');
+ state.SyncHost={State:'checking',Session:room.Session};ui.refresh();await flush();
+ assert(hostAction('Cancel check')&&!hostAction('Invite to Minecraft'),'wait for host verification');
+ state.SyncHost={State:'review',Session:room.Session,Approval:'proof',Required:2,Optional:1,ServerOnly:3};ui.refresh();await flush();
+ assert(roster.textContent.includes('3 server-only mods excluded')&&board.scrollWidth<=board.clientWidth+1,'scan summary fits');
+ hostAction('Invite to Minecraft').click();await flush();
+ assert(last.Op==='invite'&&last.SyncApproval==='proof'&&last.Target==='Theo','send reviewed pack');
+ delete state.SyncHost;ui.refresh();await flush();
+ hostAction('Use my working client profile').click();await flush();
+ assert(last.Op==='syncProfiles'&&last.Room.Session===room.Session&&roster.querySelector('select').options.length===1,'matching profiles only');
+ assert(!hostAction('Compare with CurseForge too'),'no manual choice on old service');
+ hostAction('Compare with server').click();await flush();
+ assert(last.Op==='prepareSync'&&!last.UseCurse&&last.Name==='prism-1'&&last.Room.Session===room.Session,'opaque profile choice');
+ state.SyncManual=true;
+ hostAction('Use my working client profile').click();await flush();
+ window.confirm=text=>{asked=text;return false};
+ hostAction('Compare with CurseForge too').click();await flush();
+ assert(last.Op==='syncProfiles'&&asked.includes('fingerprints')&&asked.includes('CurseForge')&&asked.includes('by hand'),'declining profile fingerprint check sends nothing');
+ window.confirm=()=>true;
+ hostAction('Compare with CurseForge too').click();await flush();
+ assert(last.Op==='prepareSync'&&last.Name==='prism-1'&&last.UseCurse&&!last.Key,'profile opt-in without failed server scan or UI key');
+ delete state.SyncManual;
+ state.SyncHost={State:'additions',Session:room.Session,Approval:'pick',Profile:'Working',Configs:configs,Additions:[
+  {ID:'0',Name:'library.jar',Side:'required',Needed:true},{ID:'1',Name:'<img src=x>.jar',Side:'optional'},{Name:'homemade.jar',Note:'Not found on Modrinth.'},{ID:'3',Name:'zoom-6001.jar',Manual:true}]};
+ ui.refresh();await flush();
+ const ticks=()=>[...roster.querySelectorAll('input[type=checkbox]')];
+ assert(ticks().length===4&&!ticks()[3].checked&&roster.textContent.includes('compact_list')&&ticks()[0].checked&&!ticks()[1].checked&&!roster.querySelector('img')&&roster.textContent.includes('Not included · 1'),'personal mods are not preselected');
+ assert(!ticks()[2].checked&&ticks()[2].parentElement.textContent.includes('CurseForge · Each player downloads by hand'),'manual addition requires a choice');
+ assert(!hostAction('Invite to Minecraft'),'review additions before invitation');
+ ticks()[2].click();ticks()[3].click();state.Alerts=1;ui.refresh();await flush();
+ assert(ticks()[2].checked,'choices survive a refresh');delete state.Alerts;
+ hostAction('Review invitation').click();await flush();
+ assert(last.Op==='selectSync'&&last.SyncApproval==='pick'&&last.SyncAdditions.join()==='0,3'&&last.SyncConfigs.join()==='modmenu.json','explicit additions');
+ state.SyncHost={State:'review',Session:room.Session,Approval:'proof2',Required:2,Optional:1,ServerOnly:0,Added:2};ui.refresh();await flush();
+ assert(roster.textContent.includes('2 added from your Prism profile'),'added summary');
+ state.SyncHost={State:'failed',Session:room.Session,CurseAvailable:true,Issues:[
+  {Name:'<img>.jar',Reason:'Manual file',Page:'javascript:void(0)'},{Name:'test.jar',Reason:'Publisher',Page:'https://www.curseforge.com/minecraft/mc-mods/test/files/42'}]};
+ ui.refresh();await flush();
+ assert(!roster.querySelector('img')&&roster.querySelectorAll('a').length===1&&!hostAction('Invite to Minecraft'),'safe provider diagnostics');
+ hostAction('Check with CurseForge too').click();await flush();
+ assert(last.Op==='inspectCurse'&&!last.Key,'explicit fallback, no key in UI');
+ state.SyncManual=true;state.SyncHost.CanManual=true;ui.refresh();await flush();
+ assert(hostAction('Share with manual downloads'),'server-only check supports manual files');
+ state.SyncHost.ManualNeedsProfile=true;ui.refresh();await flush();
+ assert(!hostAction('Share with manual downloads'),'missing dependency requires a profile');
+ hostAction('Add mods from my client profile first').click();await flush();
+ hostAction('Compare with server').click();await flush();
+ assert(last.Op==='prepareManual'&&last.Name==='prism-1'&&!last.Key,'manual profile check uses local key and opaque selection');
+ delete state.SyncManual;delete state.SyncHost.CanManual;delete state.SyncHost.ManualNeedsProfile;
+ state.Rooms[0].Loader='forge';state.Rooms[0].LoaderVersion='47.2.17';
+ ui.refresh();await flush();
+ assert(!hostAction('Check mods again'),'old hub must not offer Forge sync');
+ state.SyncLoaders=['forge'];ui.refresh();await flush();
+ assert(hostAction('Check mods again')&&roster.textContent.includes('Forge 47.2.17'),'advertised loader');
+ state.SyncLoaders=['fabric','neoforge'];
+ Object.assign(state.Rooms[0],{Loader:'neoforge',LoaderVersion:'21.4.121',Version:'1.21.4'});
+ ui.refresh();await flush();
+ assert(!hostAction('Check mods again')&&hostAction('Invite to Minecraft'),'older NeoForge service keeps manual invite');
+ state.SyncPolicyVersion=2;ui.refresh();await flush();
+ assert(hostAction('Check mods again'),'newer service accepts NeoForge 21.4');
+ delete state.SyncPolicyVersion;
+ delete state.SyncLoaders;
+ state.Rooms=savedRooms;delete state.SyncHost;delete state.SupportsSync;ui.refresh();await flush();
  roster.lastChild.querySelector('.moreFriend').click();
  assert(['Mute','Block','Remove','Invite'].every(label=>roster.lastChild.textContent.includes(label)),'offline invite and management');
  const search=q=>{el('friendSearch').value=q;el('friendSearch').dispatchEvent(new Event('input'))};
@@ -136,6 +221,52 @@ CHECK = r"""
  el('discordURL').value=valid;el('checkDiscord').click();
  assert(!el('discordURL').value&&el('linkResult').textContent.includes('Tekkit 2 1.2.6')&&actions.length===priorCalls,'local review only');
  el('linkResult').lastChild.click();
+ {
+ // A v3 link needs no account and installs only after a separate approval.
+ const token='b'.repeat(26),v3='https://boof.life/play/#v3/'+'a'.repeat(26)+'.play.boof.life/1.21.1/'+token;
+ const box=el('linkResult').nextElementSibling,press=async label=>{const b=[...box.querySelectorAll('button')].find(b=>b.textContent===label);assert(b,'Missing '+label);b.click();await flush();await flush()};
+ const calls=actions.length;
+ for(const bad of [v3+'a',v3.replace(token,'custom'),v3.replace('boof.life/play','evil.example/play')]){
+  el('discordURL').value=bad;el('checkDiscord').click();await flush();assert(actions.length===calls&&!box.childElementCount,'bad guest link');
+ }
+ guestFixture={Guest:{State:'open',ReviewID:'review-1',Version:'1.21.1',Loader:'fabric',LoaderVersion:'0.16.14',Address:'a.play.boof.life:25566',Until:Date.now()/1000+600}};
+ const offer=el('linkBox').previousElementSibling;
+ ui.offerInvite(v3+'?next=bad');assert(!offer.childElementCount,'invalid desktop offer');
+ ui.offerInvite(valid);
+ assert(offer.textContent.includes('Tekkit 2')&&actions.length===calls,'local technic offer');
+ offer.querySelector('button').click();
+ assert(el('linkResult').textContent.includes('Tekkit 2 1.2.6')&&!offer.childElementCount,'technic review');
+ ui.offerInvite(v3.replace('#v3/','#v2/').replace(token,'vanilla'));
+ assert(offer.textContent.includes('Vanilla'),'vanilla offer');
+ offer.querySelectorAll('button')[1].click();assert(!offer.childElementCount,'dismiss offer');
+ ui.offerInvite(v3);await flush();
+ assert(offer.textContent.includes('1.21.1')&&!document.body.innerHTML.includes(token)&&!el('discordURL').value&&actions.length===calls,'offer read private token before review');
+ offer.querySelector('button').click();await flush();await flush();
+ assert(last.Op==='openGuestPack'&&last.Text===v3&&!el('discordURL').value&&!box.textContent.includes(token),'open guest link');
+ assert(!actions.includes('reviewGuestPack'),'no automatic fetch');
+ guestFixture={...guestFixture,PackJob:{State:'review',Total:1,Bytes:123,Paths:['mods/<img>.jar'],Approval:'guest-ok',UpdateKey:'stable-review',...delta}};
+ await press('Check required mods');
+ assert(actions.includes('reviewGuestPack')&&!box.querySelector('img')&&box.textContent.includes('Fabric 0.16.14'),'guest review');
+ compareEarlier(box);
+ const required={ID:'file-1',Page:'https://www.curseforge.com/minecraft/mc-mods/demo/files/42',Size:123,Ready:false};
+ Object.assign(guestFixture.PackJob,{Manual:[required],ManualKey:'manual-check',Approval:'',UpdateKey:'stable-review'});
+ await press('Cancel');
+ assert(![...box.querySelectorAll('button')].some(b=>b.textContent==='Update & join'),'manual files block installation');
+ await press('Find in Downloads');
+ assert(last.Op==='supplyGuestPack'&&last.ID==='review-1'&&last.Key==='manual-check'&&last.Name==='file-1'&&!last.Text,'manual check bound to review');
+ const pathInput=box.querySelector('input[aria-label^="Full path"]');
+ pathInput.value='/home/player/Downloads/demo.jar';await press('Check this file');
+ assert(last.Op==='supplyGuestPack'&&last.Text==='/home/player/Downloads/demo.jar','explicit manual file');
+ guestFixture.PackJob.Manual=[{...required,Ready:true}];guestFixture.PackJob.Approval='guest-ok';
+ await press('Cancel');
+ box.querySelector('input:not([type=checkbox])').value='Sam_01';await press('Update & join');
+ const install=guestCalls.find(q=>q.Op==='installGuestPack');
+ assert(install?.ID==='review-1'&&install?.Key==='guest-ok'&&install.PrismPlayer==='Sam_01'&&!install.Room&&install.Carry.Profile==='Earlier'&&install.Carry.Resources&&install.Carry.Memory&&!install.Carry.Shaders&&install.ManualOK,'guest approval');
+ guestFixture={Guest:{State:'ended',Note:'Link ended.'}};
+ await press('Cancel');
+ assert(box.textContent.includes('Link ended.')&&!box.querySelector('input'),'revoked guest link');
+ guestFixture={Guest:{}};await press('Clear link');assert(!box.childElementCount,'cleared');
+ }
  state.Invites=[];ui.refresh();await flush();
  assert(!tiles().length&&el('gameIntro').textContent.includes('No current'),'closed invite removed');
  state.Invites=originals;ui.navigate('friends');ui.refresh();await flush();
@@ -195,6 +326,35 @@ CHECK = r"""
  assert(copied==='https://boof.life/play/#v2/'+privateAddress+'/1.12.2/tekkit-2','Toronto guest URL '+copied);
  delete state.Public;state.MinecraftAddress=privateAddress;ui.refresh();await flush();
 
+ {
+ // Hosts choose mod setup explicitly, and only after reviewing the scan.
+ const before=state.Rooms[0];
+ state.Rooms[0]={...room,CustomSync:true,Loader:'fabric',LoaderVersion:'0.16.14',Version:'1.21.1'};
+ state.SupportsSync=true;state.MinecraftAddress='';ui.refresh();await flush();
+ assert(sharing('Create join address')&&!sharing('Check server mods'),'old service keeps address only');
+ state.GuestSync=true;state.Rooms[0].Version='1.20.4';ui.refresh();await flush();
+ assert(sharing('Create join address')&&!sharing('Check server mods'),'early Fabric needs newer guest service');
+ state.SyncPolicyVersion=2;ui.refresh();await flush();
+ assert(sharing('Check server mods'),'updated service supports early Fabric');
+ delete state.SyncPolicyVersion;state.Rooms[0].Version='1.21.1';ui.refresh();await flush();
+ assert(sharing('Create address only')&&!sharing('Create address with mod setup'),'scan before setup');
+ sharing('Check server mods').click();await flush();assert(last.Op==='prepareSync','guest scan');
+ state.SyncHost={State:'review',Session:room.Session,Approval:'guest-proof',Required:2,Optional:0,ServerOnly:1};ui.refresh();await flush();
+ let asked='';window.confirm=text=>{asked=text;return false};
+ const calls=actions.length;sharing('Create address with mod setup').click();await flush();
+ assert(actions.length===calls&&asked.includes('inspect the required mods'),'explain before sharing');
+ window.confirm=()=>true;sharing('Create address with mod setup').click();await flush();
+ assert(last.SyncApproval==='guest-proof'&&!last.Permanent&&last.Room.Session===room.Session,'bound approval');
+ const v3='https://boof.life/play/#v3/'+privateAddress+'/1.21.1/'+'b'.repeat(26);
+ state.MinecraftAddress=privateAddress+':25566';state.GuestSetup=v3;state.GuestCheck={State:'ok',At:Date.now()/1000};ui.refresh();await flush();
+ document.execCommand=()=>{copied=document.body.lastElementChild.value;return true};
+ sharing('Copy guest link with mod setup').click();document.execCommand=priorCopy;
+ assert(copied===v3,'v3 link');
+ state.GuestSession='other';ui.refresh();await flush();
+ assert(!sharing('Copy guest link with mod setup'),'setup link for another session');
+ state.GuestSession=savedWorld.Session;state.Rooms[0]=before;state.MinecraftAddress=privateAddress;
+ delete state.GuestSetup;delete state.GuestSync;delete state.SupportsSync;delete state.SyncHost;ui.refresh();await flush();
+ }
  state.PermanentAddress=state.MinecraftAddress;ui.refresh();await flush();
  assert(!sharing('Copy Discord link'),'permanent address leaked');
  delete state.PermanentAddress;state.GuestSession='other';ui.refresh();await flush();
@@ -343,7 +503,20 @@ CHECK = r"""
  assert(document.querySelector('#socialSecret').textContent==='fixture recovery code','automatic read preserves recovery code');
  assert(state.Threads[0].Unread.guest===0,'visible active chat updates unread count');
  delete document.hasFocus;
+ state.Devices=[{ID:'self',Label:'Desktop (this device)'},{ID:'phone',Label:'Other phone'}];
+ state.Blocked=['<blocked>'];
+ ui.refresh();await flush();ui.navigate('profile');
+ assert(!el('profilePage').hidden&&el('accountName').textContent==='guest','account identity');
+ assert(!el('socialSecret').textContent,'navigation hides recovery codes');
+ assert(el('deviceList').querySelectorAll('button').length===1,'remote device only');
+ assert(el('privacy').textContent.includes('<blocked>')&&!el('privacy').querySelector('blocked'),'plain text blocked list');
+ el('hidePreviews').click();ui.navigate('friends');
+ assert(!el('recentChats').textContent.includes('follow-up')&&el('recentChats').textContent.includes('Message hidden'),'hide previews');
+ ui.navigate('profile');el('hidePreviews').click();
  const editing=document.querySelector('#mcName');
+ editing.value='Unsaved';editing.dispatchEvent(new Event('input'));
+ assert(!el('undoPerson').hidden,'discard available');
+ el('undoPerson').click();assert(editing.value!=='Unsaved'&&el('undoPerson').hidden,'restore saved profile');
  document.querySelector('#savePerson').click();
  editing.value='LatestEdit';editing.dispatchEvent(new Event('input'));await flush();
  assert(editing.value==='LatestEdit','profile edits during save survive');
@@ -510,6 +683,14 @@ CHECK = r"""
  assert(last.Op==='installPack'&&last.ID==='gt1'&&last.PrismPlayer==='Sam_01'&&last.Key==='approved-local-check'&&!last.Room,'one explicit approval for reviewed release');
  state.PackJob.Previous='verified';ui.refresh();await flush();
  assert(!button(14,'Install & join')&&button(14,'Launch and join')&&card(14).textContent.includes('installed mods match'),'verified profile requires no install');
+ state.Invites.push({...invite('custom28',{Loader:'fabric',LoaderVersion:'0.16.14',Version:'1.21.1'},false),CustomDigest:'a'.repeat(128)});
+ ui.refresh();await flush();
+ assert(card(16).textContent.includes('Custom Fabric pack from host'),'custom disclosure');
+ await click(16,'Accept & check pack');
+ assert(last.Op==='reviewPack'&&last.ID==='custom28'&&button(16,'Install & join')&&!button(16,'Play in Prism')&&card(16).textContent.includes('mods/demo.jar'),'custom invite review gate');
+ Object.assign(state.PackJob,delta);ui.refresh();await flush();compareEarlier(card(16));
+ await click(16,'Update & join');
+ assert(last.Op==='installPack'&&last.Key==='approved-custom'&&last.ID==='custom28'&&last.Carry.Profile==='Earlier'&&last.Carry.Resources&&last.Carry.Memory&&!last.Carry.Shaders,'local guest approval');
  state.Direct={State:'preparing'};ui.refresh();await flush();
  outage=true;ui.refresh();await flush();
  assert(last.Op==='statusDirect'&&document.querySelector('#directActions button').textContent==='Play as Solo','solo approval during outage');

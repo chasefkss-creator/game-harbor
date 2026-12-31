@@ -20,6 +20,16 @@ type ReviewInfo struct {
 	Title, Version, Loader, LoaderVersion, Fabric, Digest, Omissions string
 	Data                                                             []byte
 	Files                                                            []Entry
+	// Manual files are never downloaded by an installer. A person gets each
+	// one from its official page, and the exact bytes are checked afterwards.
+	Manual []ManualFile
+}
+
+// ManualFile has no download URL. Page is only for a person to open.
+type ManualFile struct {
+	Entry         Entry
+	Project, File int64
+	Page          string
 }
 
 // Review accepts exactly 18 SHA-512 bytes from a host invitation. It validates

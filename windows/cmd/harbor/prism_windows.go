@@ -96,7 +96,7 @@ type prismRequest struct {
 	IDs                                                             []string
 	Minimum, Maximum                                                int
 	Enabled, Override                                               *bool
-	Confirm, SkipBackup, Resources, Shaders                         bool
+	Confirm, SkipBackup, Resources, Shaders, CopyMemory             bool
 }
 
 type prismPlan struct {
@@ -135,7 +135,7 @@ func (a *app) prismTools(op, raw string) (any, error) {
 	if len(raw) > 8192 || decoder.Decode(&q) != nil || decoder.Decode(new(any)) != io.EOF {
 		return nil, errors.New("Check your Prism selection and try again.")
 	}
-	if q.SkipBackup && op != "launch" || (q.Resources || q.Shaders) && op != "updatecopy" {
+	if q.SkipBackup && op != "launch" || (q.Resources || q.Shaders || q.CopyMemory) && op != "updatecopy" {
 		return nil, errInvalid
 	}
 	home := a.home
@@ -858,19 +858,20 @@ func prismNameFree(root *os.Root, name string) error {
 // copyPrismReplacing also leaves out the enabled JARs that extras replace.
 // Updates also carry mod settings and game options. It returns how many of
 // those items stayed behind.
-func copyPrismReplacing(ctx context.Context, id, name, revision string, extras map[string][]byte, drop map[string]bool, packs prismPackSelection) (string, int, error) {
+func copyPrismReplacing(ctx context.Context, id, name, revision string, extras map[string][]byte, drop map[string]bool, packs prismPackSelection, copyMemory bool) (string, int, error) {
 	if len(extras) == 0 || revision == "" {
 		return "", 0, errors.New("Choose at least one update.")
 	}
-	update := &prismReplace{drop: drop, packs: packs}
+	update := &prismReplace{drop: drop, packs: packs, copyMemory: copyMemory}
 	created, err := copyPrism(ctx, id, name, revision, extras, update)
 	return created, update.skipped, prismFailure(err)
 }
 
 type prismReplace struct {
-	packs   prismPackSelection
-	drop    map[string]bool
-	skipped int
+	copyMemory bool
+	packs      prismPackSelection
+	drop       map[string]bool
+	skipped    int
 }
 
 // copyPrism builds the copy in a hidden folder and renames it when complete.
@@ -1067,11 +1068,18 @@ func stagePrism(ctx context.Context, root *os.Root, temp, name string, instance 
 		return err
 	}
 	// Never inherit launch commands, Java paths, account references, notes, play
-	// history or the old UUID. Only Prism's pack metadata is kept.
+	// history or the old UUID.
 	var id [16]byte
 	rand.Read(id[:])
 	id[6], id[8] = id[6]&0x0f|0x40, id[8]&0x3f|0x80
 	config := "[General]\nConfigVersion=1.3\nInstanceType=OneSix\nname=" + name + "\nuuid=" + hex.EncodeToString(id[:]) + "\n"
+	if len(update) > 0 && update[0].copyMemory {
+		limits := social.ReviewMemory(s.values)
+		if limits == nil {
+			return errPrismChanged
+		}
+		config += limits.Settings()
+	}
 	for _, key := range prismPackKeys {
 		value, ok := s.values[key]
 		if ok && len(value) <= 256 && !strings.ContainsFunc(value, func(r rune) bool { return !unicode.IsPrint(r) }) {

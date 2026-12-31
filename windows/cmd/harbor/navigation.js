@@ -22,7 +22,7 @@ function visit(page,title=""){
       if(content)content.open=!panel.hidden;
     }
   }
-  for(const [id,current] of [["myServers",home()||page==="editor"],["communityNav",page==="paired"&&title!=="Join game"],["joinNav",page==="paired"&&title==="Join game"],["toolNav",el(page).classList.contains("workArea")]]){
+  for(const [id,current] of [["myServers",home()||page==="editor"],["communityNav",page==="paired"&&title!=="Join game"&&title!=="Account"],["accountNav",page==="paired"&&title==="Account"],["joinNav",page==="paired"&&title==="Join game"],["toolNav",el(page).classList.contains("workArea")]]){
     if(current)el(id).setAttribute("aria-current","page");
     else el(id).removeAttribute("aria-current");
   }
@@ -140,7 +140,7 @@ function setupHarborReleases(panel, fetchTags, visit, preference) {
   const open = panel.querySelector('[data-release=open]');
   const rankFor = (major,minor,patch,preview)=>[major,minor,patch,preview ?? 100000]
     .map(n=>String(Number(n)).padStart(6,'0')).join('');
-  const installed = rankFor(0,1,0,27);
+  const installed = rankFor(0,1,0,28);
   let tags, saved = 'off', initialized = false;
   const notify = panel.querySelector('[data-release=notify]');
   const badge = document.getElementById('releaseBadge');

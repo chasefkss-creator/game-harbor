@@ -147,6 +147,9 @@ func (c *Client) directAction(q Request, s *Screen) error {
 		if e != nil {
 			return e
 		}
+		if i.CustomDigest != "" {
+			return errors.New("Use Prism for this custom pack.")
+		}
 		target, e := profileRequirement(i, s.PackJob)
 		if e != nil {
 			return e

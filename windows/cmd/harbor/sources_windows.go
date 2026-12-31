@@ -123,6 +123,7 @@ type sourceItem struct {
 func (i sourceItem) manual() bool { return i.source != "local" && i.link == "" }
 
 type sourcePlan struct {
+	copyMemory         bool
 	packs              prismPackSelection
 	instance, revision string
 	expires            time.Time
@@ -1368,7 +1369,7 @@ func savePlan(s sourceProfile, items []sourceItem, message string) (any, error) 
 			}
 			delete(sourcePlans, oldest)
 		}
-		sourcePlans[token] = sourcePlan{packs, s.ID, s.revision, time.Now().Add(10 * time.Minute), items, s.drop, s.reviewed}
+		sourcePlans[token] = sourcePlan{packs: packs, instance: s.ID, revision: s.revision, expires: time.Now().Add(10 * time.Minute), items: items, drop: s.drop, reviewed: s.reviewed}
 	}
 	return map[string]any{"packs": summary, "plan": token, "message": message, "mods": rows, "dependencies": links, "profile": s.Name, "game": s.Minecraft}, nil
 }
@@ -1621,7 +1622,7 @@ func (c sourceClient) add(ctx context.Context, plan sourcePlan, name, home strin
 	var id string
 	skipped := 0
 	if update {
-		id, skipped, err = sourcesReplace(ctx, plan.instance, name, plan.reviewed, extras, plan.drop, plan.packs)
+		id, skipped, err = sourcesReplace(ctx, plan.instance, name, plan.reviewed, extras, plan.drop, plan.packs, plan.copyMemory)
 	} else {
 		id, err = sourcesCopy(plan.instance, name, extras)
 	}

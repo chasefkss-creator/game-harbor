@@ -50,8 +50,11 @@ func (a *app) socialAction(raw string) (any, error) {
 	if json.Unmarshal([]byte(raw), &q) != nil {
 		return nil, errors.New("Invalid request.")
 	}
+	if social.GuestPackOp(q.Op) {
+		return a.community.DesktopGuest(q)
+	}
 	if q.Op == "testConnection" || q.Op == "gameStatus" {
-		// It changes nothing, so chat and invitations need not wait for it.
+		// It changes no account state, so chat and invitations need not wait for it.
 		return a.community.Handle(q, nil)
 	}
 	rooms, approve, err := a.communityRooms(q)
@@ -95,6 +98,9 @@ func (a *app) communityRooms(q social.Request) ([]social.Room, func() error, err
 	if state := a.host.Status(); state.State == "running" && !a.trialActive() {
 		room := a.inviteRoom()
 		room.Address = state.Address
+		if dir := a.customMods(room); dir != "" {
+			room.SetCustomMods(dir)
+		}
 		rooms = append(rooms, room)
 		if q.Op == "invite" && q.Room.Session == room.Session {
 			if !a.world.Anyone {
@@ -159,6 +165,23 @@ func sendCommunityRequest(q social.Request, approve func() error, send func(soci
 		return screen, err
 	}
 	return screen, errors.New("The community did not confirm your invitation. Check Friends & chat.")
+}
+
+// customMods returns the running world's own mods folder when guests need a
+// custom pack. SetCustomMods still checks the exact loader. Call with gate held and a room from inviteRoom, which
+// drops the release pin when the mods on disk no longer match. It reads no files.
+func (a *app) customMods(room social.Room) string {
+	p := a.world.Pack
+	if a.world.ID == "" || p.Family() == "vanilla" || p.Loader == "" || len(p.Mods) == 0 ||
+		room.Game != "Minecraft" || room.Loader != p.Family() || room.Version != p.Game || room.LoaderVersion != p.Loader ||
+		room.Session == "" || strings.HasPrefix(room.Session, "GP1.") || strings.HasPrefix(room.Session, "GT1.") {
+		return ""
+	}
+	dir, err := filepath.Abs(filepath.Join(a.world.Directory(a.home), "mods"))
+	if err != nil {
+		return ""
+	}
+	return dir
 }
 
 // Call with gate held. Keep the controls' session separate from the invitation.

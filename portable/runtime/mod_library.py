@@ -489,7 +489,7 @@ def _add(root, name, profile, details, body, *, update=False):
             if custom_packs._inspect(name, {}, updates=update)[0]["revision"] != profile["revision"]:
                 raise ValueError(custom_packs.CHANGED)
             raw, _ = prism._read(source,"instance.cfg")
-            result = prism._duplicate(name,source,raw,body["name"],extend=extend)
+            result = prism._duplicate(name,source,raw,body["name"],extend=extend,copy_memory=update and body.get("copyMemory") is True)
     return dict(ok=True, instance=result["instance"], **({"skipped": skipped, "copiedPacks": sum(map(len,packs.values()))} if drop else {}))
 
 

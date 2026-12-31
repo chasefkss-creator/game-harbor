@@ -14,6 +14,14 @@ For Palworld and Project Zomboid, open the invitation's HTTP link on the gaming 
 
 Keep the host app and game running. **Stop sharing** disconnects relayed guests. Sharing also ends when the control connection drops, the server stops or two hours pass. The relay can see game traffic. Relayed players appear to the game as connections from the host app, so use game identities for moderation.
 
+## Include mod setup for Minecraft guests
+
+For a supported custom Minecraft server on an updated community, choose **Check server mods**, review the counts, then **Create address with mod setup**. The guest link lets someone without a Game Harbor account paste it under **Join game**, check Modrinth releases, review any display settings, supply required manual downloads, approve the install and join through Prism. **Create address only** still shares no mod list.
+
+Anyone with the link can see the required client mods and shared display settings and forward the link. The link contains the temporary address, the Minecraft version and a random token, not the mods. The service holds the approved list in memory and keeps only a digest of the token. The link ends with the address: on **Stop sharing**, after two hours, when the server or connection stops, or when the server's mods change. It never moves to a new pack. Files a guest already installed stay on their PC. Permanent addresses cannot include mod setup.
+
+Deploy the service first, then the page and apps. Set `GAME_HARBOR_GUEST_MODS=off` on the service and restart it to stop new links without affecting ordinary addresses.
+
 ## Share another game server
 
 **Share another game** in the same place shares a TCP or UDP server that already runs on the host's PC. Choose **Find servers**, pick the program and its ports, name it, confirm, and copy the invite. It appears only when the community's service has guest ports. The public service never has them.

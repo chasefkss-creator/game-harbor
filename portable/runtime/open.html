@@ -5,6 +5,12 @@
 const token=location.hash.slice(1);
 history.replaceState(null,'','/open');
 fetch('/api/open',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})})
-.then(r=>{if(!r.ok)throw Error();location.replace('/harbor')})
+.then(async r=>{
+  if(!r.ok)throw Error();
+  const data=await r.json();
+  if(!('review' in data))return location.replace('/harbor');
+  if(/^http:\/\/127\.0\.0\.1:[0-9]{1,5}\/#join-[A-Z2-7]{26,64}\.[a-f0-9]{32}$/.test(data.review))return location.replace(data.review);
+  document.querySelector('p').textContent='Could not open this invite. Open Game Harbor and choose Join game → Paste invite link.';
+})
 .catch(()=>document.querySelector('p').textContent='This link expired. Press Enter in the Game Harbor terminal to open a new one.');
 </script></html>

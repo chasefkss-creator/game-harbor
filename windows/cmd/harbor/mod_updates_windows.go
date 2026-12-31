@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"gameharbor/windows/internal/social"
 )
 
 // Checking for updates is read-only. Applying reuses the verified
@@ -644,6 +646,7 @@ func (c sourceClient) planUpdates(ctx context.Context, q prismRequest) (any, err
 	}
 	result := reply.(map[string]any)
 	result["mods"], result["message"] = shown, message
+	result["memory"] = social.ReviewMemory(state.values)
 	return result, nil
 }
 
@@ -772,6 +775,7 @@ func takeUpdatePlan(q prismRequest) (sourcePlan, error) {
 	if !ok || len(plan.drop) == 0 || plan.instance != q.Instance || time.Now().After(plan.expires) {
 		return sourcePlan{}, errUpdateExpired
 	}
+	plan.copyMemory = q.CopyMemory
 	for section, selected := range map[string]bool{"resources": q.Resources, "shaders": q.Shaders} {
 		if !selected {
 			delete(plan.packs, section)

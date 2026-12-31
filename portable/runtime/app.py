@@ -70,6 +70,31 @@ def masked(room):
     return dict({k: v for k, v in room.items() if k != "Online"}, Address="", Restricted=True, Players=[])
 
 
+def custom_mods(root, folder, row, item):
+    """The staged mods folder of a custom modded server, or "". Reads no mods.
+
+    The companion checks the exact loader version before offering it.
+    Client-only packs name Fabric for players but run a plain Minecraft server."""
+    family, version = invite_loader(item)
+    mods = folder/"mods"
+    if (family not in ("fabric", "forge", "neoforge", "quilt") or not version or not item["version"] or not mods.is_absolute()
+            or mods.is_symlink() or not mods.is_dir()):
+        return ""
+    if row["modpack"] == "catalog":
+        import runtimes
+        try:
+            _, meta = runtimes._load(root, row["mod_revision"])
+        except ValueError:
+            return ""
+        if (meta.get("clientOnly") or meta.get("technic")
+                or (family == "quilt" and (meta["version"], meta["loader"]) != runtimes.quilt_server.KEY)
+                or (meta["version"], meta["loader"]) != (item["version"], item["loader"])):
+            return ""
+    elif row["modpack"] != "fabric26":
+        return ""
+    return str(mods)
+
+
 def minecraft_rooms(harbor, address=None, roster=None, *, required_id=None):
     """The running home-network Minecraft world, or []. Raises when its state cannot be read.
 
@@ -112,6 +137,7 @@ def minecraft_rooms(harbor, address=None, roster=None, *, required_id=None):
     room = dict(Game="Minecraft", Session=row["id"], Version=item["version"], Address=item["address"],
                 Loader=family, LoaderVersion=loader_version, SyncCode=item.get("syncCode", ""), Pack=pack.encode()[:120].decode(errors="ignore"), Restricted=restricted, Players=players,
                 Verified=verified)
+    hint = None
     if row["modpack"] == "catalog" and (room["SyncCode"].startswith("GH1.") or
             (family, loader_version, room["Version"]) == ("forge", "14.23.5.2860", "1.12.2")):
         import runtimes
@@ -121,6 +147,12 @@ def minecraft_rooms(harbor, address=None, roster=None, *, required_id=None):
             room["Session"], room["SyncCode"] = hint
         else:
             room.update(SyncCode="", Pack="Modified or unverified pack - check mods with host")
+    # The companion scans this folder when the host sends an invitation. The path
+    # goes through its private pipe only, never to a browser or a guest.
+    if not hint:
+        mods = custom_mods(harbor.root, folder, row, item)
+        if mods:
+            room["ModsDir"] = mods
     # Without Mojang's check a name proves nothing.
     if roster and [line.strip() for line in settings if line.strip().startswith("online-mode=")] == ["online-mode=true"]:
         online = roster.read(folder/"console.log")
@@ -140,6 +172,7 @@ class Community:
         self.valheim_sessions = {}
         self.known = {}  # The last worlds each game could report.
         self.lock = threading.Lock()
+        self.pipe_lock = threading.Lock()
         self.proc = self.feeder = self.ending = None
         self.url = ""
 
@@ -238,6 +271,21 @@ class Community:
                 if locked:
                     prism.LOCK.release()
 
+    @staticmethod
+    def _curse_key(channel):
+        """Answer each request with the current CurseForge key, so saving or removing it applies at once.
+
+        This unnamed socket is the only way the key reaches the companion."""
+        import mod_sources
+        with channel:
+            try:
+                while channel.recv(1) == b"K":
+                    key = mod_sources._KEY
+                    raw = key.encode("ascii") if key.isascii() and len(key) <= 512 else b""
+                    channel.sendall(len(raw).to_bytes(2, "big") + raw)
+            except OSError:
+                pass
+
     def handle(self, body):
         if body is None:
             proc = self.proc
@@ -266,10 +314,13 @@ class Community:
                     "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS"
                 ) if k in os.environ}
                 guard, child = socket.socketpair()
-                with child:
+                keys, key_child = socket.socketpair()
+                with child, key_child:
                     threading.Thread(target=self._prism_guard, args=(guard,), daemon=True).start()
-                    self.proc = subprocess.Popen([self.BINARY, "--data", self.data, "--prism-guard", str(child.fileno())],
-                                                 pass_fds=(child.fileno(),), stdin=subprocess.PIPE,
+                    threading.Thread(target=self._curse_key, args=(keys,), daemon=True).start()
+                    self.proc = subprocess.Popen([self.BINARY, "--data", self.data, "--prism-guard", str(child.fileno()),
+                                                  "--curse-key", str(key_child.fileno())],
+                                                 pass_fds=(child.fileno(), key_child.fileno()), stdin=subprocess.PIPE,
                                                  stdout=subprocess.PIPE, cwd=ROOT, start_new_session=True,
                                                  env={"PATH":"/usr/bin", "LANG":"C.UTF-8", **session})
             except OSError:
@@ -389,6 +440,22 @@ class Community:
             return dict(IP="", Rooms=[masked(room) for room in found])
         return dict(IP=address, Rooms=found)
 
+    def _write_report(self, stream, report):
+        with self.pipe_lock:
+            stream.write(json.dumps(report).encode()+b"\n")
+            stream.flush()
+
+    def offer_invite(self, uri):
+        # Only the private pipe carries the invitation. The browser gets a
+        # short-lived lookup ID scoped to this running companion.
+        url = self.open()
+        receipt = secrets.token_hex(16)
+        with self.lock:
+            if self.url != url or not self.proc or self.proc.poll() is not None:
+                raise ValueError("Reopen Game Harbor to review this invitation.")
+            self._write_report(self.proc.stdin, dict(DesktopInvite=uri, Receipt=receipt))
+        return url.replace("/#", "/#join-") + "." + receipt
+
     def _feed(self, stream, ending):
         roster = Roster()
         try:
@@ -401,8 +468,7 @@ class Community:
                     # Only the local companion sees this port. The workshop
                     # still checks the browser's owner session on every request.
                     report["WorkshopPort"] = getattr(self.app, "workshop_port", 0)
-                    stream.write(json.dumps(report).encode()+b"\n")
-                    stream.flush()
+                    self._write_report(stream, report)
                 if ending.wait(2):
                     break
         except OSError:

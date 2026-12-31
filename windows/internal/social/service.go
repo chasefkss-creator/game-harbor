@@ -4,6 +4,7 @@ package social
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"gameharbor/windows/internal/customsync"
 
 	"encoding/json"
 	"errors"
@@ -20,19 +21,30 @@ import (
 )
 
 type Request struct {
-	MemoryGB                                                   int `json:",omitempty"` // local Fabric trial only
+	Carry                                                      *UpdateSelection `json:",omitempty"` // local install only
+	PendingSync                                                string           `json:",omitempty"`
+	SyncApproval                                               string           `json:",omitempty"` // desktop only
+	ActiveSync                                                 string           `json:",omitempty"`
+	syncManifest                                               string           // second authenticated frame only
+	MemoryGB                                                   int              `json:",omitempty"` // local Fabric trial only
 	Op, Key, Name, Avatar, Minecraft, Target, Text, ID, Device string
 	Visible                                                    bool
 	Reasons                                                    bool `json:",omitempty"` // stream: reply with a streamReply
 	Permanent                                                  bool `json:",omitempty"` // share: use the reserved name or port
 	Room                                                       Room
 	Active                                                     []string
+	SyncConfigs                                                []string       `json:",omitempty"` // selectSync, desktop only
+	SyncAdditions                                              []string       `json:",omitempty"` // selectSync, desktop only
 	Mappings                                                   []GuestMapping `json:",omitempty"` // guestMap
 	SamePorts                                                  bool           `json:",omitempty"` // guestMap
 	PrismPlayer                                                string         `json:",omitempty"` // local play and installPack only
 	Custom                                                     *CustomRequest `json:",omitempty"` // shareCustom, never sent on
+	UseCurse                                                   bool           `json:",omitempty"` // prepareSync with a profile or supplyPack, desktop only
+	ManualOK                                                   bool           `json:",omitempty"` // installPack, desktop only
 }
 type Room struct {
+	modsDir                               string // supplied only by the local supervisor, never serialized
+	CustomSync                            bool   `json:",omitempty"`
 	Workshop                              string `json:",omitempty"`
 	World                                 string `json:",omitempty"`
 	Requirements                          string `json:",omitempty"`
@@ -72,11 +84,15 @@ type Thread struct {
 	Unread    map[string]int
 }
 type Invite struct {
+	CustomDigest                    string `json:",omitempty"`
+	CustomManifest                  string `json:",omitempty"` // stored only, stripped from every view
 	ID, From, To, Source, Recipient string
 	Room                            Room
 	Until                           int64
 	Accepted                        bool
 	Link                            string `json:",omitempty"` // view only: a link state, never saved
+
+	guest bool // made on this device from a guest link, never received or saved
 }
 type database struct {
 	Signups []publicSignup `json:",omitempty"`
@@ -100,8 +116,20 @@ type Hub struct {
 	meter              *publicMeter // nil for private communities
 	resuming           map[string]int64
 	gate               *minecraftGate // nil without guest addresses
+	lookups            guestLookups
+	guestPacksOff      bool // the operator paused new guest mod setup
 }
 type View struct {
+	GuestSync                          bool            `json:",omitempty"` // the service accepts mcShareCustom
+	GuestToken                         string          `json:",omitempty"` // answer to mcShareCustom, for the host only
+	GuestPack                          *GuestPack      `json:",omitempty"` // answer to guestPack
+	SupportsConfigs                    bool            `json:",omitempty"` // supports the c1 switch list
+	SyncPolicyVersion                  int             `json:",omitempty"` // 2 adds early Fabric and more NeoForge versions
+	SupportsSync                       bool            `json:",omitempty"`
+	SyncLoaders                        []string        `json:",omitempty"` // absent on services that accept Fabric only
+	SyncManual                         bool            `json:",omitempty"` // the service accepts lists with manual downloads
+	SyncManualOnly                     bool            `json:",omitempty"` // the service accepts lists without any Modrinth file
+	CustomManifest                     string          `json:",omitempty"` // only the accepting device can fetch this on review
 	PermanentDomain                    string          `json:",omitempty"` // set when this account may reserve an address
 	PermanentAddress                   string          `json:",omitempty"`
 	PermanentPort                      string          `json:",omitempty"`
@@ -288,6 +316,14 @@ func (h *Hub) link(i *Invite, now int64) string {
 func (h *Hub) apply(token string, q Request, source string) (View, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if q.Op == "inviteCustom" {
+		if q.syncManifest == "" {
+			return View{}, denied
+		}
+		q.Op = "invite" // apply all existing invite checks and public limits
+	} else if q.syncManifest != "" {
+		return View{}, denied
+	}
 	if q.Op == "capacity" {
 		return h.capacity(token)
 	}
@@ -361,7 +397,16 @@ func (h *Hub) apply(token string, q Request, source string) (View, error) {
 		if q.Op == "poll" || q.Op == "heartbeat" {
 			for id, i := range h.db.Invites {
 				if q.Op == "poll" && i.Source == d.ID {
-					if slices.Contains(q.Active, i.Room.Session) {
+					if i.CustomDigest != "" && i.Room.Session == q.PendingSync && slices.Contains(q.Active, i.Room.Session) {
+						if h.resuming == nil {
+							h.resuming = map[string]int64{}
+						}
+						if h.resuming[id] == 0 {
+							h.resuming[id] = now + hostGrace
+						}
+						continue
+					}
+					if slices.Contains(q.Active, i.Room.Session) && (i.CustomDigest == "" || i.CustomDigest == q.ActiveSync) {
 						delete(h.resuming, id)
 						continue
 					}
@@ -398,6 +443,12 @@ func (h *Hub) apply(token string, q Request, source string) (View, error) {
 	if _, ok := h.db.Devices[key]; ok && q.Op != "recover" {
 		h.last[key] = now
 		h.view(key, &v, now)
+		if q.Op == "poll" && q.ID != "" {
+			i := h.db.Invites[q.ID]
+			if i != nil && i.Accepted && i.To == h.db.Devices[key].Owner && i.Recipient == h.db.Devices[key].ID && h.resuming[i.ID] == 0 {
+				v.CustomManifest = i.CustomManifest
+			}
+		}
 	}
 	return v, nil
 }
@@ -682,7 +733,20 @@ func (h *Hub) change(d device, key string, q Request, v *View, now int64) error 
 			r.Address = ""
 		}
 		id := secret()
-		h.db.Invites[id] = &Invite{ID: id, From: me, To: name, Source: d.ID, Room: r, Until: now + 7200}
+		var digest string
+		if q.syncManifest != "" {
+			if !customRoom(r) {
+				return denied
+			}
+			var err error
+			digest, err = customsync.DigestFor(r.Version, r.Loader, r.LoaderVersion, q.syncManifest)
+			if err != nil {
+				return denied
+			}
+		}
+		r.CustomSync = false
+		r.modsDir = ""
+		h.db.Invites[id] = &Invite{CustomDigest: digest, CustomManifest: q.syncManifest, ID: id, From: me, To: name, Source: d.ID, Room: r, Until: now + 7200}
 	case "join", "close":
 		i := h.db.Invites[q.ID]
 		if i == nil || i.To != me && i.From != me {
@@ -713,6 +777,12 @@ func (h *Hub) view(key string, v *View, now int64) {
 	d := h.db.Devices[key]
 	me := d.Owner
 	u := h.db.Users[me]
+	v.SupportsSync = true
+	v.SyncPolicyVersion = 2
+	v.SupportsConfigs = true
+	v.SyncLoaders = customsync.Loaders()
+	v.SyncManual = true
+	v.SyncManualOnly = true
 	v.Me = u.Person
 	v.FriendCodes = true
 	v.CanShare = h.registration != "" && u.RegistrationHash == hash(h.registration)
@@ -785,6 +855,7 @@ func (h *Hub) view(key string, v *View, now int64) {
 			continue
 		}
 		c := *i
+		c.CustomManifest = ""
 		if h.resuming[i.ID] != 0 {
 			// A relay invite has no direct address. Keeping its identity
 			// stable preserves a guest's in-progress pack download.

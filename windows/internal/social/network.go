@@ -13,6 +13,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"gameharbor/windows/internal/customsync"
 	"io"
 	"math/big"
 	"net"
@@ -158,6 +159,7 @@ func startWithGate(root, bind, also, advertise string, public bool, gate *minecr
 		return nil, e
 	}
 	hub.gate = gate
+	hub.guestPacksOff = os.Getenv("GAME_HARBOR_GUEST_MODS") == "off"
 	if advertise == "" {
 		advertise = raw.Addr().String()
 	}
@@ -375,7 +377,24 @@ func (s *Service) handle(ctx context.Context, c net.Conn) {
 	if read(c, &p, 8192) != nil {
 		return
 	}
-	if p.Request.Op == "mcShare" || p.Request.Op == "guestShare" || p.Request.Op == "guestMap" {
+	// Preserve the small pre-authentication frame for all connections. Only
+	// a valid device may send the bounded custom file list in a second frame.
+	if p.Request.Op == "guestPack" {
+		frame(c, s.guestPack(p.Request, c.RemoteAddr().(*net.TCPAddr).IP.String()))
+		return
+	}
+	if p.Request.Op == "mcShareCustom" && !s.guestPacks() {
+		return
+	}
+	if p.Request.Op == "inviteCustom" || p.Request.Op == "mcShareCustom" {
+		s.hub.mu.Lock()
+		d, ok := s.hub.db.Devices[hash(p.Token)]
+		s.hub.mu.Unlock()
+		if !ok || d.Expires <= time.Now().Unix() || frame(c, true) != nil || read(c, &p.Request.syncManifest, customsync.MaxManifest+2) != nil {
+			return
+		}
+	}
+	if p.Request.Op == "mcShare" || p.Request.Op == "mcShareCustom" || p.Request.Op == "guestShare" || p.Request.Op == "guestMap" {
 		s.shareMinecraft(ctx, c, p)
 		return
 	}
@@ -393,6 +412,7 @@ func (s *Service) handle(ctx context.Context, c net.Conn) {
 		}
 	}
 	v.MinecraftSharing = s.gate != nil
+	v.GuestSync = s.guestPacks()
 	v.GuestPorts = s.gate != nil && s.gate.ports != nil
 	v.Mappings = s.gate.mappings()
 	frame(c, v)
@@ -557,8 +577,19 @@ func (l login) exchange(ctx context.Context, c net.Conn, q Request) (View, error
 	defer stop()
 	c.SetDeadline(time.Now().Add(6 * time.Second))
 	var v View
+	q.SyncApproval, q.SyncAdditions, q.SyncConfigs, q.Carry = "", nil, nil, nil
 	q.PrismPlayer = "" // Never forward a local launcher choice to the community.
 	e := frame(c, packet{l.Token, q})
+	if e == nil && (q.Op == "inviteCustom" || q.Op == "mcShareCustom") {
+		var ready bool
+		if read(c, &ready, 16) != nil || !ready {
+			if q.Op == "mcShareCustom" {
+				return View{}, guestNoSetup
+			}
+			return View{}, errors.New("This community cannot receive custom packs. Send a manual invitation or update the community.")
+		}
+		e = frame(c, q.syncManifest)
+	}
 	if e == nil {
 		e = read(c, &v, 16<<20)
 	}

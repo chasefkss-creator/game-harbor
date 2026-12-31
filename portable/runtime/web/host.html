@@ -640,6 +640,9 @@ main .game:focus-visible{outline:3px solid #c7aeff;outline-offset:3px}
 #startGuide button:hover{border-color:#a395ef;background:#343961}
 #create.settings #startGuide,#startGuide[hidden]{display:none}
 @media(max-width:1000px){.harborBar{flex-wrap:wrap;height:auto}.harborNav{min-height:46px;flex-wrap:wrap}}@media(max-width:575px){.harborNav{height:auto;gap:6px}.harborNav>button,.harborNav>a,.harborNav>details>summary{font-size:12px;min-height:38px}}
+.harborNav #accountNav{order:2}
+@media(max-width:1190px){.harborBar{flex-wrap:wrap;height:auto}.harborNav{min-height:46px;flex-wrap:wrap;gap:4px 15px}}
+@media(max-width:590px){.harborNav{height:auto;justify-content:flex-start}.harborNav>button,.harborNav>a,.harborNav>details>summary{min-height:40px}}
 </style></head>
 <body>
 <svg style="position:absolute;width:0;height:0" xmlns="http://www.w3.org/2000/svg">
@@ -686,6 +689,7 @@ main .game:focus-visible{outline:3px solid #c7aeff;outline-offset:3px}
 Game Harbor</div>
 <nav class="harborNav" aria-label="Main">
 <button id="serversHome" aria-current="page"><svg class="servers" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.2M7 17h.2"/></svg>Servers</button>
+<button id="accountNav" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 6 0 0 1 16 0v2"/></svg>Account</button>
 <button id="joinNav" hidden>Join game</button>
 <a id="friendsNav" href="/friends"><svg class="chat" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 11c0 4.8-4.1 8.5-9.1 8.5a10 10 0 0 1-4.1-.8L3 20l1.25-4.5A8.2 8.2 0 0 1 3 11a9 8.5 0 0 1 18 0Z"/><path d="M8.5 11h.1m3.3 0h.1m3.3 0h.1"/></svg><span>Friends</span></a>
 <details id="owner"><summary><svg class="tools" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M17.5 14v7m-3.5-3.5h7"/></svg>World tools<svg class="drop" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></summary>
@@ -780,7 +784,7 @@ Game Harbor</div>
   <section id="releaseCheck" aria-label="Game Harbor updates">
     <label>Release channel <select><option value="preview">Preview</option><option value="stable">Stable</option></select></label>
     <button type="button" data-release="check">Check for updates on GitHub</button>
-    <small>You’re running Preview 27 (in testing). Checking does not install anything.</small>
+    <small>You’re running Preview 28 (in testing). Checking does not install anything.</small>
     <label class="autoNotice"><input type="checkbox" disabled data-release="notify">Check this channel on GitHub when the dashboard opens</label>
     <small role="status"></small>
     <button type="button" data-release="open" hidden>View release on GitHub ↗</button>
@@ -1698,7 +1702,7 @@ function render(data) {
     harborNetworkSetup($('startupNetwork'),()=>api('/api/community',{action:'startup'}),harborHostMode);
   }
   $('hostTools').hidden = $('adminTools').hidden = !data.owner;
-  $('joinNav').hidden=!data.owner;
+  $('accountNav').hidden=$('joinNav').hidden=!data.owner;
   $('friendsNav').href=data.owner?'/games#community':'/friends';
   $('friendsNav').querySelector('span').textContent=data.owner?'Friends & chat':'Friends';
   renderRecent(data);
@@ -1754,7 +1758,7 @@ function setupHarborReleases(panel, fetchTags, visit, preference) {
   const open = panel.querySelector('[data-release=open]');
   const rankFor = (major,minor,patch,preview)=>[major,minor,patch,preview ?? 100000]
     .map(n=>String(Number(n)).padStart(6,'0')).join('');
-  const installed = rankFor(0,1,0,27);
+  const installed = rankFor(0,1,0,28);
   let tags, saved = 'off', initialized = false;
   const notify = panel.querySelector('[data-release=notify]');
   const badge = document.getElementById('releaseBadge');
@@ -1837,14 +1841,14 @@ function setupHarborReleases(panel, fetchTags, visit, preference) {
 const startNotices = setupHarborReleases($('releaseCheck'),()=>api('/api/harbor-releases',{}),
   tag=>window.open('https://github.com/chasefkss-creator/game-harbor/releases/tag/'+tag,'_blank','noopener,noreferrer'),
   value=>api('/api/release-notices',value ? {channel:value} : {}));
-$('joinNav').onclick = async () => {
-  const button=$('joinNav');
+$('accountNav').onclick = $('joinNav').onclick = async event => {
+  const button=event.currentTarget;
   button.disabled=true;
   try {
     const response=await fetch('/api/community',{method:'POST',referrerPolicy:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'open'})});
     const result=await response.json();
     if(!response.ok||!/^http:\/\/127\.0\.0\.1:[0-9]+\/#[A-Z2-7]{26,64}$/.test(result.url))throw Error(result.error||'Open Friends & chat to try again.');
-    location.assign(result.url.replace('/#','/#join-'));
+    location.assign(result.url.replace('/#',button.id==='accountNav'?'/#account-':'/#join-'));
   } catch(error){alert(error.message)} finally {button.disabled=false}
 };
 $('hostLogin').onclick = () => $('friendsNav').click();

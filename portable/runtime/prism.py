@@ -759,7 +759,15 @@ def _check_copy_name(name):
             continue
 
 
-def _duplicate(instance, source, raw, name, *, extend=None):
+def _review_memory(enabled, low, high):
+    """Accept only the same numeric limits as the memory editor."""
+    if enabled and all(re.fullmatch(r"[0-9]{1,5}", n) for n in (low, high)):
+        low, high = int(low), int(high)
+        if 256 <= low <= high <= 16384 and high >= 1024:
+            return dict(minimum=low, maximum=high)
+
+
+def _duplicate(instance, source, raw, name, *, extend=None, copy_memory=False):
     if (not isinstance(name, str) or name != name.strip() or
             not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _+-]{0,47}", name)):
         raise ValueError("Use 1–48 letters, numbers, spaces, plus signs, underscores or hyphens.")
@@ -767,8 +775,13 @@ def _duplicate(instance, source, raw, name, *, extend=None):
     if cfg.get("InstanceType", "OneSix") != "OneSix" or not _version(source)["minecraft"]:
         raise ValueError("Choose an installed modern Minecraft instance.")
     # Never inherit launch commands, account references, notes, personal settings,
-    # play history or the old UUID. Keep only Prism's pack metadata.
+    # play history or the old UUID.
     values = dict(ConfigVersion="1.3", InstanceType="OneSix", name=name, uuid=uuid.uuid4().hex)
+    if copy_memory:
+        limits = _review_memory(cfg.get("OverrideMemory") == "true", cfg.get("MinMemAlloc", ""), cfg.get("MaxMemAlloc", ""))
+        if not limits:
+            raise ValueError("Check the memory limits in Prism and review the update again.")
+        values.update(OverrideMemory="true", MinMemAlloc=limits["minimum"], MaxMemAlloc=limits["maximum"])
     for key in PACK_KEYS:
         if key in cfg and cfg[key].isprintable() and len(cfg[key]) <= 256:
             values[key] = cfg[key]

@@ -35,7 +35,11 @@ def _catalog(body):
         elif release.get("unverified"):
             reason = "This file no longer matches the reviewed release."
         elif "fabric" not in release["loaders"]:
-            if release.get("requires") and release["environment"] not in ("client_only", "client_only_server_optional"):
+            if catalog.quilt_candidate(release):
+                reason = ""
+            elif "quilt" in release["loaders"] and not release.get("requires"):
+                reason = "Quilt hosting requires a multiplayer pack for Minecraft 1.21.1 with Quilt Loader 0.27.1."
+            elif release.get("requires") and release["environment"] not in ("client_only", "client_only_server_optional"):
                 reason = ""
             else:
                 reason = "This release is download only. Game Harbor hosts only reviewed Forge and NeoForge releases."

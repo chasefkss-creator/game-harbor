@@ -178,7 +178,7 @@ def _quilt_descriptor(data):
     return meta
 
 
-def _descriptor(stream, family="fabric"):
+def _descriptor(stream, family="fabric", *, server=False):
     """Require one bounded top-level descriptor for the active loader. Never extract."""
     try:
         with zipfile.ZipFile(_JarReader(stream)) as archive:
@@ -201,7 +201,12 @@ def _descriptor(stream, family="fabric"):
             if family in ("forge", "neoforge"):
                 meta = _forge_descriptor(text)
             elif filename == _DESCRIPTORS["quilt"]:
-                meta = _quilt_descriptor(json.loads(text, object_pairs_hook=client_packs._unique))
+                data = json.loads(text, object_pairs_hook=client_packs._unique)
+                if server and (type(data.get("schema_version")) is not int or data["schema_version"] != 1):
+                    raise ValueError
+                meta = _quilt_descriptor(data)
+                if meta["environment"] == "dedicated_server":
+                    meta["environment"] = "server"
             else:
                 # Some Fabric mods use literal line breaks in description text.
                 meta = json.loads(text, strict=False, object_pairs_hook=client_packs._unique)

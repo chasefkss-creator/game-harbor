@@ -25,6 +25,14 @@ func (a *app) protectClose(view webview2.WebView) error {
 	next := controls.NewProc("DefSubclassProc")
 	closing := false
 	callback := syscall.NewCallback(func(hwnd, msg, wp, lp, id, data uintptr) uintptr {
+		if msg == copyDataMessage {
+			if link := receivedInvitation(lp); link != "" {
+				a.desktopInvite.Store(&link)
+				view.Dispatch(func() { view.Eval("window.dispatchEvent(new Event('harborInvite'))") })
+				return 1
+			}
+			return 0
+		}
 		if msg == 0x10 {
 			if dedicatedBusy() {
 				a.window.Message("Game Harbor", "Save and stop your dedicated server before closing Game Harbor.", 0x40)
@@ -53,5 +61,6 @@ func (a *app) protectClose(view webview2.WebView) error {
 	if ok == 0 {
 		return err
 	}
+	prismUser.NewProc("SetPropW").Call(a.window.Handle, uintptr(unsafe.Pointer(inviteProperty)), inviteTag)
 	return nil
 }

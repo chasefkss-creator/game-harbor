@@ -44,7 +44,11 @@ func Uninstall(home string) (Removal, error) {
 	if err != nil {
 		return Removal{}, err
 	}
-	return remove(home, start)
+	result, err := remove(home, start)
+	if err == nil {
+		unregisterProtocol(protocolPath, home)
+	}
+	return result, err
 }
 
 // remove only deletes named files and empty folders. Never make it recursive:

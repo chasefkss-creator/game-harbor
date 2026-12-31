@@ -2,9 +2,9 @@
 
 Host and join game servers with friends. Game Harbor is a standalone tool for hosting on your own PC. Downloads are public and require no GitHub account.
 
-## Preview 27 · In testing
+## Preview 28 · In testing
 
-Preview 27 adds Toronto guest links, a redesigned Friends & chat page, automatic network checks with LAN fallback, and open access in Windows Quick Start.
+Preview 28 adds automatic custom-pack setup through friend and Discord invitations, guided manual downloads, selected client settings, update carryover, an Account page and verified Quilt hosting.
 
 **Join game** shows invitations from friends. Open an invite to accept it and review the game or pack. For accepted Minecraft relays, **Check players** requests a live count. For a private Tekkit 2 or Hexxit II link, choose **Paste invite link**. Review the pack, then use the server address in Minecraft. Keep the link private.
 
@@ -12,13 +12,13 @@ Preview 27 adds Toronto guest links, a redesigned Friends & chat page, automatic
 
 This combined test build adds Minecraft server health, setup and recovery tools, invitation troubleshooting, mod dependency checks, server timers, Prism comparison and a getting-started guide. See the [1.0 rollout checklist](docs/rollout.md) for coverage and limitations. Preview 25 added health history, optional release checks on opening the dashboard, Linux recovery, invitation player status, optional pack copying, backup limits, guided mod isolation and saved-server search. See the [Prism comparison](docs/prism-comparison.md) and [integration progress](docs/prism-integration-progress.md).
 
-## Download Game Harbor · Preview 27 · In testing
+## Download Game Harbor · Preview 28 · In testing
 
-Use the same preview on both gaming PCs. This is a test release. A full game between two separate households still needs confirmation. [Release notes and checksums](https://github.com/chasefkss-creator/game-harbor/releases/tag/windows-host-v0.1.0-preview.27) · [Previous Preview 26](https://github.com/chasefkss-creator/game-harbor/releases/tag/windows-host-v0.1.0-preview.26)
+Use the same preview on both gaming PCs. This is a test release. A full game between two separate households still needs confirmation. [Release notes and checksums](https://github.com/chasefkss-creator/game-harbor/releases/tag/windows-host-v0.1.0-preview.28) · [Previous Preview 27](https://github.com/chasefkss-creator/game-harbor/releases/tag/windows-host-v0.1.0-preview.27)
 
 Choose a game under the lighthouse or open a saved server. For Minecraft, use **Find a modpack** and search by name. Game Harbor sets the Minecraft version from the pack. Search covers all versions and loaders by default. Some results are available only as files for a separate launcher.
 
-### [Download Game Harbor for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.27/Game-Harbor-Lighthouse-Setup-x64.exe)
+### [Download Game Harbor for Windows (x64)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.28/Game-Harbor-Lighthouse-Setup-x64.exe)
 
 Run **Game-Harbor-Lighthouse-Setup-x64.exe** on Windows 10 or 11. Choose your trusted home network or **Skip for now**, then click **Install Game Harbor**. The installer opens the lighthouse dashboard and adds Game Harbor to Start. Setup installs Microsoft WebView2 if needed. The installer uses a self-signed boof.dev test certificate. Windows may show an unknown publisher warning. If Windows displays a SmartScreen warning, check the download source and compare the SHA-256 checksum with the release before deciding whether to install.
 
@@ -38,11 +38,11 @@ Windows joined Iron’s Magic hosted on Linux, and Linux joined Magic and ritual
 
 [Windows setup and supported packs](windows/README.md) · [Connection help](docs/windows-host.md)
 
-### [Download Game Harbor for Linux (.zip)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.27/Game-Harbor-Lighthouse-Preview-27-linux-x64.zip)
+### [Download Game Harbor for Linux (.zip)](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.28/Game-Harbor-Lighthouse-Preview-28-linux-x64.zip)
 
-Extract the ZIP and run `Install Game Harbor.sh`. [Pack Helper for Linux](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.27/Game-Harbor-Pack-Helper-linux-amd64) is optional. Windows includes Pack Helper.
+Extract the ZIP and run `Install Game Harbor.sh`. [Pack Helper for Linux](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.28/Game-Harbor-Pack-Helper-linux-amd64) is optional. Windows includes Pack Helper.
 
-**Optional Linux diagnostics** · [Game Harbor Troubleshooter](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.27/Game-Harbor-Troubleshooter-linux.tar.gz) compares Steam and Faugus launches with a time you confirmed the game worked. Extract it and run `install.sh`. [Setup and privacy](troubleshooter/README.md).
+**Optional Linux diagnostics** · [Game Harbor Troubleshooter](https://github.com/chasefkss-creator/game-harbor/releases/download/windows-host-v0.1.0-preview.28/Game-Harbor-Troubleshooter-linux.tar.gz) compares Steam and Faugus launches with a time you confirmed the game worked. Extract it and run `install.sh`. [Setup and privacy](troubleshooter/README.md).
 
 ### Earlier improvements in Preview 18
 

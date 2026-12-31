@@ -345,7 +345,7 @@ def plan(root, name, body):
         raise ValueError("Update up to 512 MB of mods at a time.")
     if len(kept) + len(items) > runtimes.MAX_MODS or size + sum(m["size"] for m in kept) > runtimes.MAX_TOTAL:
         raise ValueError("Use up to 500 mods and 1.5 GiB per profile.")
-    _profile(name, revision)  # Everything above must describe the instance that was checked.
+    checked = _profile(name, revision)  # Everything above must describe the instance that was checked.
     links = mod_library._dependency_review(items, {
         project: (release, rows[key]["file"]) for project, (release, key) in installed.items()
         if rows[key]["file"] not in drop})
@@ -361,7 +361,8 @@ def plan(root, name, body):
             while len(mod_library.PLANS) >= 32:
                 mod_library.PLANS.pop(next(iter(mod_library.PLANS)))
             mod_library.PLANS[token] = (root, name, profile["revision"], time.monotonic() + 600, items, drop, packs)
-    return dict(plan=token, message=" ".join([*held, message]), mods=shown, dependencies=links, packs=summary)
+    memory = prism._review_memory(checked["override"], checked["minimum"], checked["maximum"])
+    return dict(plan=token, message=" ".join([*held, message]), mods=shown, dependencies=links, packs=summary, memory=memory)
 
 
 def _apply(root, name, body):
@@ -382,7 +383,7 @@ def handle(root, name, body):
     if action == "updates":
         given.discard("check")  # Absent or empty starts a new check.
     if action == "updatecopy":
-        for key in ("resources", "shaders"):
+        for key in ("resources", "shaders", "copyMemory"):
             if not isinstance(body.get(key, False), bool):
                 raise ValueError("Choose which packs to copy.")
             given.discard(key)

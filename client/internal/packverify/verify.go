@@ -267,19 +267,18 @@ func option(name string) bool {
 	return false
 }
 func (c Invitation) Index(raw []byte, info *Prepared, allowEmpty bool) ([]byte, error) {
-	var m Manifest
 	policy, ok := c.policy()
 	if !ok {
 		return nil, Mismatch
 	}
+	return c.index(policy, raw, info, allowEmpty)
+}
+func (c Invitation) index(policy releasePolicy, raw []byte, info *Prepared, allowEmpty bool) ([]byte, error) {
+	var m Manifest
 	if json.Unmarshal(raw, &m) != nil || m.Format != 1 || m.Game != "minecraft" || len(m.Dependencies) != 2 || m.Dependencies["minecraft"] != c.Minecraft {
 		return nil, Mismatch
 	}
-	key := policy.family
-	if key == "fabric" {
-		key = "fabric-loader"
-	}
-	version := m.Dependencies[key]
+	version := m.Dependencies[DependencyKey(policy.family)]
 	if version == "" || policy.family == "fabric" && !Loader.MatchString(version) || policy.version != "" && version != policy.version || c.LoaderVersion != "" && version != c.LoaderVersion {
 		return nil, Mismatch
 	}
@@ -329,7 +328,7 @@ func (c Invitation) Index(raw []byte, info *Prepared, allowEmpty bool) ([]byte, 
 		}
 		// Only this pinned archive includes this incompatible Fabric build.
 		// Its CTOV add-on requires that exact release. Do not replace either.
-		if policy.family == "forge" {
+		if policy.family == "forge" && policy.digest != "" {
 			switch f.Path {
 			case "mods/friendsandfoes-fabric-mc1.20.1-1.9.3.jar":
 				info.Incompatible = append(info.Incompatible, "Friends & Foes")

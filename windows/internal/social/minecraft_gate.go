@@ -34,6 +34,8 @@ type mcHost struct {
 	permanent bool
 	stop      context.CancelFunc
 	limit     int // streams at once
+	// pack is the mod list the host approved for this one address, or nil.
+	pack *sharedPack
 }
 
 const mcLifetime = 2 * time.Hour
@@ -204,6 +206,15 @@ func (s *Service) shareMinecraft(ctx context.Context, c net.Conn, p packet) {
 		}
 		limit = guestBudget(p.Request.Mappings)
 	}
+	var pack *sharedPack
+	var token string
+	if p.Request.Op == "mcShareCustom" {
+		var e error
+		if pack, token, e = newSharedPack(p.Request); e != nil {
+			frame(c, View{Error: e.Error()})
+			return
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, mcLifetime)
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { c.Close() })
@@ -223,6 +234,11 @@ func (s *Service) shareMinecraft(ctx context.Context, c net.Conn, p packet) {
 		name, refused = h.permanentName(m.device.Owner)
 	}
 	if ok && refused == nil {
+		if pack != nil {
+			until, _ := ctx.Deadline()
+			pack.Address, pack.Until = g.address(name), until.Unix()
+			m.pack = pack
+		}
 		g.hosts[name] = m
 	}
 	h.mu.Unlock()
@@ -235,7 +251,7 @@ func (s *Service) shareMinecraft(ctx context.Context, c net.Conn, p packet) {
 		return
 	}
 	defer func() { h.mu.Lock(); delete(g.hosts, name); h.mu.Unlock() }()
-	v := View{MinecraftAddress: g.address(name)}
+	v := View{MinecraftAddress: g.address(name), GuestToken: token}
 	if direct {
 		var lease *guestLease
 		var err error

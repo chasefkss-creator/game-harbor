@@ -88,7 +88,7 @@ class Rollback(unittest.TestCase):
         settings = install.config()
         for name, expected in (('Game Harbor', settings['release'] + '/host.py'),
                                ('Game Harbor Setup', self.new + '/install.py')):
-            with patch('os.execv') as start:
+            with patch('os.execv') as start, patch.object(sys, 'argv', [name]):
                 exec(compile((self.base / name).read_text(), name, 'exec'), {'__file__': str(self.base / name)})
             self.assertEqual(start.call_args.args[1][-1], str(self.base / expected))
         install.install('Den', NET['id'])

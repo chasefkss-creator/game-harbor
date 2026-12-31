@@ -178,7 +178,7 @@ function selectedWorld() {
   return library.worlds.find(w => w.ID === el("world").value);
 }
 function packLoader(p) {
-  return ({forge:"Forge",neoforge:"NeoForge",fabric:"Fabric"})[p.LoaderFamily || "fabric"] || p.LoaderFamily;
+  return ({forge:"Forge",neoforge:"NeoForge",fabric:"Fabric",quilt:"Quilt"})[p.LoaderFamily || "fabric"] || p.LoaderFamily;
 }
 let downloadScan;
 async function refreshPackDownloads() {
@@ -292,7 +292,7 @@ function describePack() {
   const detail = pack.ClientRelease ? "This server runs vanilla Minecraft. Friends can join without mods. For the optional player pack, import the .mrpack into a new Prism profile." : pack.Loader ? packLoader(pack) + " " + pack.Loader + " · " + (pack.Mods || []).length + " listed mods. Client-only files stay off the server." :
     pack.Name === "Vanilla" ? "Use the same Minecraft version on each PC." : "Client pack only. The server runs matching vanilla Minecraft.";
   el("requirements").textContent = detail + " Game Harbor sets up Java " + release.Java +
-    (["forge","neoforge"].includes(pack.LoaderFamily) ? " and the loader" : "") +
+    (["forge","neoforge","quilt"].includes(pack.LoaderFamily) ? " and the loader" : "") +
     " automatically. Stay online for first setup." +
     (pack.ServerDefaults ? " This server uses default settings. Pack overrides, textures and shaders stay on players’ PCs." : "") + (pack.Loader ? " Only use trusted mods." : "");
 }
@@ -680,6 +680,11 @@ for(const id of ["openFriend","returnFriend"]) on(id,async()=>{
 function initializeDashboard(){
  el('openPackHelper').onclick=async()=>{try{await call("packHelper");el("helperMsg").textContent="Check your browser. Paste the host’s code there and review the pack before importing."}catch(e){el("helperMsg").textContent=String(e)}}
   const friendsPanel=startCommunity(communityRequest,null,()=>call("getPrism"));
+  el("accountNav").onclick=()=>{
+    visit("paired","Account");
+    friendsPanel.navigate("profile");
+    friendsPanel.refresh();
+  };
   el("joinNav").onclick=()=>{
     visit("paired","Join game");
     friendsPanel.navigate("join");
@@ -693,6 +698,17 @@ function initializeDashboard(){
   };
   renderFriends(el("access"));
   setupNavigation();
+  const receiveInvite=async()=>{
+    try{
+      const link=await call("takeDesktopInvite");
+      if(link){
+        el("joinNav").click();
+        friendsPanel.offerInvite(link);
+      }
+    }catch(e){report(e)}
+  };
+  window.addEventListener("harborInvite",receiveInvite);
+  receiveInvite();
   load("").then(()=>{
     for(const init of [initNights,initStory,initTrials,initBackups,initMods,initTerraria,initPrismTools,initSources,initExport]){
       try{Promise.resolve(init()).catch(report)}catch(error){report(error)}

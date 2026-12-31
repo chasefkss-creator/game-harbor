@@ -371,6 +371,8 @@ func (h *Host) runServer(ctx context.Context, run *session, opts Launch) error {
 	if technic != nil {
 		// Java 8 has no argument files. Keep Log4j message lookups off as well.
 		args = append(args, "-Dlog4j2.formatMsgNoLookups=true", "-jar", technicLaunch, "nogui")
+	} else if opts.World.Pack.quilt() {
+		args = append(args, quiltArgs()...)
 	} else if spec != nil && spec.game == "1.16.5" {
 		args = append(args, "-jar", spec.argPath(), "nogui")
 	} else if spec != nil {

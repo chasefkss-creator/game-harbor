@@ -18,6 +18,7 @@ import harbor
 import minecraft_versions
 import pack_choice
 import profile_session
+import quilt_server
 import runtimes
 import share
 import technic_server
@@ -99,6 +100,85 @@ class PackChoice(unittest.TestCase):
         data = self.finish(pack_choice.handle(self.h, PREPARE))
         self.assertEqual(data["state"], "ready", data)
         return data
+
+    def test_quilt_server_import_stage_and_invite(self):
+        from app import custom_mods, invite_loader
+        self.release.update(game_versions=["1.21.1"], loaders=["quilt"])
+        self.index["dependencies"] = {"minecraft": "1.21.1", "quilt-loader": "0.27.1"}
+        def add(name, side):
+            data = archive({"quilt.mod.json": json.dumps(dict(schema_version=1,
+                           quilt_loader=dict(id=name), minecraft=dict(environment=side)))})
+            self.index["files"].append(dict(path=f"mods/{name}.jar", fileSize=len(data),
+                                      hashes=dict(sha512=sha512(data)),
+                                      downloads=["https://cdn.modrinth.com" + PREFIX + name + ".jar"]))
+            return data
+
+        server, client = add("world", "dedicated_server"), add("visual", "client")
+        self.make_pack()
+        with patch.object(catalog, "_api", return_value=[self.release, dict(self.release, game_versions=["1.21.4"]),
+                                                          dict(self.release, environment="client_only")]):
+            versions = pack_choice.handle(self.h, dict(action="versions", project=PROJECT))["versions"]
+            self.assertEqual([bool(v["hostingIssue"]) for v in versions], [False, True, True])
+
+        lib = b"verified Quilt"
+        digest = hashlib.sha256(lib).hexdigest()
+        self.enterContext(patch.multiple(quilt_server, LIBRARIES=(("maven.quiltmc.org", "/loader.jar", digest, len(lib)),),
+                                         PINS=(("loader.jar", digest, len(lib)),),
+                                         SERVER=("server.jar", hashlib.sha256(b"minecraft").hexdigest(), 9)))
+        def fetch(host, path, limit, **kw):
+            if host == "maven.quiltmc.org":
+                self.assertEqual(path, "/loader.jar")
+                return lib
+            for name, data in (("world", server), ("visual", client)):
+                if path == PREFIX + name + ".jar":
+                    kw["sink"].write(data)
+                    return
+            return self.fetch(host, path, limit, **kw)
+        self.transfer.side_effect = fetch
+        result = self.prepare()
+        self.assertEqual((result["version"], result["loader"]), quilt_server.KEY)
+        self.assertFalse(result["syncCode"])
+        self.launch.assert_not_called()
+        revision = result["revision"]
+        self.assertEqual(invite_loader(dict(result, modpack="catalog")), ("quilt", "0.27.1"))
+        cache = self.root / minecraft_versions.CACHE / "1.21.1"
+        cache.mkdir(parents=True)
+        (cache / "server.jar").write_bytes(b"minecraft")
+        (cache / "verified.json").write_text(json.dumps(dict(version="1.21.1", size=9, sha512=sha512(b"minecraft"))))
+        game = self.root / "game"
+        runtimes.stage(self.root, revision, game)
+        self.assertEqual((game / "loader.jar").read_bytes(), lib)
+        self.assertEqual((game / "server.jar").read_bytes(), b"minecraft")
+        self.assertEqual({f.read_bytes() for f in (game / "mods").iterdir()}, {self.mod, server})
+        row = dict(modpack="catalog", mod_revision=revision)
+        self.assertEqual(custom_mods(self.root, game, row, dict(result, modpack="catalog")), str(game / "mods"))
+        args = profile_session.command(game, "1.21.1", "-Xmx1G", "/usr/lib/jvm/21/bin/java",
+                                       launch=quilt_server.arguments())
+        self.assertEqual(args[-3:], ["-cp", "loader.jar:server.jar", quilt_server.MAIN])
+        bad = self.root / "profiles" / revision / "loader.jar"
+        bad.write_bytes(b"x"*len(lib))
+        with self.assertRaisesRegex(ValueError, "verification"):
+            runtimes.stage(self.root, revision, self.root / "damaged")
+        self.assertEqual(self.prepare()["revision"], revision)
+        self.assertEqual(bad.read_bytes(), lib)
+
+    def test_quilt_pins_and_rejections(self):
+        self.assertEqual(len(quilt_server.PINS), 11)
+        self.assertEqual(len({k for k, _, _ in quilt_server.PINS}), 11)
+        self.assertTrue(all(host in {"maven.quiltmc.org", "maven.fabricmc.net"}
+                            for host, *_ in quilt_server.LIBRARIES))
+        with patch.object(catalog, "_read", return_value=b"wrong"), self.assertRaisesRegex(ValueError, "failed verification"):
+            quilt_server.download(self.root)
+        meta = dict(loaders=["quilt"], minecraft=["1.21.1"], index=self.index)
+        for deps in ({"minecraft": "1.21.1", "quilt-loader": "0.27.2"},
+                     {"minecraft": "1.21.4", "quilt-loader": "0.27.1"},
+                     {"minecraft": "1.21.1", "quilt-loader": "0.27.1", "fabric-loader": "0.16.14"}):
+            self.index["dependencies"] = deps
+            with self.assertRaisesRegex(ValueError, "Quilt"):
+                runtimes._plan(meta)
+        self.mod = archive({"quilt.mod.json": '{"quilt_loader":{"id":"demo"}}', "fabric.mod.json": '{"id":"demo"}'})
+        with self.assertRaisesRegex(ValueError, "Quilt"):
+            runtimes._download(self.root, sha512(self.mod), PREFIX+"test.jar", len(self.mod), quilt=True)
 
     def test_search_all_loaders_and_versions_without_downloads(self):
         self.api.side_effect = None
@@ -551,6 +631,16 @@ class PackChoice(unittest.TestCase):
                 (directory/"server.properties").write_text(untrusted)
                 self.assertFalse(app.minecraft_rooms(self.h)[0]["Verified"])
             (directory/"server.properties").write_text(properties)
+            # An unmodified release keeps its pin. A changed one becomes custom.
+            self.assertNotIn("ModsDir", room)
+            extra = directory/"mods/extra.jar"
+            extra.write_bytes(b"extra")
+            for _ in range(2):
+                changed, = app.minecraft_rooms(self.h)
+                self.assertEqual(changed["ModsDir"], str(directory/"mods"))
+                self.assertEqual((changed["Session"], changed["SyncCode"]), (item["id"], ""))
+                self.assertEqual((changed["Loader"], changed["LoaderVersion"]), ("fabric", "0.16.10"))
+            extra.unlink()
             host.home_state(games, net)
             before = community.report()
             self.assertEqual(before, dict(IP=net["address"], Rooms=[room]))

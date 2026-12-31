@@ -33,6 +33,10 @@ ol{margin:0;padding-left:1.4rem}
 li{padding-left:.35rem}
 li+li{margin-top:.65rem}
 li::marker{color:#89edd8;font-weight:700}
+#setupInstructions p,.launch p{margin-bottom:.65rem}
+.launch{display:grid;grid-template-columns:1fr 1fr;gap:.65rem;margin:1rem 0}
+#copyLink{color:#b5ffef;background:#214468}
+@media(max-width:440px){.launch{grid-template-columns:1fr}}
 small{display:block;border-top:1px solid #385271;margin-top:1.3rem;padding-top:1rem;color:#b4c4dd;font-size:.9rem}
 footer{margin:1rem;text-align:center;color:#b4c4dd;font-size:.95rem}
 a{color:#96efde;text-underline-offset:.2em}
@@ -69,6 +73,11 @@ Game Harbor
     <p id="feedback" role="status"></p>
   </div>
   <h2>Join on your gaming PC</h2>
+  <div class="launch">
+    <button id="openHarbor" type="button" disabled>Open Game Harbor</button>
+    <button id="copyLink" type="button">Copy invite link</button>
+  </div>
+  <p>Preview 28 or later on Windows or Linux opens a review first. If nothing opens, copy the link and choose <strong>Join game → Paste invite link</strong> in Game Harbor.</p>
   <p id="directInstructions" hidden></p>
   <div id="technicInstructions">
   <p>Using Game Harbor <span id="requiredPreview">Preview 25</span> or later? In Game Harbor, choose <strong>Join game → Paste invite link</strong> and paste the full private link from your friend to review the pack. Or follow these steps.</p>
@@ -79,6 +88,12 @@ Game Harbor
     <li>Sign in to Minecraft Java in Prism and launch the matching profile. Choose <strong>Multiplayer → Direct Connection</strong>, paste the server address and select <strong>Join Server</strong>.</li>
   </ol>
   </div>
+  <div id="setupInstructions" hidden>
+  <p>The host included the exact mods for this server. You don’t need a Game Harbor account.</p>
+  <p><strong>1.</strong> Install or update <a href="https://boof.life/downloads/" rel="noreferrer noopener">Game Harbor</a> and Prism Launcher. Open Prism once and sign in to Minecraft Java.</p>
+  <p><strong>2.</strong> Choose <strong>Open Game Harbor</strong> above, then <strong>Review invite</strong>.</p>
+  <p><strong>3.</strong> Choose <strong>Check required mods</strong> and review the list. Nothing installs until you approve. Mods can run code on your PC, so continue only if you trust the host.</p>
+  </div>
   <small>Keep this link private. The address lasts up to two hours and stops working when the host ends sharing. This page can’t check whether the server is online. If you can’t join, ask the host to check your Java name on the approved list or send a fresh link.</small>
 </section>
 </article>
@@ -87,24 +102,36 @@ Game Harbor
 <script>
 'use strict';
 const el = id => document.getElementById(id);
+function openDesktop(fragment) {
+  location.assign('gameharbor://boof.life/play/' + fragment);
+}
 function showInvite() {
   // v1 is only for temporary relay names (lowercase Go rand.Text) and these two fixed releases.
   const match = !location.search && /^#v1\/([a-z2-7]{26}\.play\.boof\.life)\/1\.12\.2\/(tekkit-2|hexxit-ii)$/.exec(location.hash);
   const toronto = !location.search && /^#v2\/([a-z2-7]{26}\.play\.boof\.life)\/([0-9]{1,3}(?:\.[0-9]{1,3}){1,2})\/(vanilla|modded|tekkit-2|hexxit-ii)$/.exec(location.hash);
-  const valid = !!(match || toronto && (toronto[3] === 'vanilla' || toronto[3] === 'modded' || toronto[2] === '1.12.2'));
+  // v3 adds a private token. Only an explicit click hands it to the desktop.
+  const setup = !location.search && /^#v3\/([a-z2-7]{26}\.play\.boof\.life)\/([0-9]{1,3}(?:\.[0-9]{1,3}){1,2})\/[a-z2-7]{26}$/.exec(location.hash);
+  const valid = !!(match || setup || toronto && (toronto[3] === 'vanilla' || toronto[3] === 'modded' || toronto[2] === '1.12.2'));
   const slug = match?.[2] || toronto?.[3];
   const technic = valid && (slug === 'tekkit-2' || slug === 'hexxit-ii');
   const pack = technic ? (slug === 'tekkit-2' ? 'Tekkit 2 1.2.6' : 'Hexxit II 1.6.1') : '';
-  el('hostname').value = valid ? (toronto ? toronto[1] + ':25566' : match[1]) : '';
+  el('hostname').value = valid ? (match ? match[1] : (setup || toronto)[1] + ':25566') : '';
   el('requiredPreview').textContent = toronto ? 'Preview 27' : 'Preview 25';
-  el('gameVersion').textContent = technic ? 'Minecraft 1.12.2 · Forge 14.23.5.2860' : 'Minecraft Java ' + (toronto?.[2] || '');
+  el('gameVersion').textContent = technic ? 'Minecraft 1.12.2 · Forge 14.23.5.2860' : 'Minecraft Java ' + ((setup || toronto)?.[2] || '');
+  el('setupInstructions').hidden = !setup;
   el('technicInstructions').hidden = el('technicFooter').hidden = !technic;
-  el('directInstructions').hidden = technic;
+  el('directInstructions').hidden = technic || !!setup;
   el('directInstructions').textContent = (slug === 'modded' ? 'Ask the host for the exact modpack and launch it. ' : 'Launch the Minecraft version shown above. ') +
     'Choose Multiplayer → Direct Connection, paste the server address and select Join Server.';
   el('pack').textContent = pack || 'Join a Minecraft server';
   el('review').textContent = pack ? 'Review ' + pack : '';
   el('feedback').textContent = '';
+  el('openHarbor').disabled = !valid;
+  const fragment = valid ? location.hash : '';
+  el('openHarbor').onclick = valid ? () => {
+    if (location.hash !== fragment || location.search) return;
+    openDesktop(fragment);
+  } : null;
   el('invalid').hidden = valid;
   el('invite').hidden = !valid;
 }
@@ -119,6 +146,16 @@ el('copy').addEventListener('click', async () => {
     field.focus();
     field.select();
     el('feedback').textContent = 'Address selected. Use your device’s Copy command.';
+  }
+});
+el('copyLink').addEventListener('click', async () => {
+  if (el('invite').hidden) return;
+  const link = 'https://boof.life/play/' + location.hash;
+  try {
+    await navigator.clipboard.writeText(link);
+    el('feedback').textContent = 'Invite link copied.';
+  } catch {
+    el('feedback').textContent = 'Copy the complete link from your browser’s address bar.';
   }
 });
 window.addEventListener('hashchange', showInvite);

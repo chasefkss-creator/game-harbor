@@ -81,7 +81,11 @@ func Run(home string, payload []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return deploy(home, start, payload)
+	target, err := deploy(home, start, payload)
+	if err != nil {
+		return "", err
+	}
+	return target, registerProtocol(protocolPath, home, target)
 }
 
 func deploy(home, start string, payload []byte) (string, error) {

@@ -17,6 +17,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -40,16 +42,37 @@ type world struct {
 	Verified   bool
 	Players    []string
 	Online     []string // joined players, or nil when the host cannot tell
+	ModsDir    string   // custom server mods; the path stays on the host
 }
+
+// markCustom accepts a mods folder only for a world with a supported exact
+// loader and no published release pin. It reads no files.
+func (w *world) markCustom() {
+	w.CustomSync = false
+	if filepath.Clean(w.ModsDir) == w.ModsDir {
+		w.Room.SetCustomMods(w.ModsDir)
+	}
+	if !w.CustomSync {
+		w.ModsDir = ""
+	}
+}
+
 type report struct {
-	WorkshopPort uint16
-	IP           string
-	Rooms        []world
+	DesktopInvite string
+	Receipt       string
+	WorkshopPort  uint16
+	IP            string
+	Rooms         []world
 }
+
+var receiptFormat = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
 type companion struct {
-	reportMu sync.Mutex
-	latest   report
-	seen     time.Time
+	offerID, offerLink string // guarded by reportMu, never part of a normal screen
+	offerUntil         time.Time
+	reportMu           sync.Mutex
+	latest             report
+	seen               time.Time
 
 	callMu    sync.Mutex
 	client    social.Client
@@ -66,16 +89,40 @@ func (c *companion) follow(source io.Reader) {
 		if in.Decode(&next) != nil {
 			return
 		}
+		// A one-shot owner handoff is independent of world liveness.
+		if next.DesktopInvite != "" || next.Receipt != "" {
+			if link := social.DesktopInvite(next.DesktopInvite); link != "" && receiptFormat.MatchString(next.Receipt) {
+				c.reportMu.Lock()
+				c.offerID, c.offerLink, c.offerUntil = next.Receipt, link, time.Now().Add(2*time.Minute)
+				c.reportMu.Unlock()
+			}
+			continue
+		}
 		for n := range next.Rooms {
 			w := &next.Rooms[n]
 			if w.Game == "Minecraft" {
 				w.Session = social.PackSession(w.Session, w.Version, w.SyncCode)
 			}
+			w.markCustom()
 		}
 		c.reportMu.Lock()
 		c.latest, c.seen = next, time.Now()
 		c.reportMu.Unlock()
 	}
+}
+
+func (c *companion) takeInvite(id string) string {
+	c.reportMu.Lock()
+	defer c.reportMu.Unlock()
+	if id == "" || id != c.offerID {
+		return ""
+	}
+	link := c.offerLink
+	c.offerID, c.offerLink = "", ""
+	if time.Now().After(c.offerUntil) {
+		return ""
+	}
+	return link
 }
 
 func (c *companion) fresh() bool {
@@ -139,8 +186,11 @@ func (w world) admits(player string) error {
 }
 
 func (c *companion) account(q social.Request) (social.Screen, error) {
+	if social.GuestPackOp(q.Op) {
+		return c.client.DesktopGuest(q)
+	}
 	if q.Op == "testConnection" || q.Op == "gameStatus" {
-		// It changes nothing, so chat and invitations need not wait for it.
+		// It changes no account state, so chat and invitations need not wait for it.
 		return c.client.Handle(q, nil)
 	}
 	c.callMu.Lock()
@@ -266,6 +316,11 @@ func (c *companion) handler(authority, key string) http.Handler {
 				http.Error(w, "Invalid request.", http.StatusBadRequest)
 				return
 			}
+			if q.Op == "takeDesktopInvite" {
+				head.Set("Content-Type", "application/json")
+				json.NewEncoder(w).Encode(map[string]string{"Invite": c.takeInvite(q.ID)})
+				return
+			}
 			screen, e := c.account(q)
 			if e == nil {
 				screen, e = screen.FinishProfileCheck()
@@ -320,6 +375,7 @@ func run() error {
 	}
 	data := flag.String("data", "", "Private storage directory")
 	guard := flag.Int("prism-guard", -1, "Inherited workshop lock channel")
+	curse := flag.Int("curse-key", -1, "Inherited CurseForge key channel")
 	flag.Parse()
 	if *data == "" {
 		return errors.New("Open Friends & chat from the Game Harbor dashboard.")
@@ -335,18 +391,23 @@ func run() error {
 	}
 	defer ln.Close()
 	c := &companion{client: social.Client{Home: *data}}
+	// Take both channels before anything can start a game. The copies that
+	// FileConn makes close on exec, so Prism and Java never inherit them.
 	if *guard >= 3 {
-		file := os.NewFile(uintptr(*guard), "workshop")
-		if file == nil {
-			return errors.New("Missing workshop connection.")
-		}
-		conn, err := net.FileConn(file)
-		file.Close()
+		conn, err := inherited(*guard)
 		if err != nil {
 			return errors.New("Could not connect to the workshop.")
 		}
 		defer conn.Close()
 		c.client.Technic = invitePackHub(conn)
+	}
+	if *curse >= 3 {
+		conn, err := inherited(*curse)
+		if err != nil {
+			return errors.New("Could not connect to Mod sources.")
+		}
+		defer conn.Close()
+		c.client.CurseKey = curseKey(conn)
 	}
 	// A dedicated world has server.properties in its working directory
 	// before Java starts listening, even during a delayed supervisor report.
@@ -476,28 +537,34 @@ const pageEnd = `<p class="hint">Closing this tab leaves you online. Use Stop Fr
 
 const boot = `
 (()=>{
- const join=location.hash.startsWith("#join-"),offered=location.hash.slice(join?6:1),worlds=document.getElementById('worlds');
- if(offered){sessionStorage.setItem('harbor',offered);history.replaceState(null,'','/')}
+ const join=location.hash.startsWith("#join-"),account=location.hash.startsWith("#account-"),offered=location.hash.slice(join?6:account?9:1),worlds=document.getElementById('worlds');
+ const receipt=join && /^([A-Z2-7]{26,64})\.([a-f0-9]{32})$/.exec(offered);
+ if(offered){sessionStorage.setItem('harbor',receipt?receipt[1]:offered);history.replaceState(null,'','/')}
  const key=sessionStorage.getItem('harbor');
  if(!key){
   document.getElementById('social').hidden=true;
   worlds.textContent='Open Friends & chat from your Game Harbor dashboard.';
   return;
  }
- const panel=startCommunity(async q=>{
+ const rpc=async q=>{
   let r;
   try{r=await fetch('/account',{method:'POST',headers:{'Content-Type':'application/json','X-Harbor':key},body:JSON.stringify(q)})}
   catch{worlds.textContent='Friends & chat is closed.';throw 'Reopen Friends & chat from your Game Harbor dashboard.'}
   if(!r.ok)throw (await r.text()).trim();
   const s=await r.json(),rooms=s.Rooms||[];
-  if(!join&&q.Op!=="clearPlayer"&&!q.Op.endsWith('Direct')&&!['forget','compareInvite','testConnection','gameStatus'].includes(q.Op))worlds.textContent=rooms.length?'Running now: '+rooms.map(w=>[w.Game,w.Version,w.Pack,w.Address].filter(Boolean).join(' · ')).join(' | '):'No world is running. Start one on the Game Harbor dashboard to invite friends.';
+  if(!join&&!account&&q.Op!=="clearPlayer"&&!q.Op.endsWith('Direct')&&!q.Op.endsWith('GuestPack')&&!['forget','compareInvite','testConnection','gameStatus'].includes(q.Op))worlds.textContent=rooms.length?'Running now: '+rooms.map(w=>[w.Game,w.Version,w.Pack,w.Address].filter(Boolean).join(' · ')).join(' | '):'No world is running. Start one on the Game Harbor dashboard to invite friends.';
   return s;
- });
- if(join){
+ };
+ const panel=startCommunity(rpc);
+ if(join||account){
    worlds.textContent="";
    document.querySelector('.hero').hidden=true;
    document.querySelector('main').style.width='min(1150px,95%)';
-   panel.navigate('join');
+   panel.navigate(account?'profile':'join');
+   if(receipt)rpc({Op:'takeDesktopInvite',ID:receipt[2]}).then(({Invite})=>{
+     if(!Invite)throw Error();
+     panel.offerInvite(Invite);
+   }).catch(()=>{worlds.textContent='Reopen the link or choose Paste invite link to review it.'});
  }
 })();
 `

@@ -72,7 +72,8 @@ func (item *savedPack) inspect(f *os.File, size int64) {
 			if version := modText(m.Dependencies[key], 24); version != "" {
 				family := strings.TrimSuffix(key, "-loader")
 				item.Loader = family + " " + version
-				if supportedServerPack(item.Game, family, item.Project, item.Version) {
+				if supportedServerPack(item.Game, family, item.Project, item.Version) &&
+					(family != "quilt" || version == "0.27.1" && len(m.Dependencies) == 2) {
 					item.Reason = ""
 				} else {
 					item.Reason = fmt.Sprintf("Game Harbor cannot host %s on Minecraft %s with %s. This download is for a launcher only.", item.Name, item.Game, item.Loader)

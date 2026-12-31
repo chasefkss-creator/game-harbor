@@ -22,7 +22,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
    return button(label,()=>{const a=node('textarea');a.value=text;document.body.append(a);a.select();
     try{note(document.execCommand('copy')?'Copied.':'Select the text to copy it.')}finally{a.remove()}});
  }
- function navigate(next){if(next!==page){focusInvite='';if(page==='join'){$('discordURL').value='';$('linkResult').replaceChildren()}}if(phone)note('');page=next;render()}
+ function navigate(next){if(next!==page){hideCode();focusInvite='';if(page==='join'){$('discordURL').value='';$('linkResult').replaceChildren()}}if(phone)note('');page=next;render()}
  function action(label,Op,Target,ID){return button(label,()=>run(Op,{Target,ID}))}
  function pinnedPack(room){
   return room.Game==='Minecraft'&&/^GP1[.][a-zA-Z0-9_-]{16}[.][a-zA-Z0-9]{16}[.][a-zA-Z0-9_-]{24}$/.test(room.Session);
@@ -188,7 +188,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
   }else{
    explain(c);
    if(!room)c.append(node('p','This server is no longer running.'));
-   else if(room.Address)bar.append(button('Try again',()=>send(room,Relay),true));
+   else if(room.Address)bar.append(button('Try again',()=>send(room,Relay,!problem.args.SyncApproval),true));
   }
   bar.append(button('Dismiss',()=>{problem=null;render()}));c.append(bar);
  }
@@ -575,7 +575,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
    head.append(node('strong','●  '+status),node('span',down?'':checked?.count||(!i.Accepted&&i.Until?'Until '+new Date(i.Until*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'')));
    if(status==='Online'||status==='Connected')head.firstChild.style.color='#93e9c7';
    content.append(head,node('h3',r.World||r.Pack||i.From+'’s server'),node('p',[r.Game,r.Version,r.World&&r.Pack].filter(Boolean).join(' · ')),node('div','Hosted by '+i.From));
-   const pack=pinnedPack(r)||matchingTechnic(r)?.scanned;
+   const pack=i.CustomDigest||pinnedPack(r)||matchingTechnic(r)?.scanned;
    const matched=state.PackJob?.ID===i.ID&&state.PackJob?.Check?.Matches;
    const hint=down?'Check the connection or ask your host.':checked?.error||(!i.Accepted?'Review the invitation before joining.':
     matched?'Your installed mods match.':pack?'Review the required pack before playing.':'Open the invite for join details.');
@@ -588,11 +588,235 @@ function startCommunity(rpc, phone=null, getPrism=null){
    }
   }
  }
- function readDiscord(){
+ // A guest link with mod setup. It needs no account, so it has its own card and
+ // requests, which survive account updates and leaving this page.
+ const setupLink=/^https:\/\/boof\.life\/play\/#v3\/([a-z2-7]{26}\.play\.boof\.life)\/([0-9]{1,3}(?:\.[0-9]{1,3}){1,2})\/[a-z2-7]{26}$/;
+ const guestBox=node('div');$('linkResult').after(guestBox);
+ let guestState=null,guestError='',offerError='',guestKey='',guestPending=0,guestWork=Promise.resolve();
+ function guestCall(Op,args={}){
+  const ID=guestState?.Guest?.ReviewID;
+  guestPending++;
+  guestWork=guestWork.then(async()=>{
+   try{
+    if(Op!=='openGuestPack'&&ID!==guestState?.Guest?.ReviewID)return;
+    if(Op==='closeGuestPack'&&!ID)guestState=null;
+    else guestState=await rpc({Op,...(Op==='openGuestPack'?{}:{ID}),...args});
+    guestError='';
+    if(Op!=='statusGuestPack')offerError='';
+   }catch(e){
+    // A background status poll for the older link must not erase the warning
+    // and make its install action look like approval of the new invitation.
+    if(Op==='openGuestPack'&&guestState?.Guest?.State)offerError=String(e)+' The previous invitation is still shown below.';
+    else guestError=String(e);
+   }finally{guestPending--}
+   showGuest();
+  });
+ }
+ // Earlier setups are only suggestions. The user picks one, because neither a
+ // host's name nor a guest link proves that it was the same server.
+ // Keep the two cards independent. Supplying a manual file rotates the
+ // install approval, but leaves this local review and its choices intact.
+ const updatePicks=new Map();
+ const reviewKey=job=>job.UpdateKey||job.Approval;
+ function updateSelection(job){
+  const chosen=updatePicks.get(job.ID);
+  if(!chosen||chosen.key!==reviewKey(job)||!chosen.groups.size)return {};
+  return {Carry:{Profile:chosen.id,...Object.fromEntries([...chosen.groups].map(key=>[key,true]))}};
+ }
+ function updateReview(c,job,about){
+  reviewConfigs(c,job);
+  if(job.Reuse){
+   const size=Math.max(0,job.Bytes-(job.ReuseBytes||0));
+   c.append(node('p',job.Reuse+' of '+job.Total+' files verified on this PC. '+(size?'Estimated mod download · '+Math.ceil(size/1048576)+' MiB.':'No new mod downloads expected.')+' Files that change will be checked and downloaded again if needed.'));
+  }
+  const setups=job.Updates||[];
+  if(!setups.length)return;
+  let updatePick=updatePicks.get(job.ID);
+  if(!updatePick||updatePick.key!==reviewKey(job)){
+   updatePick={key:reviewKey(job),id:'',groups:new Set()};
+   updatePicks.set(job.ID,updatePick);
+  }
+  const label=node('label','Compare with an earlier setup '),pick=node('select'),out=node('div');
+  pick.add(new Option('Choose a setup',''));
+  for(const u of setups)pick.add(new Option(new Date(u.At*1000).toLocaleString([],{dateStyle:'medium',timeStyle:'short'})+' · '+u.Runtime,u.Profile));
+  label.append(pick);out.setAttribute('role','status');
+  const show=()=>{
+   out.replaceChildren();
+   const u=setups.find(v=>v.Profile===pick.value);
+   if(!u)return;
+   const added=u.Added||[],removed=u.Removed||[],updated=u.Updated||[];
+   out.append(node('p','Added '+added.length+' · Removed '+removed.length+' · Updated '+updated.length+' · Unchanged '+u.Same));
+   if(u.RuntimeTo)out.append(node('p',u.Runtime+' → '+u.RuntimeTo));
+   const name=path=>path.replace(/^mods\//,'');
+   for(const [title,items] of [['Added',added.map(name)],['Removed',removed.map(name)],['Updated',updated.map(v=>v.From===v.To?name(v.To)+' (new contents)':name(v.From)+' → '+name(v.To))]]){
+    if(!items.length)continue;
+    const files=node('details'),list=node('ul');files.open=items.length<=12;
+    files.append(node('summary',title+' · '+items.length),list);
+    for(const item of items)list.append(node('li',item));
+    out.append(files);
+   }
+   if(u.Changed)out.append(node('p',u.Changed+' mod files in that profile were changed, removed or added on this PC since it was installed. This compares the mod list you approved then.'));
+   if(u.Extras){
+    out.append(node('strong','Copy from this setup'));
+    for(const [key,title] of [['Resources','Resource packs'],['Shaders','Shader packs'],['Memory','Custom memory limits']]){
+     const value=u.Extras[key];
+     if(!value)continue;
+     const line=node('div'),label=node('label'),tick=node('input');
+     tick.type='checkbox';tick.checked=updatePick.groups.has(key);
+     tick.onchange=()=>{if(tick.checked)updatePick.groups.add(key);else updatePick.groups.delete(key)};
+     const size=key==='Memory'?value.minimum+'–'+value.maximum+' MiB':value.Count+' ZIP'+(value.Count===1?'':'s')+' · '+Math.ceil(value.Bytes/1048576)+' MiB';
+     label.append(tick,' ',title+' · '+size);line.append(label);out.append(line);
+    }
+    if(u.Extras.Resources||u.Extras.Shaders)out.append(node('p','Only visible ZIPs up to 256 MiB each are copied. Enable them in Minecraft after checking compatibility.'));
+   }
+   out.append(node('p','Your earlier profile '+u.Profile+' stays as it is, including its saves and settings. The new mod list uses a separate profile.'));
+  };
+  if(updatePick.key===reviewKey(job)&&setups.some(u=>u.Profile===updatePick.id))pick.value=updatePick.id;
+  pick.onchange=()=>{updatePick.id=pick.value;updatePick.groups.clear();show()};
+  c.append(label,node('p',about),out);show();
+ }
+ // Files whose authors only allow downloads from their own page. The browser
+ // opens that page, and Game Harbor checks the exact saved file afterwards.
+ function manualSummary(c,job){
+  if(!job.Manual?.length)return;
+  const fold=node('details');fold.append(node('summary','Each player downloads by hand · '+job.Manual.length));
+  for(const m of job.Manual)fold.append(node('p',m.Name));
+  c.append(fold);
+ }
+ function modSources(job){
+  if(job.Manual?.length&&job.Manual.length===job.Total)return 'Every mod in this setup is a manual CurseForge download.';
+  return job.Manual?.length?'This setup includes Modrinth releases and manual CurseForge downloads.':'These mods come from Modrinth.';
+ }
+ function manualFiles(c,job,supply){
+  const files=job.Manual||[];
+  if(!files.length)return true;
+  const left=files.filter(f=>!f.Ready).length,box=node('div');
+  box.append(node('strong','Download from the project page · '+(files.length-left)+' of '+files.length+' ready'));
+  box.append(node('p','The host’s list names these CurseForge releases. Open each page, save that exact file, then let Game Harbor check its size and SHA-512. Verified files stay ready if you close Game Harbor.'));
+  if(job.ManualNote){const note=node('p',job.ManualNote);note.setAttribute('role','alert');box.append(note)}
+  for(const f of files){
+   const name=(job.Paths||[]).find(p=>p.endsWith('-'+f.Page.split('/').pop()+'.jar'))||'mod';
+   const item=node('div'),line=row(item);
+   line.before(node('p',name.replace(/^mods\//,'')+' · '+(f.Size/1048576).toFixed(2)+' MiB · '+(f.Ready?'Verified':'Needed')+(f.Publisher?' · Matches CurseForge’s record':'')));
+   if(/^https:\/\/www\.curseforge\.com\/minecraft\/mc-mods\/[a-zA-Z0-9_-]+\/files\/\d+$/.test(f.Page)){
+    const link=node('a','Open project page');link.href=f.Page;link.target='_blank';link.rel='noopener noreferrer';line.append(link);
+   }
+   if(!f.Ready){
+    line.append(button('Find in Downloads',()=>supply({Key:job.ManualKey,Name:f.ID}),true));
+    const other=node('details'),path=node('input');path.setAttribute('aria-label','Full path of '+name);path.placeholder='Full path of the downloaded file';
+    other.append(node('summary','Saved somewhere else'),path,button('Check this file',()=>{if(path.value.trim())supply({Key:job.ManualKey,Name:f.ID,Text:path.value.trim()})}));
+    item.append(other);
+   }
+   box.append(item);
+  }
+  if(job.CurseAvailable&&files.some(f=>!f.Publisher))row(box).append(button('Check these with CurseForge',()=>{
+   if(confirm('Send these project and file IDs to CurseForge with your saved key? It confirms that the publisher lists the same files.'))supply({Key:job.ManualKey,UseCurse:true});
+  }));
+  c.append(box);
+  return !left;
+ }
+ const manualConsent=job=>!job.Manual?.length||confirm('Install '+job.Manual.length+' files you downloaded from their project pages? They match the host’s approved files, '+(job.Manual.every(f=>f.Publisher)?'and CurseForge lists the same files. ':'but this PC hasn’t confirmed them with CurseForge. ')+'Mods run on this PC. Continue only if you trust the host and authors.');
+ function showGuest(){
+  const key=JSON.stringify([guestState,guestError,offerError]);
+  if(key===guestKey)return;
+  guestKey=key;guestBox.replaceChildren();
+  const g=guestState?.Guest,clear=()=>{guestError='';guestCall('closeGuestPack')};
+  if(!g?.State&&!guestError)return;
+  const c=card(guestBox,'Guest invite · mod setup');
+  for(const text of [offerError,guestError])if(text){const p=node('p',text);p.setAttribute('role','alert');c.append(p)}
+  if(!g?.State||g.State==='ended'){
+   if(g?.Note)c.append(node('p',g.Note));
+   row(c).append(button('Clear link',clear));return;
+  }
+  const job=guestState.PackJob,launch=guestState.PrismLaunch,unsure=g.State==='unsure';
+  c.append(node('p',['Minecraft Java '+g.Version,loaderLabel(g)].filter(Boolean).join(' · ')),
+   node('p','No Game Harbor account needed. Only join hosts you trust. Until '+new Date(g.Until*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})+' or when the host stops sharing.'));
+  if(unsure)c.append(node('p','Can’t confirm this link right now, so nothing will start. '+g.Note));
+  if(launch){
+   const p=node('p',launch.Failed?'Prism exited with an error. Check your sign-in in Prism, then check the mods again.':'Launch requested in Prism · '+launch.Instance+'. Confirm the connection in Minecraft.');
+   p.setAttribute('role','status');c.append(p);
+  }
+  const check=label=>button(label,()=>guestCall('reviewGuestPack'),true);
+  if(!job){
+   c.append(node('p','Get the host’s mod list, verify Modrinth releases and review any manual downloads. Nothing installs until you approve.'));
+   row(c).append(check('Check required mods'));
+  }else if(['checking','installing','ready'].includes(job.State)){
+   const text=job.State==='checking'?(job.Manual?'Checking your downloaded file…':'Verifying the host’s mod list with Modrinth…'):job.State==='ready'?'Confirming the link, then opening Prism…':'Checking and installing files · '+job.Done+' of '+job.Total;
+   const p=node('p',text);p.setAttribute('role','status');c.append(p);
+   if(job.Total){const meter=node('progress');meter.max=job.Total;meter.value=job.Done;meter.setAttribute('aria-label',text);c.append(meter)}
+   row(c).append(button('Cancel',()=>guestCall('cancelGuestPack')));
+  }else if(job.State==='review'){
+   const files=node('details'),list=node('ul');
+   files.append(node('summary','Review client mods · '+job.Total+' · '+(job.Bytes/1048576).toFixed(1)+' MiB'),list);
+   for(const path of job.Paths||[])list.append(node('li',path));
+   c.append(files,node('p',modSources(job)+' Mods run on your PC. Continue only if you trust the host and authors. Game Harbor uses a separate Prism profile and leaves your others untouched.'));
+   updateReview(c,job,'These are your recent setups from guest links. Guest links don’t say who the host is, so pick one only if you know it was this server.');
+   if(job.Check&&!job.Check.Matches)c.append(node('p','Your earlier profile '+job.Previous+' no longer matches. Repair creates a separate one.'));
+   if(job.Note)c.append(node('p',job.Note));
+   const filesReady=manualFiles(c,job,args=>guestCall('supplyGuestPack',args));
+   if(!filesReady){
+    row(c).append(button('Cancel',()=>guestCall('cancelGuestPack')));
+   }else if(job.NeedPrism){
+    c.append(node('p','Install Prism Launcher and sign in with your Minecraft account, then return here.'));
+    row(c).append(getPrismButton(),button('Check again',()=>guestCall('statusGuestPack')));
+   }else{
+    const player=prismPlayer();c.append(player.field);
+    const go=button(job.Check?(job.Check.Matches?'Verify & join':'Repair & join'):job.Saved?'Resume & join':job.Updates?.length?'Update & join':'Install & join',()=>{
+     const PrismPlayer=player.read();
+     if(PrismPlayer!==null&&manualConsent(job))guestCall('installGuestPack',{Key:job.Approval,PrismPlayer,...updateSelection(job),...(job.Manual?.length?{ManualOK:true}:{})});
+    },true);
+    go.disabled=unsure;row(c).append(go,button('Cancel',()=>guestCall('cancelGuestPack')));
+   }
+  }else{
+   c.append(node('p',job.Note||'Could not check these mods.'));
+   row(c).append(check(job.State==='installed'?'Check mods again':'Try again'));
+  }
+  c.append(node('p','Joining yourself? Multiplayer → Direct Connection · '+g.Address));
+  row(c).append(copy('Copy server address',g.Address),button('Clear link',clear));
+ }
+ if(!phone)setInterval(()=>{const state=guestState?.Guest?.State;if(!guestPending&&state&&state!=='ended')guestCall('statusGuestPack')},1500);
+ function addressLinks(text){
+  const match=/^https:\/\/boof\.life\/play\/#v1\/([a-z2-7]{26}\.play\.boof\.life)\/1\.12\.2\/(tekkit-2|hexxit-ii)$/.exec(text);
+  const toronto=/^https:\/\/boof\.life\/play\/#v2\/([a-z2-7]{26}\.play\.boof\.life)\/([0-9]{1,3}(?:\.[0-9]{1,3}){1,2})\/(vanilla|modded|tekkit-2|hexxit-ii)$/.exec(text);
+  return {match,toronto};
+ }
+ // A desktop launch is an offer, never consent to contact the host. Keep the
+ // token out of the DOM, including the paste field and browser form history.
+ const offer=node('div');$('linkBox').before(offer);
+ function offerInvite(link){
+  if(phone||typeof link!=='string')return;
+  const {match,toronto}=addressLinks(link),setup=setupLink.exec(link);
+  if(!match&&!toronto&&!setup||toronto&&toronto[2]!=='1.12.2'&&!['vanilla','modded'].includes(toronto[3]))return;
+  focusInvite='';
+  navigate('join');
+  const host=(match||toronto||setup)[1],version=match?'1.12.2':(toronto||setup)[2];
+  const name=match?.[2]||toronto?.[3];
+  const kind=setup?'Host’s mod list':({'tekkit-2':'Tekkit 2','hexxit-ii':'Hexxit II',vanilla:'Vanilla',modded:'Modded'})[name];
+  offer.replaceChildren();
+  const c=card(offer,'Minecraft Java '+version+' · '+kind);
+  c.append(node('p',host+(match?'':':25566')),node('p','Only review invitations from hosts you trust. Nothing will install or launch without your approval.'));
+  const dismiss=()=>offer.replaceChildren();
+  const review=button('Review invite',()=>{
+    dismiss();
+    $('pasteForm').hidden=false;
+    readDiscord(link);
+    $('linkBox').scrollIntoView({block:'nearest'});
+  },true);
+  row(c).append(review,button('Dismiss',dismiss));
+  offer.scrollIntoView({block:'nearest'});
+  c.tabIndex=-1;c.focus({preventScroll:true});
+ }
+ function readDiscord(offered){
   const field=$('discordURL'),out=$('linkResult');
   out.replaceChildren();
-  const match=/^https:\/\/boof\.life\/play\/#v1\/([a-z2-7]{26}\.play\.boof\.life)\/1\.12\.2\/(tekkit-2|hexxit-ii)$/.exec(field.value.trim());
-  const toronto=/^https:\/\/boof\.life\/play\/#v2\/([a-z2-7]{26}\.play\.boof\.life)\/([0-9]{1,3}(?:\.[0-9]{1,3}){1,2})\/(vanilla|modded|tekkit-2|hexxit-ii)$/.exec(field.value.trim());
+  const pasted=typeof offered==='string'?offered:field.value.trim(),setup=setupLink.exec(pasted);
+  if(setup){
+   field.value='';
+   if(phone)out.append(node('p','Open this link in Game Harbor on your gaming PC to check the mods and join. Minecraft Java '+setup[2]),copy('Copy server address',setup[1]+':25566'));
+   else guestCall('openGuestPack',{Text:pasted});
+   return;
+  }
+  const {match,toronto}=addressLinks(pasted);
   if(!match&&!toronto){out.append(node('p','Paste the complete boof.life/play/ link, including the part after #.'));return}
   const address=toronto?toronto[1]+':25566':match[1];
   if(toronto&&['vanilla','modded'].includes(toronto[3])){
@@ -636,7 +860,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
   const b=button('',()=>readChat(t)),info=node('span','','personText');
   b.className='chatPreview';
   const prefix=last?.From===state.Me.Name?'You · ':t.Title&&last?last.From+' · ':'';
-  info.append(node('strong',title),node('small',last?prefix+last.Text:'Start a conversation'));
+  info.append(node('strong',title),node('small',last?($('hidePreviews').checked?'Message hidden':prefix+last.Text):'Start a conversation'));
   b.append(personIcon(title,!!t.Title),info);
   if(count)b.append(node('span',count,'friendNumber'));
   return b;
@@ -747,14 +971,159 @@ function startCommunity(rpc, phone=null, getPrism=null){
      button('Remove',()=>confirm('Remove '+n+'? You will leave shared group chats.')&&run('remove',{Target:n})),
      button('Block',()=>confirm('Block '+n+' and leave shared chats?')&&run('block',{Target:n})));
  }
+ // Local host choices. Kept outside the cards so a refresh never clears them.
+ let syncPicker=null,syncPicks=null;
+ const syncConsent='Send enabled mod hashes to Modrinth to find exact releases? You can review the counts before sharing the client mod list.';
+ async function openSyncPicker(session,manual=false){
+  const mine=syncPicker={session,manual,loading:true};render();
+  try{
+   const result=await rpc({Op:'syncProfiles',Room:{Session:session}});
+   mine.profiles=result.Profiles||[];
+   mine.curse=result.CurseAvailable;
+  }
+  catch(e){mine.error=String(e)}
+  mine.loading=false;
+  if(syncPicker===mine)render();
+ }
+ function syncProfilePicker(c,room){
+  const p=syncPicker?.session===room.Session?syncPicker:null;
+  if(!p)return;
+  const close=button('Cancel',()=>{syncPicker=null;render()});
+  if(p.loading||p.error||!p.profiles.length){
+   c.append(node('p',p.loading?'Looking for matching Prism profiles…':p.error||'No Prism profile on this PC uses Minecraft '+room.Version+' with '+loaderLabel(room)+'.'));
+   row(c).append(close);return;
+  }
+  const label=node('label','Working Prism profile '),pick=node('select');
+  for(const v of p.profiles)pick.append(new Option(v.Pack,v.ID));
+  if(p.choice)pick.value=p.choice;
+  pick.onchange=()=>p.choice=pick.value;
+  label.append(pick);
+  c.append(label,node('p','Compares enabled mods in this profile with the server. You choose what to add. Game Harbor checks supported display settings for Sodium and Mod Menu locally. Only values you select can be shared. Worlds and accounts stay private.'));
+  const compare=withCurse=>{
+   const prompt='Send hashes of enabled mods from the server and this profile to Modrinth? '+
+    (withCurse?'For files Modrinth doesn’t recognize, send fingerprints and matching project IDs to CurseForge with your saved key. Each player downloads selected CurseForge files by hand. ':'')+
+    'You choose any additions before sharing.';
+   if(!pick.value||!confirm(prompt))return;
+   syncPicker=null;run(p.manual?'prepareManual':'prepareSync',{Name:pick.value,Room:{Session:room.Session},...(withCurse&&!p.manual?{UseCurse:true}:{})});
+  };
+  const actions=row(c);
+  actions.append(button('Compare with server',()=>compare(p.manual),true));
+  if(!p.manual&&p.curse)actions.append(button('Compare with CurseForge too',()=>compare(true)));
+  actions.append(close);
+ }
+ function reviewConfigs(c,job,selected){
+  if(!job.Configs?.length)return;
+  c.append(node('strong',selected?'Optional client settings':'Included client settings'));
+  c.append(node('p',selected?'Select a file to share only the switches shown here. Include its mod too.':'New profiles start with these values. Existing profiles keep your edits.'));
+  for(const cfg of job.Configs){
+   const line=node('div'),path='config/'+cfg.File;
+   if(selected){
+    const label=node('label'),box=node('input');
+    box.type='checkbox';box.checked=selected.has(cfg.File);
+    box.onchange=()=>{if(box.checked)selected.add(cfg.File);else selected.delete(cfg.File)};
+    label.append(box,' ',path);line.append(label);
+   }else line.append(node('strong',path));
+   const text=node('p',cfg.JSON);text.style.overflowWrap='anywhere';line.append(text);c.append(line);
+  }
+ }
+ function syncAdditions(c,job){
+  const mods=job.Additions||[],offered=mods.filter(m=>m.ID),other=mods.filter(m=>!m.ID);
+  if(syncPicks?.key!==job.Approval)syncPicks={key:job.Approval,configs:new Set(),ids:new Set(offered.filter(m=>m.Needed).map(m=>m.ID))};
+  const ids=syncPicks.ids;
+  c.append(node('p',offered.length?'These mods are in '+job.Profile+' but not on the server. Choose what friends should install.':'No mods in '+job.Profile+' can be added to the server’s list.'));
+  for(const m of offered){
+   const label=node('label'),box=node('input');
+   box.type='checkbox';box.checked=ids.has(m.ID);
+   box.onchange=()=>{if(box.checked)ids.add(m.ID);else ids.delete(m.ID)};
+   label.append(box,' ',m.Name+(m.Manual?' · CurseForge · Each player downloads by hand':m.Needed?' · Needed by another shared mod':m.Side==='optional'?' · Optional':''));
+   const line=node('div');line.append(label);c.append(line);
+  }
+  if(other.length){
+   const fold=node('details');fold.append(node('summary','Not included · '+other.length));
+   for(const m of other)fold.append(node('p',m.Name+' · '+m.Note));
+   c.append(fold);
+  }
+  const configs=syncPicks.configs;
+  reviewConfigs(c,job,configs);
+  row(c).append(button('Review invitation',()=>run('selectSync',{SyncApproval:job.Approval,SyncAdditions:[...ids],...(configs.size?{SyncConfigs:[...configs]}:{})}),true),button('Cancel check',()=>run('cancelSync')));
+ }
+ function failedModChecks(c,room,job,s){
+  const inspect=withCurse=>{
+   const prompt='Send server mod hashes to Modrinth? '+(withCurse?'For unknown files, send fingerprints to CurseForge with your saved key. ':'')+'This check won’t install or share files.';
+   if(confirm(prompt))run(withCurse?'inspectCurse':'inspectMods',{Room:{Session:room.Session}});
+  };
+  const checks=row(c);
+  checks.append(button('Check individual files',()=>inspect(false)));
+  if(job.CurseAvailable)checks.append(button('Check with CurseForge too',()=>inspect(true)));
+  if(job.CanManual&&s.SyncManual){
+   if(!job.ManualNeedsProfile)checks.append(button('Share with manual downloads',()=>{
+    if(confirm('Check these mods again with Modrinth and CurseForge using your saved key? You can review the list before inviting anyone. Each player will download these files from their project pages.'))run('prepareManual',{Room:{Session:room.Session}});
+   },true));
+   checks.append(button('Add mods from my client profile first',()=>openSyncPicker(room.Session,true)));
+  }
+  for(const issue of job.Issues||[]){
+   const item=node('p');item.append(node('strong',issue.Name),node('span',' · '+issue.Reason));
+   if(/^https:\/\/(?:www\.curseforge\.com\/minecraft\/mc-mods\/[a-zA-Z0-9_-]+\/files\/\d+|modrinth\.com\/mod\/[a-zA-Z0-9]+\/version\/[a-zA-Z0-9]+)$/.test(issue.Page)){
+    const link=node('a',' View release');link.href=issue.Page;link.target='_blank';link.rel='noopener noreferrer';item.append(link);
+   }
+   c.append(item);
+  }
+ }
+ function scanMods(room,job){
+  return button(job?'Check mods again':'Check server mods',()=>{
+   if(confirm('Send enabled mod hashes to Modrinth to find exact releases? You can review the counts before sharing the client mod list.'))run('prepareSync',{Room:{Session:room.Session}});
+  },true);
+ }
+ // Mirror View.syncs. Earlier communities knew the loader names but
+ // accepted a narrower set of Minecraft versions.
+ function supportsModSetup(s,room){
+   if(!s.SupportsSync||room.Loader&&room.Loader!=='fabric'&&!s.SyncLoaders?.includes(room.Loader))return false;
+   if(s.SyncPolicyVersion>=2)return true;
+   if(room.Loader==='fabric')return !/^1[.]20[.][1-4]$/.test(room.Version);
+   return room.Loader!=='neoforge'||room.Version==='1.21.1';
+ }
  function friendInvites(c,friend,s,showRooms=true){
    const n=friend.Name;
-   const send=(room,Relay)=>{
+   const supported=room=>supportsModSetup(s,room);
+   const syncFor=room=>room.CustomSync&&supported(room)&&s.SyncHost?.Session===room.Session?s.SyncHost:null;
+   const send=(room,Relay,manual=false)=>{
+     const job=syncFor(room);
+     const sync=!manual&&job?.State==='review'&&job.Approval;
      const msg=s.LANSession && s.LANSession===room.Session?'Invite '+n+' to your open Minecraft world? Anyone with the address can join.':room.Game==='Minecraft'?'Invite '+n+' to Minecraft '+room.Version+'? On a restricted world check access for '+(friend.Minecraft||'their Java name')+'. Windows adds this player to the approved list. Verify the name before continuing.':'Send '+n+' the join details for '+room.Game+'?';
-     if(confirm(msg))run('invite',{Target:n,Room:{Session:room.Session,Relay},Minecraft:friend.Minecraft},'Invitation sent.');
+     const extra=sync?' Share the reviewed client mod list'+(job.Configs?.length?' and selected settings':'')+' with '+n+' through this community?':room.CustomSync?' Your friend will need to set up the pack manually.':'';
+     if(confirm(msg+extra))run('invite',{Target:n,Room:{Session:room.Session,Relay},Minecraft:friend.Minecraft,...(sync?{SyncApproval:sync}:{})},'Invitation sent.');
    };
     if(showRooms)for(const room of s.Rooms||[]){
-     if(room.Game==='Minecraft'&&room.Pack){
+     if(room.CustomSync&&supported(room)&&room.Address){
+      const job=syncFor(room);
+      c.append(node('strong','Custom pack · Minecraft '+room.Version+' · '+loaderLabel(room)));
+      if(job?.State==='additions'){syncAdditions(c,job);continue}
+      if(job?.State==='review'){
+       c.append(node('p',job.Required+' required and '+job.Optional+' optional client mods included. '+(job.Added?job.Added+' added from your Prism profile. ':'')+job.ServerOnly+' server-only mods excluded.'));
+       reviewConfigs(c,job);
+       manualSummary(c,job);
+       c.append(button('Invite without mod setup',()=>send(room,!s.LocalOnly,true)));
+       if(job.Editable)c.append(button('Start mod check over',()=>run('cancelSync')));
+      }else{
+       const actions=row(c);
+       if(job?.State==='checking'){
+        if(job.Restoring)actions.append(node('span','Rechecking the previous invitation on this PC…'));
+        else actions.append(node('span','Checking server mods with Modrinth…'),button('Cancel check',()=>run('cancelSync')));
+       }else{
+        if(job?.Note)c.append(node('p',job.Note));
+        if(job?.State==='failed')failedModChecks(c,room,job,s);
+        actions.append(button(job?'Check mods again':'Check server mods',()=>{
+         if(confirm(syncConsent))run('prepareSync',{Room:{Session:room.Session}});
+        },true),button('Use my working client profile',()=>openSyncPicker(room.Session)));
+        actions.append(button('Invite without mod setup',()=>send(room,!s.LocalOnly,true)));
+        c.append(node('p','Review the mods and any optional settings before sharing. Your mod files stay on this PC.'));
+        syncProfilePicker(c,room);
+       }
+       continue;
+      }
+     }else if(room.CustomSync&&!supported(room)){
+      c.append(node('p','This community needs Preview 28 for automatic mod setup. You can still invite your friend and share the pack separately.'));
+     }else if(room.Game==='Minecraft'&&room.Pack){
       c.append(node('p',room.Pack+(pinnedPack(room)||matchingTechnic(room)?' · Friends can check the matching pack from this invite.':room.Pack==='Vanilla'?'':' · No automatic pack. Share your client pack separately.')));
      }
      if(room.Game!=='Minecraft')c.append(node('p',[room.World,room.Pack,room.Version].filter(Boolean).join(' · ')));
@@ -774,13 +1143,20 @@ function startCommunity(rpc, phone=null, getPrism=null){
   }
  function render(){
   const s=state,me=s.Me?.Name,alerts=s.Alerts||0;
+  if(!phone&&$('accountNav')&&$('pageTitle')&&$('paired')&&!$('paired').hidden){
+   const tab=page==='profile'?'accountNav':page==='join'?'joinNav':'communityNav';
+   $('pageTitle').textContent=tab==='accountNav'?'Account':tab==='joinNav'?'Join game':'Friends & chat';
+   for(const id of ['accountNav','joinNav','communityNav']){
+    if(id===tab)$(id).setAttribute('aria-current','page');else $(id).removeAttribute('aria-current');
+   }
+  }
   showGames();
   directUI(s.Direct);playerChoice(s);
   $('welcome').hidden=!!me;$('signedIn').hidden=!me;
   const home=!phone&&!!me&&page==='friends';
   $('friendsActions').hidden=!home;
   $('social').classList.toggle('friendsHome',home);
-  $('communityTitle').hidden=home||(!me && !!$('communityNav'));
+  $('communityTitle').hidden=home||(page==='profile'&&!!me)||(!me && !!$('communityNav'));
   const account=me?JSON.stringify([me,!!s.Alternate,!!s.LocalOnly,!!s.Public]):'';
   if(!phone&&friendsAccount!==account){
    friendsAccount=account;previewExpiry=Infinity;
@@ -793,7 +1169,11 @@ function startCommunity(rpc, phone=null, getPrism=null){
    $('requestsToggle').setAttribute('aria-expanded','false');
    $('requestArrow').textContent='→';
   }
-  $('communityTitle').textContent=me?name(s.Me):'Friends & chat';
+  $('communityTitle').textContent=me?name(s.Me):page==='profile'?'Account':'Friends & chat';
+  $('accountName').textContent=me||'';
+  $('accountIcon').textContent=s.Me?.Avatar||'';
+  $('accountScope').textContent=s.LocalOnly?'Home network account':s.Public?'Online account · Toronto':'Community account';
+  if(!me){$('deviceList').replaceChildren();$('privacy').replaceChildren();$('mcName').value='';$('visible').checked=false;$('avatar').value='';dirty=false}
   $('people').textContent='Friends & chat'+(alerts?' ('+alerts+')':'');
   if(phone)phone.state(s,page);
   const choices=$('connectionChoice');
@@ -806,7 +1186,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
    if(s.LocalOnly&&!phone)choices.append(button(s.HasAlternative?'Switch to online account':'Play across homes',()=>run('selectOnline'),true));
   }
   if(s.Public&&(!home||!$('startupNetwork')))choices.append(node('span','Toronto · public'));
-  choices.hidden=!choices.childElementCount;
+  choices.hidden=!choices.childElementCount||(page==='profile'&&!!me&&!choices.querySelector('button'));
   if(s.LocalOnly&&me&&!phone)choices.append(node('p','Your home profile stays saved when you switch.'));
   $('shareFriend').hidden=!me||!s.FriendCodes;
   $('friendCode').hidden=!s.CanShare;
@@ -819,11 +1199,11 @@ function startCommunity(rpc, phone=null, getPrism=null){
    if(home)$('friendBoard').after($('socialTabs'));
    else $('friendsPage').before($('socialTabs'));
   }
-  $('socialTabs').replaceChildren(...[['friends','Friends',s.Incoming?.length],['messages','Chat',s.Unread],['invites','Invitations',invites],['profile','Profile'],...(!phone?[['join','Join game',activeGames().length]]:[])].map(([id,label,n])=>{
+  $('socialTabs').replaceChildren(...[['friends','Friends',s.Incoming?.length],['messages','Chat',s.Unread],['invites','Invitations',invites],['profile','Account'],...(!phone?[['join','Join game',activeGames().length]]:[])].map(([id,label,n])=>{
    const b=button(label+(n?' · '+n:''),()=>navigate(id));b.setAttribute('aria-pressed',page===id);
    b.hidden=home&&(id==='friends'||id==='join');
    if(home&&id==='messages')b.textContent='All chats'+(n?' · '+n:'');
-   if(home&&id==='profile')b.textContent=name(s.Me)+' · Profile';
+   if(home&&id==='profile')b.textContent=name(s.Me)+' · Account';
    $(id+'Page').hidden=page!==id;return b;
   }));
   const typing=customCard?.contains(document.activeElement)&&document.activeElement;
@@ -857,8 +1237,15 @@ function startCommunity(rpc, phone=null, getPrism=null){
     const access=s.GuestAnyone?'Anyone with the address can join.':'Only approved Java accounts can join.';
     if(!s.MinecraftAddress && s.ShareSession)box.append(node('p','No router changes needed. Create an address, wait for the test, then copy the guest invite and send it privately.'));
     const paired=matchingTechnic(world);
+    // Guests without an account can get the exact mods, but only from a
+    // one-time address and a mod check that the host has just approved.
+    const canSetup=!!(world.CustomSync&&s.GuestSync&&supportsModSetup(s,world));
+    const modCheck=canSetup&&s.SyncHost?.Session===world.Session?s.SyncHost:null;
+    const guestSetup=s.MinecraftAddress&&s.GuestSession===world.Session&&s.GuestUntil*1000>Date.now()&&setupLink.test(s.GuestSetup||'')?s.GuestSetup:'';
     if(paired)box.append(node('p','Everyone needs '+paired.title+'. On boof.life, a one-time address can be shared as a Discord link after the connection test passes.'));
-    if(!paired && !s.GuestPackURL && world.Loader!=='vanilla' && world.Pack!=='Vanilla'){
+    if(guestSetup)box.append(node('p','Mod setup is included. Anyone with the guest link can see the required mods. The link ends when you stop sharing, the server stops or its mods change.'));
+    else if(canSetup&&s.MinecraftAddress)box.append(node('p','This address has no mod setup. To include it, stop sharing and create a new address.'));
+    else if(!canSetup && !paired && !s.GuestPackURL && world.Loader!=='vanilla' && world.Pack!=='Vanilla'){
      box.append(node('p','No pack link is included. Send your friend the exact pack version or mod list separately.'));
     }
     if(s.MinecraftAddress){
@@ -868,14 +1255,14 @@ function startCommunity(rpc, phone=null, getPrism=null){
      const kind=paired?.slug||(world.Loader==='vanilla'||world.Pack==='Vanilla'?'vanilla':'modded');
      const publicLink=publicHost&&version&&s.GuestSession===world.Session&&s.GuestUntil*1000>Date.now()?
        'https://boof.life/play/#v2/'+publicHost[1]+'/'+version+'/'+kind:'';
-     const discord=publicLink||(paired && !s.GuestPackURL && s.MinecraftAddress!==s.PermanentAddress &&
+     const discord=guestSetup||publicLink||(paired && !s.GuestPackURL && s.MinecraftAddress!==s.PermanentAddress &&
        /^[a-z2-7]{26}\.play\.boof\.life$/.test(s.MinecraftAddress) && s.GuestSession===world.Session &&
        s.GuestUntil*1000>Date.now() ? 'https://boof.life/play/#v1/'+s.MinecraftAddress+'/1.12.2/'+paired.slug : '');
-     const pack=paired ? 'Technic · '+paired.title+' · Use this exact release.' : s.GuestPackURL ? 'Use this exact modpack release: '+s.GuestPackURL :
+     const pack=guestSetup ? 'For the exact mods, open Game Harbor → Join game → Paste invite link: '+guestSetup : paired ? 'Technic · '+paired.title+' · Use this exact release.' : s.GuestPackURL ? 'Use this exact modpack release: '+s.GuestPackURL :
        world.Loader==='vanilla'||world.Pack==='Vanilla' ? '' : 'Ask the host for the matching mods before joining.';
      const invite=[
        ['Minecraft Java '+world.Version,loaderLabel(world)].filter(Boolean).join(' · '),
-       access,'Sign in to Minecraft Java. No Game Harbor account or app needed.',
+       access,'Sign in to Minecraft Java. No Game Harbor account '+(guestSetup?'needed.':'or app needed.'),
        pack,'Multiplayer → Direct Connection',s.MinecraftAddress,
        'Expires '+until.toUTCString()+' or when the host stops sharing.',
        s.MinecraftAddress===s.PermanentAddress?'The host may use the same address next time.':''
@@ -887,7 +1274,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
      const [send,again]=guestCheck(box,invite,'TCP');
      const actions=row(box);
      if(discord){
-      const link=copy(s.Public?'Copy guest link':'Copy Discord link',discord);
+      const link=copy(guestSetup?'Copy guest link with mod setup':s.Public?'Copy guest link':'Copy Discord link',discord);
       link.onclick=((copyNow)=>()=>{if(Date.now()>=s.GuestUntil*1000){note('This invite has expired. Create a new address.');return}copyNow()})(link.onclick);
       actions.append(link);
       const update=checkUI;
@@ -901,11 +1288,34 @@ function startCommunity(rpc, phone=null, getPrism=null){
      box.append(node('p',access+' Guests need Minecraft Java and matching mods. No Game Harbor account or app needed. Sharing lasts up to two hours.'));
      const consent=access+' Anyone with the address can check server status. The relay operator can see game traffic. Create this address?';
      const again=s.GuestAnyone?' A permanent name can be guessed or passed on. Anyone who learns it can try to join next time as well.':' A permanent name can be guessed or passed on, and works again next time you share with it.';
-     const share=Permanent=>confirm(consent+(Permanent?again:''))&&run(s.GuestAnyone?'sharePublicMinecraft':'shareMinecraft',{Room:{Session:s.ShareSession},...(Permanent?{Permanent}:{})});
+     const shareOp=s.GuestAnyone?'sharePublicMinecraft':'shareMinecraft';
+     const share=Permanent=>confirm(consent+(Permanent?again:''))&&run(shareOp,{Room:{Session:s.ShareSession},...(Permanent?{Permanent}:{})});
+     if(canSetup){
+      box.append(node('strong','Include mod setup'));
+      if(modCheck?.State==='review'){
+       box.append(node('p',modCheck.Required+' required and '+modCheck.Optional+' optional client mods. '+modCheck.ServerOnly+' server-only mods excluded.'));
+       reviewConfigs(box,modCheck);
+       manualSummary(box,modCheck);
+       if(modCheck.Added)box.append(node('p',modCheck.Added+' added from your Prism profile.'));
+       if(modCheck.Editable)box.append(button('Start mod check over',()=>run('cancelSync')));
+       row(box).append(button('Create address with mod setup',()=>confirm(consent+' The guest link includes your reviewed client mod list'+(modCheck.Configs?.length?' and selected settings':'')+'. Anyone with the link can inspect the required mods and forward it.')&&
+        run(shareOp,{Room:{Session:s.ShareSession},SyncApproval:modCheck.Approval}),true));
+      }else if(modCheck?.State==='additions'){
+       syncAdditions(box,modCheck);
+      }else if(modCheck?.State==='checking'){
+       row(box).append(node('span','Checking server mods with Modrinth…'),button('Cancel check',()=>run('cancelSync')));
+      }else{
+       box.append(node('p',modCheck?.Note||'Check your server mods once so guests without an account can install matching ones from the link.'));
+       if(modCheck?.State==='failed')failedModChecks(box,world,modCheck,s);
+       row(box).append(scanMods(world,modCheck),button('Use my working client profile',()=>openSyncPicker(world.Session)));
+       syncProfilePicker(box,world);
+      }
+      box.append(node('p','Or share only the address and send the mod list yourself.'));
+     }
      if(s.PermanentAddress){
       box.append(node('p',again.trim()+' A one-time address is more private.'));
       row(box).append(button('Use '+s.PermanentAddress,()=>share(true),true),button('Create one-time address',()=>share(false)));
-     }else row(box).append(button('Create join address',()=>share(false),true));
+     }else row(box).append(button(canSetup?'Create address only':'Create join address',()=>share(false),!canSetup));
     }else box.append(node('p','Waiting for Game Harbor to verify this world’s connection and player settings.'));
    }
   }
@@ -959,7 +1369,8 @@ function startCommunity(rpc, phone=null, getPrism=null){
    const refused=!mine&&!i.Accepted&&problem?.Op==='join'&&problem.args.ID===i.ID;
    if(refused)explain(c);
    const technic=matchingTechnic(r);
-   const pinned=pinnedPack(r)||technic?.scanned;
+   const custom=!!i.CustomDigest;
+   const pinned=custom||pinnedPack(r)||technic?.scanned;
    const job=pinned&&s.PackJob?.ID===i.ID?s.PackJob:null;
    const vanilla=!pinned&&r.Pack==='Vanilla'&&(!r.Loader||r.Loader==='vanilla');
    // GP1 client requirements come from the reviewed release, not the host runtime.
@@ -982,7 +1393,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
    const bar=row(c);
    if(phone&&(r.Relay||pinned)&&!mine)c.append(node('p',pinned?'Open this invite in Game Harbor on your gaming PC to install the pack and play.':'Accept this game relay on the PC where you will play.'));
    else if(!mine&&!i.Accepted){
-    if(pinned)c.append(node('p',technic?'The host’s server scan identified '+technic.title+'. Check the published Technic archives and your Prism profiles. No mods are installed until you approve.':'Check the published pack on Modrinth. You choose whether to install it.'));
+    if(pinned)c.append(node('p',custom?'Custom '+({fabric:'Fabric',forge:'Forge',neoforge:'NeoForge',quilt:'Quilt'}[r.Loader]||'modded')+' pack from '+i.From+'. Check Modrinth releases, compare local files and review any manual downloads. Nothing installs until you approve.':technic?'The host’s server scan identified '+technic.title+'. Check the published Technic archives and your Prism profiles. No mods are installed until you approve.':'Check the published pack on Modrinth. You choose whether to install it.'));
     bar.append(button(refused?'Try accepting again':pinned?'Accept & check pack':'Accept invite',()=>run('join',{ID:i.ID}),true));
    }
    if(!mine&&i.Accepted&&!(phone&&(r.Relay||pinned))){
@@ -1010,16 +1421,23 @@ function startCommunity(rpc, phone=null, getPrism=null){
       const cancel=()=>run('cancelPack',{ID:i.ID});
       if(!job)bar.append(button('Check matching pack',check,true));
       else if(job.State==='checking'||job.State==='installing'||job.State==='ready'){
-       const text=job.State==='checking'?(technic?'Checking the Technic archives and your installed mods…':'Checking the published release and local files…'):job.State==='ready'?'Opening Prism…':technic&&job.Previous?'Verifying your installed mods…':'Checking and installing files · '+job.Done+' of '+job.Total;
+       const text=job.State==='checking'?(custom?(job.Manual?'Checking your downloaded file…':'Verifying the host’s mod list with Modrinth…'):technic?'Checking the Technic archives and your installed mods…':'Checking the published release and local files…'):job.State==='ready'?(custom&&s.Links?.[i.ID]==='offline'?'Waiting for the host to reconnect…':'Opening Prism…'):technic&&job.Previous?'Verifying your installed mods…':'Checking and installing files · '+job.Done+' of '+job.Total;
        const status=node('p',text);status.setAttribute('role','status');c.append(status);
        if(job.Total){const meter=node('progress');meter.max=job.Total;meter.value=job.Done;meter.setAttribute('aria-label',text);c.append(meter)}
        bar.append(button('Cancel',cancel));
       }else if(job.State==='review'&&loader&&job.Loader!=='vanilla'){
        const mb=(job.Bytes/1048576).toFixed(1);
        const choice=technic?(job.Previous?'Launch and join':'Install & join'):
-        job.Check?(job.Check.Matches?'Verify & join':'Repair & join'):job.Saved?'Resume & join':'Install & join';
-       c.append(node('p',job.Title+' · '+job.Version+(technic?' on Technic':' on Modrinth')));
+        job.Check?(job.Check.Matches?'Verify & join':'Repair & join'):job.Saved?'Resume & join':job.Updates?.length?'Update & join':'Install & join';
+       c.append(node('p',job.Title+' · '+job.Version+(custom?' · Selected by '+i.From:technic?' on Technic':' on Modrinth')));
        c.append(node('p','Minecraft '+r.Version+' · '+loader+' · '+job.Total+' files · '+mb+' MiB'));
+       if(custom){
+        const files=node('details'),list=node('ul');
+        files.append(node('summary','Review client mods · '+job.Total),list);
+        for(const path of job.Paths||[])list.append(node('li',path));
+        c.append(files,node('p',modSources(job)+' Mods run on your PC. Check the list and only continue if you trust the host and authors.'));
+        updateReview(c,job,'These are your recent setups from '+i.From+'’s invitations. They may be for a different server, so pick the one you want to compare.');
+       }
        if(technic){
         c.append(node('p',job.Previous?'The installed mods match the release in '+job.Previous+'. Game Harbor will check again before launching.':'No verified matching profile found. Close Prism and Minecraft. Game Harbor will create a separate profile. Allow the pack size plus 1 GiB of free space.'));
         if(job.Paths?.length){
@@ -1049,6 +1467,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
         c.append(node('p','Allow up to '+Math.max(1,Math.ceil(2*job.Bytes/1048576))+' MiB for the pack and temporary copies, plus space for Minecraft. If interrupted, check the pack again to resume. Game Harbor skips extra copies when space is low.'));
        }
        if(job.Note)c.append(node('p',job.Note));
+       const filesReady=manualFiles(c,job,args=>run('supplyPack',{ID:i.ID,...args}));
        const action=row(c);
        if(s.Direct&&job.DirectDigest&&job.Loader==='fabric'){
         const memory=node('select'),memLabel=node('label','Game memory limit ');
@@ -1062,11 +1481,11 @@ function startCommunity(rpc, phone=null, getPrism=null){
         c.insertBefore(node('p',s.Direct&&job.DirectDigest?'To use Prism instead, install it and sign in there.':'Install Prism Launcher and sign in with your Minecraft account. Leave this invite open, then return here.'),action);
         action.append(getPrismButton());
         action.append(button('Check again',()=>run('poll')));
-       }else{
+       }else if(filesReady){
         c.insertBefore(player.field,action);
         action.append(button(choice,()=>{
          const PrismPlayer=player.read();
-         if(PrismPlayer!==null)run('installPack',{ID:i.ID,PrismPlayer,Key:job.Approval});
+         if(PrismPlayer!==null&&manualConsent(job))run('installPack',{ID:i.ID,PrismPlayer,Key:job.Approval,...updateSelection(job),...(job.Manual?.length?{ManualOK:true}:{})});
         },true));
        }
        action.append(button('Cancel',cancel));
@@ -1082,8 +1501,8 @@ function startCommunity(rpc, phone=null, getPrism=null){
      const details=pinned&&local?node('details'):c;
      if(details!==c){
       const previous=job?.State==='manual'||job?.State==='review'&&job.Previous;
-      details.append(node('summary',loader&&!technic?'Use a profile from this release or copy address':'Copy address'));
-      if(previous&&!technic)details.open=true;
+      details.append(node('summary',loader&&!technic&&!custom?'Use a profile from this release or copy address':'Copy address'));
+      if(previous&&!technic&&!custom)details.open=true;
       c.append(details)
      }
      details.append(node('p',(minecraft?'Minecraft Java → Multiplayer → Direct Connection · ':'Join details · ')+r.Address));
@@ -1094,7 +1513,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
        const checkPanel=node("div");c.append(checkPanel);
        window.harborProfileCheck(checkPanel,async data=>(await rpc({Op:"compareInvite",ID:i.ID,Name:data.Profile})).Comparison,true);
      }
-     if(!direct&&local&&loader&&!technic?.scanned&&!r.Session?.startsWith('GT1.')&&(!pinned||job.Loader!=='vanilla')){
+     if(!custom&&!direct&&local&&loader&&!technic?.scanned&&!r.Session?.startsWith('GT1.')&&(!pinned||job.Loader!=='vanilla')){
       const required=(technic?technic.title+' · ':'')+'Minecraft '+r.Version+' · '+loader;
       const feedback=node('p');feedback.setAttribute('role','status');
       const setup=node('div');
@@ -1143,11 +1562,13 @@ function startCommunity(rpc, phone=null, getPrism=null){
   }
   }
   showLinks();
+  $('undoPerson').hidden=!dirty;
   if(!dirty){$('avatar').value=s.Me.Avatar;$('mcName').value=s.Me.Minecraft;$('visible').checked=s.Visible}
   const devices=$('deviceList');devices.replaceChildren();
-  for(const d of s.Devices||[]){const b=row(devices);b.append(node('span',d.Label));if(!d.Label.endsWith('(this device)'))b.append(action('Sign out device','unlink','',d.ID))}
+  for(const d of s.Devices||[]){const b=row(devices);b.append(node('span',d.Label));if(!d.Label.endsWith('(this device)'))b.append(button('Sign out device',()=>confirm('Sign out '+d.Label+'?')&&run('unlink',{ID:d.ID})))}
   $('privacy').replaceChildren();
-  for(const n of s.Blocked||[])row(card($('privacy'),n)).append(action('Unblock','unblock',n));
+  if(!s.Blocked?.length)$('privacy').append(node('p','No blocked players.'));
+  for(const n of s.Blocked||[])row($('privacy')).append(node('span',n),action('Unblock','unblock',n));
  }
  let queued,wait=0,sending=false;
  async function run(Op,args={},message=''){
@@ -1170,7 +1591,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
    // From here on the invitation itself worked, whatever a pack check says.
    const had=problem;
    if(tracked){tracked=false;problem=null}
-   if(!phone&&Op==='join'&&s.Invites?.some(i=>i.ID===args.ID&&i.Accepted&&i.Recipient&&(pinnedPack(i.Room)||matchingTechnic(i.Room)?.scanned))){
+   if(!phone&&Op==='join'&&s.Invites?.some(i=>i.ID===args.ID&&i.Accepted&&i.Recipient&&(i.CustomDigest||pinnedPack(i.Room)||matchingTechnic(i.Room)?.scanned))){
      s=await rpc({Op:'reviewPack',ID:args.ID});
    }
    if(Op!=='poll'||s.Me?.Name||!signupError)signupError='';
@@ -1224,7 +1645,9 @@ function startCommunity(rpc, phone=null, getPrism=null){
   finally{busy=false;sending=false;if(queued){const next=queued;queued=null;next()}}
  }
  for(const icon of ['⚓','🌊','🌙','🦊','🐙','🐳','🌲','🚀'])$('avatar').add(new Option(icon,icon));
- for(const id of ['avatar','mcName','visible'])$(id).oninput=()=>dirty=true;
+ for(const id of ['avatar','mcName','visible'])$(id).oninput=()=>{dirty=true;$('undoPerson').hidden=false};
+ on('undoPerson',()=>{dirty=false;render()});
+ $('hidePreviews').onchange=()=>{if(!phone&&state.Me?.Name)render()};
  $('testArea').hidden=!!phone;
  on('testConnection',()=>testConnection($('testConnection'),$('testResult')));
  on('friendCode',()=>run('friendCode'));
@@ -1238,7 +1661,7 @@ function startCommunity(rpc, phone=null, getPrism=null){
  on('linkDevice',()=>run('link',{Key:value('signCode'),Text:value('newEndpoint')}));
  on('recoverAccount',()=>confirm('Sign out all devices and use this recovery code?')&&run('recover',{Key:value('signCode'),Text:value('newEndpoint')},'Recovered. Save the new recovery code above.'));
  on('savePerson',()=>run('profile',{Minecraft:value('mcName'),Avatar:value('avatar'),Visible:$('visible').checked},'Profile saved.'));
- on('getDevice',()=>run('device'));on('getBackup',()=>run('backup'));
+ on('getDevice',()=>run('device'));on('getBackup',()=>confirm('Replace the previous recovery code? Save the new one somewhere private.')&&run('backup'));
  on('signOut',()=>confirm('Do you have a recovery code or another signed-in device? Sign out here?')&&run('logout'));
  on('forgetLogin',()=>confirm('Clear this local login? This will not revoke it on the host. You will need another device or your recovery code.')&&run('forget'));
  on('sendRequest',()=>run('request',{Target:value('lookup')}));
@@ -1263,6 +1686,6 @@ function startCommunity(rpc, phone=null, getPrism=null){
    });
  }
  run('poll');setInterval(()=>{if(!phone||!document.hidden)run('poll')},4500);
- if(!phone)setInterval(()=>{if(state.PlayerReview?.Checking||['preparing','starting','stopping'].includes(state.Direct?.State)||state.GuestCheck?.State==='checking'||['checking','installing','ready'].includes(state.PackJob?.State))run('poll')},1250);
- return {navigate, refresh:()=>run('poll')};
+ if(!phone)setInterval(()=>{if(state.PlayerReview?.Checking||['preparing','starting','stopping'].includes(state.Direct?.State)||state.GuestCheck?.State==='checking'||state.SyncHost?.State==='checking'||['checking','installing','ready'].includes(state.PackJob?.State))run('poll')},1250);
+ return {navigate, offerInvite, refresh:()=>run('poll')};
 }

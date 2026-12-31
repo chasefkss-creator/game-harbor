@@ -45,9 +45,17 @@ func validLoader(family, version string) bool {
 func profileRequirement(i Invite, job *PackProgress) (profileTarget, error) {
 	r := i.Room
 	t := profileTarget{game: r.Version, loader: r.Loader, version: r.LoaderVersion}
-	if strings.HasPrefix(r.Session, "GP1.") {
-		if !sessionPin.MatchString(r.Session) || job == nil || job.ID != i.ID || (job.State != "review" && job.State != "installed") || !packHashFormat.MatchString(job.receipt) {
+	custom := i.CustomDigest != ""
+	if custom || strings.HasPrefix(r.Session, "GP1.") {
+		if job == nil || job.ID != i.ID || job.Custom != custom || (job.State != "review" && job.State != "installed") || !packHashFormat.MatchString(job.receipt) {
 			return profileTarget{}, errors.New("Choose Check matching pack first so Game Harbor can verify this release.")
+		}
+		if custom {
+			if !validCustomInvite(i) || job.receipt != i.CustomDigest || job.Loader != r.Loader || job.LoaderVersion != r.LoaderVersion {
+				return profileTarget{}, invalidPack
+			}
+		} else if !sessionPin.MatchString(r.Session) {
+			return profileTarget{}, invalidPack
 		}
 		t.loader, t.version, t.digest = job.Loader, job.LoaderVersion, job.receipt
 		if t.version == "" && t.loader == "fabric" {
@@ -290,6 +298,11 @@ func (c *Client) playPrism(q Request, s *Screen, exe, dir string) error {
 	if err != nil {
 		return err
 	}
+	// A custom pack has no public release to select manually. Only syncPack
+	// may launch the profile from this device's approved install, on a fresh poll.
+	if invite.CustomDigest != "" && (q.Op != "launchPack" || c.pack == nil || s.PackJob != &c.pack.status) {
+		return errors.New("Review the custom pack and approve setup before joining.")
+	}
 	if verifiedTechnic(invite.Room) != "" && (q.Op != "launchPack" || s.PackJob == nil || s.PackJob.ID != invite.ID || s.PackJob.Profile != q.Name) {
 		return errors.New("Check the matching pack before joining.")
 	}
@@ -322,6 +335,9 @@ func (c *Client) playPrism(q Request, s *Screen, exe, dir string) error {
 				}
 				if q.Op != "launchPack" || s.PackJob.Profile != p.ID || s.PackJob.State != "installed" {
 					return denied
+				}
+				if invite.CustomDigest != "" && !c.pack.customProfileReady(dir, p.ID) {
+					return errors.New("The custom profile could not be verified. Check the matching pack again.")
 				}
 			}
 			// Only localGame can supply a validated home address or relay listener.

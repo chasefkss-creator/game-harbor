@@ -66,7 +66,7 @@ func (p Pack) validate() error {
 		return errors.New("Invalid pack name.")
 	}
 	crazy := p.Game == "1.16.5"
-	if p.LoaderFamily != "" && p.loaderRelease() == nil || p.Family() == "fabric" && !SupportsLoader(p.Game, "fabric") ||
+	if p.LoaderFamily != "" && p.loaderRelease() == nil && (!p.quilt() || p.SyncCode != "") || p.Family() == "fabric" && !SupportsLoader(p.Game, "fabric") ||
 		crazy && (p.loaderRelease() == nil || p.SyncCode != crazyCode) {
 		return errors.New("Unsupported Minecraft loader and game version.")
 	}
@@ -81,7 +81,7 @@ func (p Pack) validate() error {
 	for _, m := range p.Mods {
 		total += m.Size
 		allowCrazy := crazy && (crazyCDN.MatchString(m.URL) || embeddedMod(strings.TrimPrefix(m.URL, embedded)) && strings.HasPrefix(m.URL, embedded))
-		if (!validURL(m.URL) && !allowCrazy && (p.loaderRelease() != nil || m.URL != "harbor-local:"+m.SHA512)) || !shaPattern.MatchString(m.SHA512) || seen[m.SHA512] || m.Size <= 0 || m.Size > 256<<20 || total > 1536<<20 {
+		if (!validURL(m.URL) && !allowCrazy && (p.loaderRelease() != nil || p.quilt() || m.URL != "harbor-local:"+m.SHA512)) || !shaPattern.MatchString(m.SHA512) || seen[m.SHA512] || m.Size <= 0 || m.Size > 256<<20 || total > 1536<<20 {
 			return errors.New("A server mod is missing a supported Modrinth link or checksum, is duplicated, or exceeds the download limit.")
 		}
 		seen[m.SHA512] = true
@@ -90,7 +90,7 @@ func (p Pack) validate() error {
 }
 
 // Clean member names before classifying them. Nothing from a pack is extracted:
-// only required, enabled Fabric JARs from the pinned CDN enter the server.
+// only required, enabled mod JARs from the pinned CDN enter the server.
 func safePackPath(name string) bool {
 	if len(name) > 1024 || !fs.ValidPath(name) || name == "." || strings.ContainsAny(name, "\\:") {
 		return false
@@ -218,7 +218,12 @@ func Import(file string) (Pack, error) {
 	if p.Loader != "" && !SupportsLoader(p.Game, "fabric") {
 		return Pack{}, errors.New("Choose a Fabric release compatible with automatic guest setup.")
 	}
-	if p.Loader == "" {
+	if loader, ok := idx.Dependencies["quilt-loader"]; ok {
+		p.LoaderFamily, p.Loader = "quilt", loader
+		if !p.quilt() {
+			return Pack{}, errors.New("Quilt hosting requires Minecraft 1.21.1 and Quilt Loader 0.27.1.")
+		}
+	} else if p.Loader == "" {
 		for _, family := range []string{"forge", "neoforge"} {
 			if v := idx.Dependencies[family]; v != "" {
 				p.LoaderFamily = family
@@ -269,7 +274,7 @@ func Import(file string) (Pack, error) {
 			continue
 		}
 		if !jar {
-			return Pack{}, fmt.Errorf("This pack requires %q. Game Harbor only installs Fabric server mods.", f.Path)
+			return Pack{}, fmt.Errorf("This pack requires %q. Game Harbor only installs supported server mods.", f.Path)
 		}
 		m := Mod{SHA512: strings.ToLower(f.Hashes["sha512"]), Size: f.FileSize}
 		for _, link := range f.Downloads {
@@ -290,7 +295,7 @@ func Import(file string) (Pack, error) {
 			return Pack{}, err
 		}
 	}
-	if clientMods && len(p.Mods) == 0 && loaderID.MatchString(p.Loader) {
+	if clientMods && !p.quilt() && len(p.Mods) == 0 && loaderID.MatchString(p.Loader) {
 		p.Loader = ""
 	}
 	if err := p.validate(); err != nil {
@@ -374,8 +379,11 @@ func fetch(ctx context.Context, link string, max int64) ([]byte, error) {
 
 // A distribution's server flag can disagree with the actual Fabric descriptor.
 // Check bytes first. A client-only JAR is skippable, a damaged JAR never is.
-func inspectMod(raw []byte, m Mod) (client bool, err error) {
+func inspectMod(raw []byte, m Mod, quilt bool) (client bool, err error) {
 	bad := errors.New("Invalid Fabric mod metadata or download checksum.")
+	if quilt {
+		bad = errors.New("Invalid Quilt or Fabric mod metadata or download checksum.")
+	}
 	if int64(len(raw)) != m.Size || fmt.Sprintf("%x", sha512.Sum512(raw)) != m.SHA512 {
 		return false, bad
 	}
@@ -383,14 +391,27 @@ func inspectMod(raw []byte, m Mod) (client bool, err error) {
 	if err != nil {
 		return false, bad
 	}
-	var descriptor *zip.File
+	var descriptor, quiltDescriptor *zip.File
 	for _, f := range z.File {
+		if quilt && f.Name == "quilt.mod.json" {
+			if quiltDescriptor != nil {
+				return false, bad
+			}
+			quiltDescriptor = f
+		}
 		if f.Name == "fabric.mod.json" {
 			if descriptor != nil {
 				return false, bad
 			}
 			descriptor = f
 		}
+	}
+	if quiltDescriptor != nil {
+		raw, err := readMember(quiltDescriptor, 1<<20)
+		if err != nil {
+			return false, bad
+		}
+		return quiltSide(raw)
 	}
 	if descriptor == nil {
 		return false, bad
@@ -419,13 +440,13 @@ func inspectMod(raw []byte, m Mod) (client bool, err error) {
 	}
 }
 func verifyMod(raw []byte, m Mod) bool {
-	client, err := inspectMod(raw, m)
+	client, err := inspectMod(raw, m, false)
 	return err == nil && !client
 }
 
-func stageRemoteMod(ctx context.Context, mods string, m Mod) error {
+func stageRemoteMod(ctx context.Context, mods string, m Mod, quilt bool) error {
 	name := m.SHA512[:32] + ".jar"
-	if _, ok := verifiedLocal(mods, name, m); ok {
+	if _, ok := verifiedSide(mods, name, m, false, quilt); ok {
 		return nil
 	}
 	// Keep a client-only download outside mods, under its complete digest.
@@ -435,7 +456,7 @@ func stageRemoteMod(ctx context.Context, mods string, m Mod) error {
 	cached := m.SHA512 + ".bin"
 	target := filepath.Join(mods, name)
 	if _, err := os.Lstat(target); os.IsNotExist(err) {
-		if _, ok := verifiedSide(cache, cached, m, true); ok {
+		if _, ok := verifiedSide(cache, cached, m, true, quilt); ok {
 			return nil
 		}
 	}
@@ -448,7 +469,7 @@ func stageRemoteMod(ctx context.Context, mods string, m Mod) error {
 	if err != nil {
 		return err
 	}
-	client, err := inspectMod(raw, m)
+	client, err := inspectMod(raw, m, quilt)
 	if err != nil {
 		return err
 	}
@@ -509,8 +530,10 @@ func stageLocalMod(dir, mods string, m Mod) error {
 	}
 	return writeText(mods, name, string(b))
 }
-func verifiedLocal(dir, name string, m Mod) ([]byte, bool) { return verifiedSide(dir, name, m, false) }
-func verifiedSide(dir, name string, m Mod, wantClient bool) ([]byte, bool) {
+func verifiedLocal(dir, name string, m Mod) ([]byte, bool) {
+	return verifiedSide(dir, name, m, false, false)
+}
+func verifiedSide(dir, name string, m Mod, wantClient, quilt bool) ([]byte, bool) {
 	st, err := os.Lstat(dir)
 	if err != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
 		return nil, false
@@ -533,7 +556,7 @@ func verifiedSide(dir, name string, m Mod, wantClient bool) ([]byte, bool) {
 	if err != nil {
 		return nil, false
 	}
-	client, err := inspectMod(b, m)
+	client, err := inspectMod(b, m, quilt)
 	return b, err == nil && client == wantClient
 }
 
@@ -565,7 +588,11 @@ func preparePack(ctx context.Context, dir string, p Pack) error {
 		}
 		defer crazyArchive.Close()
 	}
-	if spec == nil {
+	if p.quilt() {
+		if err := prepareQuilt(ctx, dir); err != nil {
+			return err
+		}
+	} else if spec == nil {
 		link := "https://meta.fabricmc.net/v2/versions/loader/" + p.Game + "/" + p.Loader + "/2.0.1/server/jar"
 		if err := ensureArtifact(ctx, dir, "fabric.jar", link, 1<<20, func(b []byte) bool { return verifyFabric(b, p) }); err != nil {
 			return err
@@ -614,8 +641,17 @@ func preparePack(ctx context.Context, dir string, p Pack) error {
 			}
 			continue
 		}
-		if err := stageRemoteMod(ctx, mods, m); err != nil {
+		if err := stageRemoteMod(ctx, mods, m, p.quilt()); err != nil {
 			return fmt.Errorf("Could not prepare %s: %w", path.Base(m.URL), err)
+		}
+	}
+	if p.quilt() {
+		staged, err := os.ReadDir(mods)
+		if err != nil {
+			return err
+		}
+		if len(staged) == 0 {
+			return errors.New("A Quilt server pack needs at least one required server mod.")
 		}
 	}
 	return nil

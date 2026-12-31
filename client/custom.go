@@ -36,6 +36,7 @@ type customPack struct {
 	minecraft, fabric, code, upload, folder string
 	waiting, verified                       []extraMod
 	count, serverOnly                       int
+	loader, loaderVersion                   string // fabric above is set for Fabric only
 }
 
 func customManifest(input []byte, code string) (*customPack, error) {
@@ -84,11 +85,14 @@ func customManifest(input []byte, code string) (*customPack, error) {
 	if json.Unmarshal(index, &m) != nil || len(m.Files)+len(missing) > 500 {
 		return nil, invalidCustom
 	}
-	game, loader := m.Dependencies["minecraft"], m.Dependencies["fabric-loader"]
-	if !packverify.Game.MatchString(game) || !packverify.Loader.MatchString(loader) {
+	game, family, loader, ok := packverify.CustomDependencies(m.Dependencies)
+	if !ok {
 		return nil, invalidCustom
 	}
-	p := &customPack{minecraft: game, fabric: loader, code: match[1][:12], upload: ticket()}
+	p := &customPack{minecraft: game, loader: family, loaderVersion: loader, code: match[1][:12], upload: ticket()}
+	if family == "fabric" {
+		p.fabric = loader
+	}
 	hashes := map[string]bool{}
 	names := map[string]bool{}
 	total := int64(0)
@@ -126,7 +130,7 @@ func customManifest(input []byte, code string) (*customPack, error) {
 	}
 	info := new(packverify.Prepared)
 	c := packverify.Invitation{Project: "Custom " + p.code + "-" + ticket()[:8], Release: p.code, Minecraft: game, LoaderVersion: loader}
-	p.index, e = c.Index(index, info, len(m.Files)+len(missing) > 0)
+	p.index, e = c.CustomIndex(family, index, info, len(m.Files)+len(missing) > 0)
 	if e != nil {
 		return nil, invalidCustom
 	}
@@ -180,7 +184,7 @@ func (s *session) review() result {
 	}
 	p.upload = ""
 	s.approval = ticket()
-	info := result{"title": "Custom modpack", "minecraft": p.minecraft, "fabric": p.fabric, "release": p.code, "approval": s.approval,
+	info := result{"title": "Custom modpack", "minecraft": p.minecraft, "fabric": p.fabric, "loader": p.loader, "loaderVersion": p.loaderVersion, "release": p.code, "approval": s.approval,
 		"summary": fmt.Sprintf("Modrinth downloads (%d). Verified local mods (%d).", p.count, len(p.verified))}
 	info["downloads"] = strings.Join(p.downloads, "\n")
 	for _, mod := range p.verified {
@@ -220,7 +224,41 @@ func descriptor(raw []byte) bool {
 	var info struct{ ID string }
 	return json.Unmarshal(raw, &info) == nil && strings.TrimSpace(info.ID) != ""
 }
-func isFabric(data []byte) bool {
+func isFabric(data []byte) bool { return hasDescriptor(data, "fabric.mod.json", descriptor) }
+
+var (
+	tomlMods = regexp.MustCompile(`(?m)^[ \t]*\[\[[ \t]*mods[ \t]*\]\]`)
+	tomlID   = regexp.MustCompile(`(?m)^[ \t]*modId[ \t]*=[ \t]*["'][a-z][a-z0-9_]{1,63}["']`)
+)
+
+func tomlDescriptor(raw []byte) bool {
+	return utf8.Valid(raw) && tomlMods.Match(raw) && tomlID.Match(raw)
+}
+
+// fits checks for a mod built for this pack's loader family.
+func (p *customPack) fits(data []byte) bool {
+	switch p.loader {
+	case "fabric":
+		return isFabric(data)
+	case "forge":
+		return hasDescriptor(data, "META-INF/mods.toml", tomlDescriptor)
+	case "neoforge":
+		return hasDescriptor(data, "META-INF/neoforge.mods.toml", tomlDescriptor)
+	case "quilt":
+		// Never assume that a Fabric-only file works on Quilt.
+		return hasDescriptor(data, "quilt.mod.json", quiltDescriptor)
+	}
+	return false
+}
+
+func quiltDescriptor(raw []byte) bool {
+	var info struct {
+		Loader struct{ ID string } `json:"quilt_loader"`
+	}
+	return utf8.Valid(raw) && json.Unmarshal(raw, &info) == nil && strings.TrimSpace(info.Loader.ID) != ""
+}
+
+func hasDescriptor(data []byte, name string, valid func([]byte) bool) bool {
 	if bytes.Count(data, []byte("PK\x01\x02")) > 50000 {
 		return false
 	}
@@ -230,7 +268,7 @@ func isFabric(data []byte) bool {
 	}
 	found := false
 	for _, f := range z.File {
-		if f.Name != "fabric.mod.json" {
+		if f.Name != name {
 			continue
 		}
 		if found || !f.Mode().IsRegular() || f.UncompressedSize64 > 1<<20 {
@@ -243,7 +281,7 @@ func isFabric(data []byte) bool {
 		data, err := io.ReadAll(io.LimitReader(r, (1<<20)+1))
 		r.Close()
 
-		if err != nil || uint64(len(data)) != f.UncompressedSize64 || !descriptor(data) {
+		if err != nil || uint64(len(data)) != f.UncompressedSize64 || !valid(data) {
 			return false
 		}
 		found = true
@@ -287,8 +325,9 @@ func (s *session) stage(b []byte, expected string) result {
 		if digest != mod.SHA512 || int64(len(b)) != mod.Size {
 			continue
 		}
-		if !isFabric(b) {
-			return reject("The selected file needs a Fabric mod descriptor. Check the pack with your host.")
+		if !p.fits(b) {
+			label := map[string]string{"fabric": "Fabric", "forge": "Forge", "neoforge": "NeoForge", "quilt": "Quilt"}[p.loader]
+			return reject("The selected file needs a " + label + " mod descriptor. Check the pack with your host.")
 		}
 		if p.folder == "" {
 			var e error

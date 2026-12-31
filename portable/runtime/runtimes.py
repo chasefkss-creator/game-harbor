@@ -20,10 +20,11 @@ from urllib.parse import unquote
 import zipfile
 
 if __package__:
-    from . import catalog, prism, server_options, forge_server, technic_server
+    from . import catalog, prism, server_options, forge_server, quilt_server, technic_server
 else:
     import catalog
     import forge_server
+    import quilt_server
     import prism
     import server_options
     import technic_server
@@ -73,6 +74,11 @@ def _plan(meta):
     key = forge_server.select(meta)
     if key:
         game, loader = key
+    elif "quilt-loader" in deps:
+        loader = deps["quilt-loader"]
+        if (not catalog.quilt_candidate(meta) or len(deps) != 2 or not isinstance(loader, str)
+                or (game, "Quilt " + loader) != quilt_server.KEY):
+            raise ValueError("Quilt hosting requires Minecraft 1.21.1 and Quilt Loader 0.27.1.")
     elif (not isinstance(game, str) or not MC.fullmatch(game) or game not in meta["minecraft"]
             or not isinstance(loader, str) or not LOADER.fullmatch(loader) or "fabric" not in meta["loaders"]
             or any(k in deps for k in ("forge","neoforge","quilt-loader"))):
@@ -122,7 +128,7 @@ def _plan(meta):
     return game, loader, mods
 
 
-def _download(folder, digest, url, size, forge=False):
+def _download(folder, digest, url, size, forge=False, quilt=False):
     # Never use filenames from a modpack as filesystem paths.
     path = folder / (digest + ".jar")
     with path.open("x+b") as f:
@@ -141,20 +147,21 @@ def _download(folder, digest, url, size, forge=False):
         else:
             import custom_packs
         try:
-            mod = custom_packs._descriptor(f)
+            mod = custom_packs._descriptor(f, "quilt" if quilt else "fabric", server=True)
         except ValueError:
-            raise ValueError("A required JAR does not have a supported Fabric mod descriptor.") from None
+            family = "Quilt or Fabric" if quilt else "Fabric"
+            raise ValueError(f"A required JAR does not have a supported {family} mod descriptor.") from None
     if mod.get("environment") == "client":
         path.unlink()
         return False
     return True
 
 
-def _component_ok(folder, name, digest, size):
+def _component_ok(folder, name, digest, size, algorithm="sha512"):
     with os.fdopen(os.open(name, prism.READ_FLAGS, dir_fd=folder), "rb") as source:
         info = os.fstat(source.fileno())
         return (prism._regular(info) and info.st_size == size
-                and hashlib.file_digest(source, "sha512").hexdigest() == digest)
+                and hashlib.file_digest(source, algorithm).hexdigest() == digest)
 
 
 def _crazy_mods(path, folder, files):
@@ -191,7 +198,11 @@ def _intact(target, encoded, manifest, launcher_size):
                 return _component_ok(folder, "server.zip", pin.digest, pin.size)
             if manifest.get("clientOnly"):
                 return True
-            if not _component_ok(folder, "server.jar", manifest["launcher"], launcher_size):
+            if (manifest["version"], manifest["loader"]) == quilt_server.KEY:
+                if not all(_component_ok(folder, name, digest, size, "sha256")
+                           for name, digest, size in quilt_server.PINS):
+                    return False
+            elif not _component_ok(folder, "server.jar", manifest["launcher"], launcher_size):
                 return False
             with prism._directory(target / "mods") as mods:
                 return all(_component_ok(mods, digest + ".jar", digest, size)
@@ -255,7 +266,8 @@ def _prepare(root, project, version, update, expected=None):
     archive, meta = catalog.verified_pack(project, version, match_client=True)
     game, loader, mods = _plan(meta)
     key = forge_server.select(meta)
-    label = key[1] if key else "Fabric " + loader
+    quilt = "quilt-loader" in meta["index"]["dependencies"]
+    label = key[1] if key else ("Quilt " if quilt else "Fabric ") + loader
     if expected and (game, label) != expected:
         raise ValueError("The published pack differs from the installed Minecraft or loader version. Pick a release manually.")
     client_only = not mods
@@ -277,24 +289,31 @@ def _prepare(root, project, version, update, expected=None):
             if time.monotonic() > deadline:
                 raise ValueError("Preparation timed out. Check the connection and try again.")
             update(message=f"Verifying required server mods · {i} of {len(mods)}")
-            if _download(folder / "mods", digest, path, size, forge=bool(key)):
+            if _download(folder / "mods", digest, path, size, forge=bool(key), quilt=quilt):
                 files[digest] = size
         if key == forge_server.LEGACY:
             update(message="Verifying embedded Crazy Craft server mods…")
             _crazy_mods(archive, folder / "mods", files)
         # Some releases mark client-only JARs as required on both sides. Only
         # a verified client descriptor returns False. Bad downloads still fail.
+        if quilt and not files:
+            raise ValueError("A Quilt server pack needs at least one required server mod.")
         if mods and not files:
             (folder / "mods").rmdir()
             client_only = True
         launcher = b""
-        if not client_only:
+        if quilt:
+            update(message="Verifying Quilt server libraries…")
+            quilt_server.download(folder)
+        elif not client_only:
             update(message="Verifying " + label + "…")
             launcher = forge_server.installer(key) if key else _launcher(game, loader)
             (folder / "server.jar").write_bytes(launcher)
         manifest = dict(title=title, version=game, loader=label, files=files,
                         project=project, release=version, pack=meta["sha512"],
                         launcher="" if client_only else hashlib.sha512(launcher).hexdigest())
+        if quilt:
+            manifest["launcher"] = quilt_server.RECEIPT
         if client_only:
             manifest["clientOnly"] = True
         return _save_profile(root, folder, manifest, len(launcher))
@@ -330,7 +349,10 @@ def _load(root, revision):
             if (not policy or policy.key != (meta["version"], meta["loader"])
                     or meta.get("pack") != policy.digest or meta.get("clientOnly") or "custom" in meta):
                 raise ValueError()
-        if not forge and (not MC.fullmatch(meta["version"]) or not re.fullmatch("Fabric " + LOADER.pattern, meta["loader"])):
+        if (meta["version"], meta["loader"]) == quilt_server.KEY:
+            if meta["launcher"] != quilt_server.RECEIPT or "custom" in meta:
+                raise ValueError()
+        elif not forge and (not MC.fullmatch(meta["version"]) or not re.fullmatch("Fabric " + LOADER.pattern, meta["loader"])):
             raise ValueError()
         return directory, meta
     except (OSError, ValueError, KeyError, AttributeError, TypeError):
@@ -341,8 +363,8 @@ def sync_code(meta):
     """Pin the original public pack for a separate Prism import on each PC."""
     if not isinstance(meta.get("pack"), str) or not re.fullmatch("[0-9a-f]{128}", meta["pack"]):
         raise ValueError("The pack receipt is missing. Prepare this release again.")
-    if meta.get("technic"):
-        return ""  # GH1 and GH2 cannot identify a Technic client release.
+    if meta.get("technic") or (meta["version"], meta["loader"]) == quilt_server.KEY:
+        return ""  # Neither public code identifies Quilt. Use the running world's custom invite.
     if "custom" in meta:
         if not isinstance(meta["custom"], str) or not REVISION.fullmatch(meta["custom"]):
             raise ValueError("Choose a valid custom pack.")
@@ -376,7 +398,7 @@ def profile(root, revision):
                  if (meta.get("project"), meta.get("release")) == forge_server.MAGIC else ""))
 
 
-def _copy(source, dest, name, expected, size):
+def _copy(source, dest, name, expected, size, algorithm="sha512"):
     with os.fdopen(os.open(name, prism.READ_FLAGS, dir_fd=source), "rb") as origin:
         info = os.fstat(origin.fileno())
         if not prism._regular(info) or info.st_size != size:
@@ -394,7 +416,7 @@ def _copy(source, dest, name, expected, size):
                     target.write(chunk)
                     remaining -= len(chunk)
                 target.seek(0)
-                if hashlib.file_digest(target, "sha512").hexdigest() != expected:
+                if hashlib.file_digest(target, algorithm).hexdigest() != expected:
                     raise ValueError("A staged server component failed verification.")
             os.link(temporary, name, src_dir_fd=dest, dst_dir_fd=dest, follow_symlinks=False)
         finally:
@@ -404,15 +426,16 @@ def _copy(source, dest, name, expected, size):
 def stage(root, revision, directory, runtime=None):
     """Populate a fresh session directory with only verified bytes. Never launch."""
     source, meta = _load(root, revision)
-    if meta.get("clientOnly"):
+    key = (meta["version"], meta["loader"])
+    if meta.get("clientOnly") or key == quilt_server.KEY:
         if __package__:
             from . import minecraft_versions
         else:
             import minecraft_versions
         minecraft_versions.install(root, meta["version"])
         minecraft_versions.stage(root, meta["version"], directory)
-        return
-    key = (meta["version"], meta["loader"])
+        if meta.get("clientOnly"):
+            return
     forge = key in forge_server.PINS
     try:
         with prism._directory(directory) as dest, prism._directory(source) as src:
@@ -421,16 +444,30 @@ def stage(root, revision, directory, runtime=None):
                 _copy(src, dest, "server.zip", pin.digest, pin.size)
                 technic_server.install(directory)
                 return
-            size = os.stat("server.jar", dir_fd=src, follow_symlinks=False).st_size
-            if size > (forge_server.MAX if forge else 1024**2):
-                raise ValueError("The server launcher changed.")
-            _copy(src, dest, "server.jar", meta["launcher"], size)
+            if key == quilt_server.KEY:
+                if not _component_ok(dest, *quilt_server.SERVER, "sha256"):
+                    raise ValueError("The staged Minecraft 1.21.1 server failed verification.")
+                for name, digest, size in quilt_server.PINS:
+                    _copy(src, dest, name, digest, size, "sha256")
+            else:
+                size = os.stat("server.jar", dir_fd=src, follow_symlinks=False).st_size
+                if size > (forge_server.MAX if forge else 1024**2):
+                    raise ValueError("The server launcher changed.")
+                _copy(src, dest, "server.jar", meta["launcher"], size)
             if forge:
                 forge_server.install(directory, key, runtime=runtime)
             os.mkdir("mods", mode=0o700, dir_fd=dest)
             with prism._directory(source/"mods") as mods, prism._directory(directory/"mods") as out:
                 for digest, size in meta["files"].items():
                     _copy(mods, out, digest+".jar", digest, size)
+                    if key == quilt_server.KEY:
+                        if __package__:
+                            from . import custom_packs
+                        else:
+                            import custom_packs
+                        with os.fdopen(os.open(digest+".jar", prism.READ_FLAGS, dir_fd=out), "rb") as staged:
+                            if custom_packs._descriptor(staged, "quilt", server=True).get("environment") == "client":
+                                raise ValueError("A staged Quilt mod is client-only.")
     except OSError:
         raise ValueError("Server profile files are missing or changed. Prepare the pack again.") from None
 

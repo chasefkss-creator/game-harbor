@@ -516,3 +516,31 @@ func TestPrismUpdatesChangedPack(t *testing.T) {
 	_, err = f.run(t, "updatecopy", prismRequest{Instance: "Friends", Plan: review["plan"].(string), Name: "Changed", Confirm: true, Shaders: true})
 	refused(t, f, "changed", err)
 }
+
+func TestPrismUpdatesOptionalMemory(t *testing.T) {
+	f, _, _ := updateFixture(t)
+	const memory = "OverrideMemory=true\nMinMemAlloc=512\nMaxMemAlloc=6144\n"
+	putPrism(t, filepath.Join(f.instance, "instance.cfg"), []byte("[General]\nname=Friends\n"+memory+"JvmArgs=-Dsecret\nPreLaunchCommand=private\n"))
+	before := tree(t, f.instance)
+	for name, selected := range map[string]bool{"Default": false, "Updated": true} {
+		review, err := reviewNow(t, f, "AlphaR01.jar")
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := review["memory"].(map[string]any)
+		if m["minimum"] != float64(512) || m["maximum"] != float64(6144) {
+			t.Fatal(m)
+		}
+		_, err = f.run(t, "updatecopy", prismRequest{Instance: "Friends", Plan: review["plan"].(string), Name: name, Confirm: true, CopyMemory: selected})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := os.ReadFile(filepath.Join(f.root, name, "instance.cfg"))
+		if err != nil || strings.Contains(string(cfg), memory) != selected || strings.Contains(string(cfg), "secret") || strings.Contains(string(cfg), "private") {
+			t.Fatal(string(cfg), err)
+		}
+	}
+	if !maps.Equal(before, tree(t, f.instance)) {
+		t.Fatal("changed source")
+	}
+}

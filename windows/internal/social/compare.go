@@ -53,7 +53,7 @@ func (c *Client) PrepareInviteComparison(q Request, s *Screen) (func() (ModCompa
 	}
 	r := inv.Room
 	t := compareTarget{required: Installation{Version: r.Version, Pack: r.Pack}}
-	if strings.HasPrefix(r.Session, "GP1.") {
+	if inv.CustomDigest != "" || strings.HasPrefix(r.Session, "GP1.") {
 		t.guidance = "Choose Check matching pack to verify this release before comparing files."
 		if p := c.pack; p != nil && p.invite == inv {
 			p.mu.Lock()
@@ -63,7 +63,10 @@ func (c *Client) PrepareInviteComparison(q Request, s *Screen) (func() (ModCompa
 				t.required.Pack = prismLabel(p.info.Title + " " + p.info.Version)
 				t.required.Loader, t.required.LoaderVersion = target.loader, target.version
 				// ReviewInfo is immutable after review and stays alive for this check.
-				t.files = p.info.Files
+				t.files = append(t.files[:0:0], p.info.Files...)
+				for _, m := range p.info.Manual {
+					t.files = append(t.files, m.Entry)
+				}
 				t.receipt = target.digest
 				t.guidance = ""
 			}

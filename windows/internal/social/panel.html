@@ -77,6 +77,21 @@
  #social #friendBoard .moreFriend{width:34px}
  #social .personIcon{width:34px;height:34px;font-size:17px}
 }
+#profilePage{container-type:inline-size}
+#social .accountGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
+#social .accountGrid>.card{margin:0;padding:20px}
+#social .accountGrid h3{font-size:18px}
+#social .accountGrid label{font-weight:500}
+#social .accountGrid label input[type=checkbox]{accent-color:#bba4ff;vertical-align:middle;width:18px;height:18px}
+#social .accountGrid label:not(.check) input,#social .accountGrid select{display:block;margin-top:5px}
+#social .accountGrid #mcName{width:100%}
+#social .accountGrid .bar{align-items:end}
+#social #accountIdentity{background:linear-gradient(105deg,#302650,#17334b);display:flex;align-items:center;gap:15px;padding:18px;margin:12px 0 16px}
+#social #accountIdentity h2,#social #accountIdentity p{margin:0}
+#social #accountIcon{display:grid;place-items:center;width:52px;height:52px;flex:none;background:#171931;border:1px solid #8178b7;border-radius:50%;font-size:26px}
+#social #deviceList .bar,#social #privacy .bar{justify-content:space-between;border-bottom:1px solid #373f60;align-items:center;padding-bottom:10px}
+#social #signOut{color:#ffcbca;background:#342136;border-color:#79475b}
+@container(max-width:740px){#social .accountGrid{grid-template-columns:minmax(0,1fr)}}
 </style>
 <div id="social">
 <h2 id="communityTitle">Friends &amp; chat</h2>
@@ -110,7 +125,7 @@
 
 <div class="bar"><input id="handle" placeholder="Username" aria-label="Username" maxlength="24"><input id="newMC" placeholder="Minecraft Java name (optional)" aria-label="Minecraft Java name (optional)" maxlength="16"><input id="registration" class="wide" type="password" placeholder="Invite code (optional)" aria-label="Friend or community code (optional)"><button id="register" class="go">Create online account</button></div>
 <p>Without a code you join the public Game Harbor service in Toronto. Signup and relay capacity are limited. Community operators can read chat and relayed traffic. Keep recovery codes private.</p><button id="hostCommunity">Start a community for this home only</button></div>
-<div class="card"><strong>Already have an account?</strong><p>On a signed-in device open Profile → Link a device, or use your saved recovery code.</p>
+<div class="card"><strong>Already have an account?</strong><p>On a signed-in device open Account → Link a device, or use your saved recovery code.</p>
 <div class="bar"><input id="signCode" class="wide" type="password" placeholder="Device or recovery code" aria-label="Device or recovery code"><button id="linkDevice">Link device</button><button id="recoverAccount">Recover account</button></div></div>
 </div>
 <div id="signedIn" hidden>
@@ -150,15 +165,22 @@
 <p>The community host keeps up to 64 recent messages per public chat or 200 per private chat.</p></div></section>
 <section id="invitesPage" hidden><div id="liveInvites"></div></section>
 <section id="profilePage" hidden>
-<div class="card"><strong>My profile</strong>
-<div class="bar"><select id="avatar" aria-label="Avatar"></select><input id="mcName" placeholder="Minecraft Java name" maxlength="16" aria-label="Minecraft name"><button id="savePerson" class="go">Save profile</button></div>
-<label><input type="checkbox" id="visible"> Show friends when I’m online</label>
-<p>Friends can see your avatar and Minecraft name. Minecraft still checks your game login.</p></div>
-<div class="card" id="playerChoice" hidden></div>
-<div class="card"><strong>Devices &amp; recovery</strong><div id="deviceList"></div>
+<div id="accountIdentity" class="card"><span id="accountIcon" aria-hidden="true"></span><div><h2 id="accountName"></h2><p id="accountScope"></p></div></div>
+<div class="accountGrid">
+<div class="card"><h3>Profile &amp; visibility</h3>
+<div class="bar"><label>Avatar<select id="avatar" aria-label="Avatar"></select></label><label class="wide">Minecraft Java name<input id="mcName" placeholder="Optional" maxlength="16" aria-label="Minecraft name"></label></div>
+<label class="check"><input type="checkbox" id="visible"> Show friends when I’m online</label>
+<p>Friends can see your avatar and Minecraft name. Adding a name here doesn’t sign you in to Minecraft.</p>
+<div class="bar"><button id="savePerson" class="go">Save profile</button><button id="undoPerson" hidden>Discard changes</button></div></div>
+<div class="card"><h3>Devices &amp; recovery</h3><div id="deviceList"></div>
 <div class="bar"><button id="getDevice">Link a device</button><button id="getBackup">New recovery code</button><button id="signOut">Sign out</button></div>
 <p>Save your recovery code privately before signing out. Recovery signs out every other device.</p></div>
-<div id="privacy"></div>
+<div class="card"><h3>Chat privacy</h3>
+<label class="check"><input type="checkbox" id="hidePreviews"> Hide message previews in Friends</label>
+<p>Applies to this session on this device.</p>
+<strong>Blocked players</strong><div id="privacy"></div></div>
+<div class="card" id="playerChoice" hidden></div>
+</div>
 </section></div>
 <details><summary>Connection help</summary>
 <div id="testArea"><p>Check whether this PC can reach Game Harbor. It does not change your invitations.</p>

@@ -20,6 +20,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 //go:embed host.html
@@ -49,6 +50,7 @@ var navigationJS string
 var extras = savedJS + "\n;" + navigationJS + "\n;" + prismLibraryJS + "\n;" + prismJS + "\n;" + prismRecoveryJS + "\n;" + sourcesJS + "\n;" + exportJS + "\n;" + terrariaJS + "\n;" + nightsJS + "\n;" + modsJS + "\n;" + trialsJS + "\n;" + backupsJS + "\n;" + storyJS + "\n;"
 
 type app struct {
+	desktopInvite atomic.Pointer[string]
 	gate          sync.Mutex
 	night         nightManager
 	home          string
@@ -93,6 +95,17 @@ func main() {
 		desktop.Run("Game Harbor · Network", func(w *desktop.Window) { w.Network(home, false, w.Close, w.Close) })
 		return
 	}
+	uri, err := invitationArgs(os.Args[1:], os.Stdin)
+	if err != nil {
+		window.Error(err)
+		return
+	}
+	if uri != "" && os.Args[1] == "--review-invite" {
+		if !forwardInvitation(uri) && launchInvite(uri) != nil {
+			window.Error(errors.New("Could not open this invite. Start Game Harbor and choose Join game → Paste invite link."))
+		}
+		return
+	}
 	if v, e := webviewloader.GetInstalledVersion(); e != nil || v == "" {
 		if window.Message("Game Harbor", "This PC needs Microsoft Edge WebView2. Open Microsoft's runtime download page? Install the Evergreen Runtime and reopen Game Harbor from Start.", 0x24) == 6 {
 			window.Open("https://developer.microsoft.com/microsoft-edge/webview2/")
@@ -107,9 +120,13 @@ func main() {
 	defer view.Destroy()
 	window.Handle = uintptr(view.Window())
 	a := &app{home: home, window: window, host: minecraft.New(), packs: minecraft.Catalog()}
+	if link := social.DesktopInvite(uri); link != "" {
+		a.desktopInvite.Store(&link)
+	}
 	defer a.stopTerraria()
 	defer stopBackups()
 	a.community.Home = home
+	a.community.CurseKey = a.curseKey
 	a.community.Technic = a.runPackHub
 	a.community.LANManaged = func(_, port int) bool {
 		conf, e := preflight.Load(a.home)
@@ -203,6 +220,12 @@ type request struct {
 var steamIDs = map[string]string{"valheim": "896660", "zomboid": "380870", "palworld": "2394010", "terraria": "105600"}
 
 func (a *app) handle(r request) (any, error) {
+	if r.Action == "takeDesktopInvite" {
+		if link := a.desktopInvite.Swap(nil); link != nil {
+			return *link, nil
+		}
+		return "", nil
+	}
 	a.gate.Lock()
 	defer a.gate.Unlock()
 	a.finished()
@@ -452,6 +475,8 @@ func loaderLabel(p minecraft.Pack) string {
 		return "Forge"
 	case "neoforge":
 		return "NeoForge"
+	case "quilt":
+		return "Quilt"
 	case "fabric":
 		return "Fabric"
 	default:

@@ -19,8 +19,14 @@ import (
 const PublicCommunity = "GH7/155.138.135.102:18880/20d829e8e7e5d743d695430260c76afcfdb4d6f96b57d759f892a568f75b7249/public-register-v1"
 
 type Client struct {
-	choice playerChoice
-	direct *directJob
+	CurseKey       func() string
+	guest          guestSetup // a pasted guest link, with its own lock
+	guestCommunity string     // tests only, otherwise PublicCommunity
+	downloads      string     // tests only, otherwise the user's Downloads folder
+
+	syncHost *hostScan
+	choice   playerChoice
+	direct   *directJob
 	// Technic is wired only by the two local desktop apps.
 	Technic TechnicJob
 	// LANHost returns the current saved and verified home IPv4, or "" when paused.
@@ -52,8 +58,12 @@ type Client struct {
 	beat      context.CancelFunc
 }
 type Screen struct {
-	PlayerCount       string `json:",omitempty"`
+	Guest             *GuestStatus `json:",omitempty"` // answer to the guest link requests
+	GuestSetup        string       `json:",omitempty"` // the host's own guest link with mod setup
+	SyncHost          *SyncStatus  `json:",omitempty"`
+	PlayerCount       string       `json:",omitempty"`
 	owner             string
+	pin               string         // the signed-in community's certificate, for local grouping only
 	PlayerReview      *PlayerReview  `json:",omitempty"`
 	LocalVersions     []string       `json:",omitempty"`
 	Direct            *DirectStatus  `json:",omitempty"`
@@ -74,16 +84,17 @@ type Screen struct {
 	Comparison        *ModComparison `json:",omitempty"`
 	pendingComparison func() (ModComparison, error)
 
-	PrismLaunch  *PrismLaunch `json:",omitempty"`
-	WorkshopPort uint16       `json:",omitempty"` // Linux owner dashboard, from the local report only
-	NeedPrism    bool         `json:",omitempty"`
-	PackJob      *PackProgress
-	Profiles     []Installation
-	SteamStatus  string            `json:",omitempty"`
-	JoinProblems map[string]string `json:",omitempty"`
-	Links        map[string]string `json:",omitempty"` // relay link states by invite ID
-	Joined       map[string]string `json:",omitempty"` // what this PC's server says, by invite ID
-	Connection   string            `json:",omitempty"` // answer to testConnection
+	PrismLaunch    *PrismLaunch `json:",omitempty"`
+	WorkshopPort   uint16       `json:",omitempty"` // Linux owner dashboard, from the local report only
+	NeedPrism      bool         `json:",omitempty"`
+	PackJob        *PackProgress
+	Profiles       []Installation
+	CurseAvailable bool              `json:",omitempty"` // local profile picker only
+	SteamStatus    string            `json:",omitempty"`
+	JoinProblems   map[string]string `json:",omitempty"`
+	Links          map[string]string `json:",omitempty"` // relay link states by invite ID
+	Joined         map[string]string `json:",omitempty"` // what this PC's server says, by invite ID
+	Connection     string            `json:",omitempty"` // answer to testConnection
 	View
 	Rooms                                []Room
 	HomeSessions                         []string `json:",omitempty"`
@@ -95,6 +106,7 @@ type Screen struct {
 func (c *Client) Close() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.guest.close()
 	c.stop()
 	if c.server != nil {
 		c.server.Close()
@@ -102,6 +114,7 @@ func (c *Client) Close() {
 	}
 }
 func (c *Client) stop() {
+	c.clearScan()
 	c.choice.discard()
 	if c.direct != nil {
 		c.direct.stop()
@@ -135,6 +148,9 @@ func (c *Client) Handle(q Request, rooms []Room) (Screen, error) {
 	if q.Op == "gameStatus" {
 		return c.gameStatus(q.ID)
 	}
+	if GuestPackOp(q.Op) {
+		return c.handleGuestPack(q)
+	}
 	if q.Op == "testConnection" && q.ID == "startup" && !c.Companion {
 		return StartupNetwork(c.Home)
 	}
@@ -147,6 +163,10 @@ func (c *Client) Handle(q Request, rooms []Room) (Screen, error) {
 	defer c.mu.Unlock()
 	var s Screen
 	var err error
+	// Cancel locally even when the community cannot be reached.
+	if q.Op == "cancelPack" && q.ID != "" && c.pack != nil && c.pack.invite.ID == q.ID {
+		c.dropPack()
+	}
 	if j := c.direct; j != nil && q.ID != "" && q.ID == j.invite.ID && j.snapshot().State != "done" {
 		switch q.Op {
 		case "cancelPack":
@@ -224,10 +244,11 @@ func (c *Client) Handle(q Request, rooms []Room) (Screen, error) {
 			status := c.direct.snapshot()
 			s.Direct = &status
 		}
-		if s.PackJob != nil && s.PackJob.Loader == "fabric" && s.PackJob.State == "review" {
+		if s.PackJob != nil && !s.PackJob.Custom && s.PackJob.Loader == "fabric" && s.PackJob.State == "review" {
 			s.PackJob.DirectDigest = s.PackJob.receipt
 		}
 	}
+	s.CustomManifest = ""
 	return s, err
 }
 
@@ -239,6 +260,12 @@ func (c *Client) canRelay(r Room) bool {
 
 func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) {
 	var result Screen
+	if q.Op == "inviteCustom" {
+		return result, denied
+	}
+	q.ActiveSync = ""
+	q.PendingSync = ""
+	q.syncManifest = ""
 	if q.Op == "registerOnline" {
 		q.Op = "register"
 		q.Key = PublicCommunity
@@ -346,7 +373,7 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 		return result, nil
 	}
 
-	if q.Op == "guestShare" || q.Op == "guestMap" || q.Op == "mcShare" || q.Op == "heartbeat" || q.Op == "stream" {
+	if q.Op == "mcShareCustom" || q.Op == "guestPack" || q.Op == "guestShare" || q.Op == "guestMap" || q.Op == "mcShare" || q.Op == "heartbeat" || q.Op == "stream" {
 		return result, denied
 	}
 	if q.Op == "register" || q.Op == "link" || q.Op == "recover" {
@@ -408,6 +435,14 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 		return result, e
 	}
 	local := q
+	q.SyncApproval, q.SyncAdditions, q.SyncConfigs, q.Carry = "", nil, nil, nil
+	q.UseCurse, q.ManualOK = false, false
+	if hostSyncOp(local.Op) || local.Op == "prepareManual" || local.Op == "inspectMods" || local.Op == "inspectCurse" {
+		q = Request{Op: "poll"}
+	}
+	if q.Op == "poll" {
+		q.ID = ""
+	}
 	q.Custom = nil
 	if q.Op == "stopSharing" {
 		c.stopSharing()
@@ -421,6 +456,24 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 	}
 	if q.Op == "claimName" {
 		q.Name = strings.ToLower(strings.TrimSpace(q.Name))
+	}
+	if local.Op == "reviewPack" && !c.Companion {
+		q.ID = local.ID
+	}
+	if local.Op == "cancelSync" && c.syncHost.cancelable() && !c.guestUsesScan() {
+		c.clearScan()
+	}
+	if c.syncHost == nil && !c.Companion && q.Op == "poll" && local.Op != "cancelSync" {
+		c.restoreScan(rooms, l)
+	}
+	if c.syncHost != nil {
+		c.checkScan(rooms)
+		if j := c.syncHost; j != nil && j.shared && j.status.State == "checking" && q.Op == "poll" {
+			q.PendingSync = j.room.Session
+		}
+		if j := c.syncHost; j != nil && j.shared && q.Op == "poll" && j.status.State == "review" {
+			q.ActiveSync = j.digest
+		}
 	}
 	q.Active = nil
 	for _, r := range rooms {
@@ -440,6 +493,20 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 					return result, errors.New("Use a Crossplay join code for Valheim.")
 				}
 				r.Relay = q.Room.Relay && (r.Game == "Minecraft" || r.Game == "Terraria" || udpGame(r.Game))
+				if local.SyncApproval != "" {
+					j := c.syncHost
+					if j == nil || j.status.State != "review" || j.status.Approval != local.SyncApproval || !j.matches(r) {
+						return result, errors.New("Server mods changed or the review expired. Check the mods again.")
+					}
+					q.Op = "inviteCustom"
+					q.syncManifest = j.manifest
+					if err := c.saveScan(j, l); err != nil {
+						return result, err
+					}
+					j.shared, j.status.Editable = true, false
+				}
+				r.CustomSync = false
+				r.modsDir = ""
 				q.Room = r
 				found = true
 				break
@@ -458,7 +525,7 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 		found := false
 		for _, invite := range inbox.Invites {
 			if invite.ID == q.ID && invite.To == inbox.Me.Name && !invite.Accepted {
-				if invite.Room.Relay || verifiedTechnic(invite.Room) != "" || (invite.Room.Game == "Minecraft" && sessionPin.MatchString(invite.Room.Session)) {
+				if invite.CustomDigest != "" || invite.Room.Relay || verifiedTechnic(invite.Room) != "" || (invite.Room.Game == "Minecraft" && sessionPin.MatchString(invite.Room.Session)) {
 					return result, errors.New("Accept this invitation on the gaming PC that will install and play.")
 				}
 				found = true
@@ -486,6 +553,9 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 			}
 		}
 		return result, e
+	}
+	if local.Op != "reviewPack" {
+		v.CustomManifest = ""
 	}
 	if v.Token != "" {
 		l.Token = v.Token
@@ -539,8 +609,59 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 		}
 	}
 	result.View = v
+	c.reconcileSync(v)
+
+	if local.Op == "inspectMods" || local.Op == "inspectCurse" {
+		if err := c.inspectFailed(rooms, local.Room.Session, local.Op == "inspectCurse"); err != nil {
+			return Screen{}, err
+		}
+	}
+	if local.Op == "prepareManual" {
+		if err := c.prepareManual(rooms, local.Room.Session, local.Name, v.SyncManual && v.syncs(rooms, local.Room.Session)); err != nil {
+			return Screen{}, err
+		}
+	}
+	if local.Op == "prepareSync" {
+		if !v.syncs(rooms, local.Room.Session) {
+			return Screen{}, errors.New("Update the community service to send custom mod lists for this loader.")
+		}
+		if local.UseCurse && !v.SyncManual {
+			return Screen{}, errors.New("Update the community service to send packs with manual downloads.")
+		}
+		if err := c.beginScan(rooms, local.Room.Session, local.Name, local.UseCurse); err != nil {
+			return Screen{}, err
+		}
+	}
+	if local.Op == "syncProfiles" {
+		result.CurseAvailable = !c.Companion && c.CurseKey != nil && v.SyncManual
+		for _, r := range rooms {
+			if r.CustomSync && customRoom(r) && r.Session == local.Room.Session {
+				if result.Profiles, e = syncProfiles(r); e != nil {
+					return Screen{}, e
+				}
+			}
+		}
+	}
+	if local.Op == "selectSync" {
+		if len(local.SyncConfigs) > 0 && !v.SupportsConfigs {
+			return Screen{}, errors.New("Update the community service before sharing client settings.")
+		}
+		if err := c.selectAdditions(rooms, local); err != nil {
+			return Screen{}, err
+		}
+	}
+	if j := c.syncHost; j != nil {
+		j.requireManualOnly(v)
+		snapshot := j.status
+		if snapshot.State == "additions" && !v.SupportsConfigs {
+			snapshot.Configs = nil
+		}
+		snapshot.CurseAvailable = c.CurseKey != nil
+		result.SyncHost = &snapshot
+	}
 	if v.Me.Name != "" && l.Token != "" && l.Pin != "" {
 		result.owner = hash(l.Pin + "|" + hash(l.Token) + "|" + v.Me.Name)
+		result.pin = l.Pin
 	}
 	result.Rooms = rooms
 	for _, r := range rooms {
@@ -550,6 +671,9 @@ func (c *Client) handle(q Request, rooms []Room, hostOnly bool) (Screen, error) 
 	}
 	if err := c.shareState(l, local, &result); err != nil {
 		return result, err
+	}
+	if result.SyncHost != nil {
+		result.SyncHost.Editable = c.syncHost.cancelable() && !c.guestUsesScan()
 	}
 	c.checkGuest(l, local.Op, &result)
 	if !c.Companion {

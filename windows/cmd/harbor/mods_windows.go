@@ -375,7 +375,7 @@ func (r modrinthRelease) clientOnly() bool {
 }
 
 func supportedServerPack(game, family, project, version string) bool {
-	return minecraft.SupportsLoader(game, family) && (family == "fabric" || minecraft.SupportsRelease(project, version))
+	return minecraft.SupportsLoader(game, family) && (family == "fabric" || family == "quilt" || minecraft.SupportsRelease(project, version))
 }
 
 // Tags describe compatible versions, not necessarily the manifest target.
@@ -641,7 +641,10 @@ func importModpack(temp string, file packDownload, project, version, game string
 	if loader == "" || !slices.Contains(file.Loaders, family) || !supportedServerPack(pack.Game, family, project, version) {
 		return nil, errors.New("The archive does not match a supported loader in the listing. No server was added.")
 	}
-	pack.SyncCode = fmt.Sprintf("GH1.%s.%s.%s.%s.%s", project, version, pack.Game, loader, file.SHA512)
+	// GH1 cannot identify a Quilt pack. Use the running world's custom invite.
+	if family != "quilt" {
+		pack.SyncCode = fmt.Sprintf("GH1.%s.%s.%s.%s.%s", project, version, pack.Game, loader, file.SHA512)
+	}
 	return pack, nil
 }
 

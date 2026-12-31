@@ -278,6 +278,13 @@ def _verify(stream, meta):
         raise ValueError("This archive has an invalid Modrinth pack index.") from None
 
 
+def quilt_candidate(meta):
+    # Release tags are only a hint. Check the exact loader in the archive.
+    return ("quilt" in meta["loaders"] and "1.21.1" in meta["minecraft"]
+            and not meta.get("clientOnly") and meta.get("environment") not in
+            ("singleplayer_only", "client_only", "client_only_server_optional"))
+
+
 def verified_pack(project, version, *, server=True, match_client=False):
     """Resolve both IDs from Modrinth and recheck even an already saved file."""
     _id(project)
@@ -294,10 +301,11 @@ def verified_pack(project, version, *, server=True, match_client=False):
         _review(meta)
         if server and (not isinstance(meta["loaders"], list)
                        or not isinstance(meta["minecraft"], list)
-                       or meta.get("unverified") or ("fabric" not in meta["loaders"] and not meta.get("requires"))
+                       or meta.get("unverified") or ("fabric" not in meta["loaders"] and not meta.get("requires")
+                           and not quilt_candidate(meta))
                        or meta["environment"] == "singleplayer_only" or
                        (meta["clientOnly"] and not match_client)):
-            raise ValueError("Choose a supported multiplayer Fabric, Forge or NeoForge release.")
+            raise ValueError("Choose a supported multiplayer Fabric, Quilt, Forge or NeoForge release.")
         meta["title"] = meta.get("reviewedTitle") or info["title"]
         path = meta.pop("path")
         slug = re.sub("[^A-Za-z0-9_-]+", "-", info["slug"])[:64]

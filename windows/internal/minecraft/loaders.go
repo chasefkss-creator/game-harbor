@@ -53,6 +53,9 @@ func ReleaseTitle(project, release string) string {
 }
 func SupportsRelease(project, release string) bool { return ReleaseTitle(project, release) != "" }
 func SupportsLoader(game, family string) bool {
+	if family == "quilt" {
+		return game == "1.21.1"
+	}
 	if family == "fabric" {
 		_, ok := FindRelease(game)
 		return ok && game != "1.20.1" && game != "1.16.5"

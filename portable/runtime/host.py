@@ -14,6 +14,8 @@ import re
 import secrets
 import shutil
 import signal
+import socket
+import struct
 import sqlite3
 import sys
 import threading
@@ -75,21 +77,27 @@ class Owner:
         self.lock = threading.Lock()
         self.secret = self.session = ""
         self.expires = 0
+        self.invite = ""
 
-    def issue(self):
+    def issue(self, invite=""):
         with self.lock:
+            self.invite = invite
             self.secret = secrets.token_urlsafe(32)
             self.expires = time.monotonic() + 120
             return self.secret
 
     def redeem(self, token):
+        return self.login(token)[0]
+
+    def login(self, token):
         with self.lock:
             if (not self.secret or time.monotonic() >= self.expires or not isinstance(token, str)
                     or not secrets.compare_digest(token.encode(), self.secret.encode())):
                 raise ValueError("This link expired. Press Enter in the host window for a new one.")
             self.secret = ""
             self.session = secrets.token_urlsafe(32)
-            return self.session
+            invite, self.invite = self.invite, ""
+            return self.session, invite
 
     def valid(self, key):
         return bool(self.session and secrets.compare_digest(key.encode(), self.session.encode()))
@@ -199,7 +207,14 @@ class Handler(Page):
                 self.connection.settimeout(15)
             body = account_portal.request_body(self, "http://" + s.authority, limit=limit)
             if path == "/api/open" and local:
-                return self.send({"ok": True}, cookie=s.owner.redeem(body.get("token")))
+                session, invite = s.owner.login(body.get("token"))
+                response = {"ok": True}
+                if invite:
+                    try:
+                        response["review"] = app.community.offer_invite(invite)
+                    except (ValueError, OSError):
+                        response["review"] = ""
+                return self.send(response, cookie=session)
             if path == "/api/pair" and not local and set(body) == {"token"}:
                 token, _ = app.access.redeem(body, "guest")
                 return self.send({"owner": False}, cookie=token)
@@ -287,9 +302,59 @@ def guest_endpoint(net, name, app, port=None):
     return endpoint((net["address"], ALTERNATE_PORT), subnet, name, app)
 
 
-def open_owner(server):
-    url = "http://" + server.authority + "/open#" + server.owner.issue()
-    print("Your private owner link expires in two minutes. Keep it on this PC.\n" + url, flush=True)
+
+# This protocol changes only the scheme of a boof.life invitation. No decoding,
+# URL normalization, shell commands, other authorities or extra arguments.
+DESKTOP_INVITE = re.compile(
+    r"gameharbor://boof\.life/play/#(?:"
+    r"v[12]/[a-z2-7]{26}\.play\.boof\.life/1\.12\.2/(?:tekkit-2|hexxit-ii)|"
+    r"v2/[a-z2-7]{26}\.play\.boof\.life/[0-9]{1,3}(?:\.[0-9]{1,3}){1,2}/(?:modded|vanilla)|"
+    r"v3/[a-z2-7]{26}\.play\.boof\.life/[0-9]{1,3}(?:\.[0-9]{1,3}){1,2}/[a-z2-7]{26})"
+)
+
+
+def review_address():
+    # Abstract socket avoids stale files after a crash and Unix path limits.
+    return b"\0game-harbor." + hashlib.sha256(os.fsencode(BASE) + str(os.getuid()).encode()).hexdigest().encode()
+
+
+def same_user(peer):
+    credentials = peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("iII"))
+    return struct.unpack("iII", credentials)[1] == os.getuid()
+
+
+def forward_invite(uri):
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as peer:
+            peer.settimeout(5)
+            peer.connect(review_address())
+            if not same_user(peer):
+                return False
+            peer.sendall(uri.encode("ascii"))
+            return peer.recv(1) == b"1"
+    except OSError:
+        return False
+
+
+def listen_invites(listener, server):
+    while True:
+        try:
+            peer, _ = listener.accept()
+        except OSError:
+            return
+        with peer, contextlib.suppress(OSError, UnicodeError):
+            peer.settimeout(3)
+            if same_user(peer):
+                uri = peer.recv(161).decode("ascii")
+                if DESKTOP_INVITE.fullmatch(uri):
+                    open_owner(server, uri)
+                    peer.sendall(b"1")
+
+
+def open_owner(server, invite=""):
+    url = "http://" + server.authority + "/open#" + server.owner.issue(invite)
+    if not invite:
+        print("Your private owner link expires in two minutes. Keep it on this PC.\n" + url, flush=True)
     webbrowser.open(url)
 
 
@@ -355,7 +420,7 @@ def firewall_ports(app, address):
     return ports
 
 
-def run(settings):
+def run(settings, invite="", listener=None):
     saved = settings["network"]
     try:
         net = home_network.restore(saved)
@@ -413,7 +478,12 @@ def run(settings):
               "Closing this terminal saves and stops Terraria. Other servers may keep running.\n"
               "Save and stop them in Game Harbor before updating.\n"
               "Press Ctrl+C to close the dashboard.")
-        open_owner(local)
+        if invite:
+            open_owner(local, invite)
+        else:
+            open_owner(local)
+        if listener is not None:
+            threading.Thread(target=listen_invites, args=(listener, local), daemon=True).start()
         def reopen():
             for line in sys.stdin:
                 if stopped.is_set():
@@ -461,6 +531,15 @@ def run(settings):
 
 def main():
     os.umask(0o077)
+    invite = ""
+    if len(sys.argv) > 1:
+        if len(sys.argv) == 3 and sys.argv[1] == "--invite-fd":
+            with contextlib.suppress(OSError, ValueError, OverflowError):
+                with os.fdopen(int(sys.argv[2]), "rb") as source:
+                    invite = source.read(161).decode("ascii")
+        if not DESKTOP_INVITE.fullmatch(invite):
+            print("Invalid invitation. Copy the full private link and choose Join game → Paste invite link.")
+            return
     integrations.load()
     try:
         with (BASE / ".lock").open("a") as lock:
@@ -468,8 +547,19 @@ def main():
             settings = json.loads((BASE / "settings.json").read_text())
             if settings.get("release") != ROOT.name:
                 raise ValueError("Reopen Game Harbor from your apps menu.")
-            run(settings)
+            with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as listener:
+                try:
+                    listener.bind(review_address())
+                    listener.listen(4)
+                except OSError:
+                    run(settings, invite)
+                else:
+                    run(settings, invite, listener)
     except BlockingIOError:
+        if invite:
+            if forward_invite(invite):
+                return
+            print("Could not forward the invite. Choose Join game → Paste invite link.")
         print("Game Harbor is already open. Press Enter in its terminal to reopen the dashboard.")
     except (ValueError, OSError, KeyError, TypeError) as err:
         print(str(err) if type(err) is ValueError else "Unable to open the saved network. Check your connection and ports 8798 and 8808, then reopen setup.")
